@@ -1690,8 +1690,9 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
     return { app: a, doc, win, body, mkEl };
   }
 
-  test('dialogA11y manages background inert (stack-aware), focus-trap Tab/Shift+Tab, initial focus on title, and focus restore', () => {
+  test('dialogA11y manages background inert (stack-aware, incl. #skipLink), focus-trap Tab/Shift+Tab, initial focus on title, and focus restore', () => {
     const { app: a, doc, body, mkEl } = makeA11yEnv();
+    const skipLink = mkEl('a', { id: 'skipLink', href: '#main' });
     const header = mkEl('header');
     const menuBtn = mkEl('button', { id: 'menuBtn', type: 'button', attrs: { 'aria-expanded': 'false' } });
     const appMenuEl = mkEl('div', { id: 'appMenu', classes: ['hidden'], attrs: { role: 'menu' } });
@@ -1722,13 +1723,14 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
     const guideBack = mkEl('button', { type: 'button', dataset: { action: 'close-guide' } });
     keyGuide.append(guideTitle, guideSteps, guideClose, guideBack);
 
-    body.append(header, appBanner, main, goalModal, onboarding, keyGuide);
+    body.append(skipLink, header, appBanner, main, goalModal, onboarding, keyGuide);
     a.run('renderAll = () => {}; showOnboardingStep = () => { document.querySelector("#obTitle")?.focus(); };');
     a.get('bindEvents')();
 
-    // 1. Open #goalModal from #menuBtn -> background inert, focus on #goalModalTitle (not Reset/Close).
+    // 1. Open #goalModal from #menuBtn -> background (incl. #skipLink) inert, focus on #goalModalTitle (not Reset/Close).
     menuBtn.focus();
     a.get('modal').open('goalModal');
+    assert.equal(skipLink.inert, true, '#skipLink must be inert while modal is open');
     assert.equal(header.inert, true, '<header> must be inert while modal is open');
     assert.equal(main.inert, true, '<main> must be inert while modal is open');
     assert.equal(appBanner.inert, true, '#appBanner must be inert while modal is open');
@@ -1745,14 +1747,16 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
     assert.equal(tabBack.defaultPrevented, true);
     assert.equal(doc.activeElement, applyBtn, 'Shift+Tab from first focusable must wrap to last');
 
-    // 3. Closing #goalModal clears inert and restores focus to #menuBtn.
+    // 3. Closing #goalModal clears inert (incl. #skipLink) and restores focus to #menuBtn.
     a.get('modal').close();
+    assert.equal(skipLink.inert, false, '#skipLink must unlock inert when modal closes');
     assert.equal(header.inert, false);
     assert.equal(main.inert, false);
     assert.equal(doc.activeElement, menuBtn, 'closing modal must restore focus to trigger');
 
     // 4. Stacked #onboarding + #keyGuide: closing #keyGuide keeps background inert until #onboarding also closes.
     a.get('openOnboarding')('welcome');
+    assert.equal(skipLink.inert, true);
     assert.equal(header.inert, true);
     assert.equal(main.inert, true);
     assert.equal(onboarding.inert, false);
@@ -1765,24 +1769,29 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
 
     a.get('closeKeyGuide')();
     assert.equal(onboarding.inert, false, 'underlying #onboarding must become active again after #keyGuide closes');
+    assert.equal(skipLink.inert, true, '#skipLink must stay inert while #onboarding is still open');
     assert.equal(header.inert, true, '<header> must stay inert while #onboarding is still open');
     assert.equal(main.inert, true, '<main> must stay inert while #onboarding is still open');
     assert.equal(doc.activeElement, openGuideBtn, 'closing #keyGuide must restore focus to trigger');
 
     a.get('closeOnboarding')();
+    assert.equal(skipLink.inert, false, '#skipLink must unlock inert when all dialogs close');
     assert.equal(header.inert, false, '<header> must unlock inert when all dialogs close');
     assert.equal(main.inert, false, '<main> must unlock inert when all dialogs close');
     assert.equal(doc.activeElement, menuBtn);
   });
 
-  test('#appMenu arrow/Home/End/Escape navigation and role="tablist" ArrowLeft/ArrowRight roving tabindex', () => {
+  test('#appMenu arrow/Home/End/Escape, mouse-open ArrowUp, menu-to-action/modal focus restore, and role="tablist" roving tabindex', () => {
     const { app: a, doc, body, mkEl } = makeA11yEnv();
     const menuBtn = mkEl('button', { id: 'menuBtn', type: 'button', attrs: { 'aria-expanded': 'false' } });
     const appMenuEl = mkEl('div', { id: 'appMenu', classes: ['hidden'], attrs: { role: 'menu' } });
-    const m1 = mkEl('button', { type: 'button', attrs: { role: 'menuitem' } });
-    const m2 = mkEl('button', { type: 'button', attrs: { role: 'menuitem' } });
+    const m1 = mkEl('button', { type: 'button', dataset: { action: 'toggle-theme' }, attrs: { role: 'menuitem' } });
+    const m2 = mkEl('button', { type: 'button', dataset: { action: 'open-modal', modal: 'goalModal' }, attrs: { role: 'menuitem' } });
     const m3 = mkEl('button', { type: 'button', attrs: { role: 'menuitem' } });
     appMenuEl.append(m1, m2, m3);
+    const goalModal = mkEl('div', { id: 'goalModal', classes: ['modal'], attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'goalModalTitle' } });
+    const goalTitle = mkEl('h3', { id: 'goalModalTitle', attrs: { tabindex: '-1' } });
+    goalModal.append(goalTitle);
 
     const tablist = mkEl('div', { attrs: { role: 'tablist' } });
     const tabToday = mkEl('button', { id: 'tab-today', type: 'button', dataset: { action: 'switch-tab', tab: 'today' },
@@ -1793,11 +1802,26 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
     const timeline = mkEl('div', { id: 'timeline' });
     const historyWrap = mkEl('div', { id: 'historyWrap', classes: ['hidden'] });
     const keyGuide = mkEl('div', { id: 'keyGuide', classes: ['hidden'] });
-    body.append(menuBtn, appMenuEl, tablist, timeline, historyWrap, keyGuide);
+    body.append(menuBtn, appMenuEl, goalModal, tablist, timeline, historyWrap, keyGuide);
 
+    // Simulate real browser behavior: hiding an element drops focus inside it to document.body on layout recalc.
+    const origToggle = appMenuEl.classList.toggle;
+    appMenuEl.classList.toggle = (cls, force) => {
+      const res = origToggle(cls, force);
+      if (cls === 'hidden' && res && appMenuEl.contains(doc.activeElement)) doc.activeElement = body;
+      return res;
+    };
+    a.run('applyTheme = () => {}; openGoalModal = () => modal.open("goalModal"); MODAL_OPENERS.goalModal = openGoalModal;');
     a.get('bindEvents')();
 
-    // Menu keyboard navigation
+    // Mouse-open (focus: null, activeElement not inside menu) + ArrowUp must focus the LAST item (m3), not m2.
+    menuBtn.focus();
+    a.get('appMenu').set(true);
+    doc.dispatch('keydown', { key: 'ArrowUp', target: menuBtn });
+    assert.equal(doc.activeElement, m3, 'ArrowUp after mouse-open must focus last menuitem');
+    a.get('appMenu').set(false);
+
+    // Keyboard menu navigation
     a.get('appMenu').set(true, { focus: 'first' });
     assert.equal(doc.activeElement, m1);
     doc.dispatch('keydown', { key: 'ArrowDown', target: m1 });
@@ -1813,6 +1837,22 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
     doc.dispatch('keydown', { key: 'Escape', target: m1 });
     assert.equal(a.get('appMenu').isOpen(), false);
     assert.equal(doc.activeElement, menuBtn, 'Escape must return focus to #menuBtn');
+
+    // Non-modal menu item activation (toggle-theme) restores focus to #menuBtn instead of dropping to body.
+    a.get('appMenu').set(true, { focus: 'first' });
+    assert.equal(doc.activeElement, m1);
+    doc.dispatch('click', { target: m1 });
+    assert.equal(a.get('appMenu').isOpen(), false);
+    assert.equal(doc.activeElement, menuBtn, 'activating non-modal menu item must restore focus to #menuBtn');
+
+    // Modal-opening menu item captures #menuBtn as trigger (not body after menu hides) and restores focus on close.
+    a.get('appMenu').set(true, { focus: 'first' });
+    m2.focus();
+    doc.dispatch('click', { target: m2 });
+    assert.equal(goalModal.classList.contains('open'), true);
+    assert.equal(doc.activeElement, goalTitle);
+    a.get('modal').close();
+    assert.equal(doc.activeElement, menuBtn, 'closing modal opened from #appMenu must restore focus to #menuBtn');
 
     // Tablist ArrowRight / ArrowLeft + roving tabindex
     tabToday.focus();

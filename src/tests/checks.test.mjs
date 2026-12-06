@@ -88,10 +88,11 @@ test('no hardcoded English aria-label or raw JS keys in aria-label', () => {
 });
 
 test('semantic landmarks: skip-link, sr-only h1 with translate="no", heading hierarchy, progressbar, photo zoom & key eye toggle', () => {
-  assert.match(html, /<a\b[^>]*href="#main"[^>]*class="[^"]*\bsr-only\b[^"]*\bfocus:not-sr-only\b/, 'skip-to-main link required');
+  assert.match(html, /<a\b[^>]*id="skipLink"[^>]*href="#main"[^>]*class="[^"]*\bsr-only\b[^"]*\bfocus:not-sr-only\b/, 'skip-to-main link with id="skipLink" required');
   assert.match(html, /<main\b[^>]*id="main"/, '<main> must have id="main"');
   const h1Block = html.match(/<h1\b[\s\S]*?<\/h1>/)?.[0] || '';
   assert.match(h1Block, /sr-only\s+min-\[440px\]:not-sr-only/, '<h1> must use sr-only min-[440px]:not-sr-only');
+  assert.match(h1Block, /\bmin-\[440px\]:truncate\b/, '<h1> must pair min-[440px]:not-sr-only with min-[440px]:truncate');
   assert.doesNotMatch(h1Block, /\bhidden\s+min-\[440px\]:block\b/, '<h1> must not use display:none hidden');
   assert.match(h1Block, /<span\s+translate="no">NutriLens AI<\/span>/, 'brand name must be wrapped in <span translate="no">');
   assert.match(html, /<h2\b[^>]*class="[^"]*\bsr-only\b/, 'meal log section must provide an sr-only <h2>');

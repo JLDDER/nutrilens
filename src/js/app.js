@@ -2743,7 +2743,7 @@ const FOCUSABLE_SEL = 'a[href], button:not([disabled]), input:not([disabled]):no
   + 'select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
 const dialogA11y = {
   stack: [],
-  bgRoots() { return [$('header'), $('#appBanner'), $('main')].filter(Boolean); },
+  bgRoots() { return [$('#skipLink'), $('header'), $('#appBanner'), $('main')].filter(Boolean); },
   isVisible(el, root) {
     if (!el || el.disabled || el.getAttribute?.('aria-hidden') === 'true') return false;
     for (let cur = el; cur && cur !== root; cur = cur.parentNode) {
@@ -3710,7 +3710,12 @@ const appMenu = {
     if (!list.length) return false;
     const idx = list.indexOf(document.activeElement);
     if (e.key === 'ArrowDown') { e.preventDefault(); list[(idx + 1 + list.length) % list.length].focus?.(); return true; }
-    if (e.key === 'ArrowUp') { e.preventDefault(); list[(idx - 1 + list.length) % list.length].focus?.(); return true; }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prevIdx = idx < 0 ? list.length - 1 : (idx - 1 + list.length) % list.length;
+      list[prevIdx].focus?.();
+      return true;
+    }
     if (e.key === 'Home') { e.preventDefault(); list[0].focus?.(); return true; }
     if (e.key === 'End') { e.preventDefault(); list.at(-1).focus?.(); return true; }
     if (e.key === 'Tab') { appMenu.set(false); return false; }
@@ -5704,7 +5709,10 @@ const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, favForm: addFavoriteFro
 function bindEvents() {
   document.addEventListener('click', e => {
     const el = e.target.closest?.('[data-action]');
-    if (appMenu.isOpen() && el?.dataset.action !== 'toggle-menu') appMenu.set(false);   // any click closes the menu
+    if (appMenu.isOpen() && el?.dataset.action !== 'toggle-menu') {
+      const fromMenu = !!$('#appMenu')?.contains?.(e.target);
+      appMenu.set(false, { restoreFocus: fromMenu });   // any click closes the menu; restore focus when activated inside
+    }
     if (el) ACTIONS[el.dataset.action]?.(el, e);
     if (e.target.classList?.contains('modal')) modal.requestClose();   // click on the backdrop
     if (e.target.id === 'keyGuide') closeKeyGuide();
