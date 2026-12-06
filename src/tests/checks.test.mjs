@@ -207,6 +207,43 @@ test('WCAG AA contrast: audited light/dark text color pairs and SHARE.faint >= 4
   assert.ok(ratio >= 4.5, `SHARE.faint (${SHARE.faint}) on SHARE.bg (${SHARE.bg}) contrast must be >= 4.5:1, got ${ratio.toFixed(2)}`);
 });
 
+test('Task 10 markup & CSS contracts: analysis actions, dataModal 3 tabs, favForm labels, todayPanel/favoritesBar, today button, history content-visibility', () => {
+  // 1. Header quick-return "Today" button & #appMenu onboarding replay
+  assert.match(html, /<button\b[^>]*id="todayJumpBtn"[^>]*data-action="date-today"/, 'header must have #todayJumpBtn with data-action="date-today"');
+  const appMenuBlock = html.match(/id="appMenu"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>\s*<\/header>/)?.[0] || '';
+  assert.match(appMenuBlock, /data-action="ob-replay"/, '#appMenu must expose replay onboarding');
+
+  // 2. #analysisResultBox has add-analysis-item and discard-analysis
+  const analysisBox = html.match(/id="analysisResultBox"[\s\S]*?<\/section>/)?.[0] || '';
+  assert.match(analysisBox, /data-action="add-analysis-item"/, '#analysisResultBox must have add-analysis-item button');
+  assert.match(analysisBox, /data-action="discard-analysis"/, '#analysisResultBox must have discard-analysis button');
+
+  // 3. #favoritesBar and #timelineDateNote live inside #todayPanel tabpanel
+  const todayPanel = html.match(/<div\b[^>]*id="todayPanel"[\s\S]*?id="historyWrap"/)?.[0] || '';
+  assert.match(todayPanel, /role="tabpanel"/, '#todayPanel must be a tabpanel');
+  assert.match(todayPanel, /id="timelineDateNote"/, '#todayPanel must include #timelineDateNote');
+  assert.match(todayPanel, /id="favoritesBar"/, '#todayPanel must wrap #favoritesBar');
+  assert.match(todayPanel, /id="timeline"/, '#todayPanel must wrap #timeline');
+
+  // 4. #dataModal 3 WAI-ARIA tabs and panels + #favForm visible labels & optional C/F
+  const dataModal = html.match(/id="dataModal"[\s\S]*?id="apiModal"/)?.[0] || '';
+  assert.match(dataModal, /role="tablist"/, '#dataModal must declare role="tablist"');
+  for (const k of ['favs', 'backup', 'advanced']) {
+    assert.match(dataModal, new RegExp(`id="dataTab-${k}"[^>]*role="tab"|role="tab"[^>]*id="dataTab-${k}"`), `#dataModal must have #dataTab-${k}`);
+    assert.match(dataModal, new RegExp(`id="dataPanel-${k}"[^>]*role="tabpanel"|role="tabpanel"[^>]*id="dataPanel-${k}"`), `#dataModal must have #dataPanel-${k}`);
+  }
+  const favForm = dataModal.match(/<form[\s\S]*?id="favForm"[\s\S]*?<\/form>/)?.[0] || '';
+  for (const id of ['newFavName', 'newFavCal', 'newFavP', 'newFavC', 'newFavF']) {
+    assert.match(favForm, new RegExp(`<label\\b[^>]*for="${id}"`), `#favForm must provide visible <label for="${id}">`);
+    assert.match(favForm, new RegExp(`id="${id}"`), `#favForm must include input #${id}`);
+  }
+
+  // 5. CSS .history-row uses content-visibility: auto & contain-intrinsic-size
+  const css = read('css/app.css');
+  assert.match(css, /\.history-row\s*\{[^}]*content-visibility:\s*auto/i, '.history-row must declare content-visibility: auto');
+  assert.match(css, /\.history-row\s*\{[^}]*contain-intrinsic-size:\s*[^;]*64px/i, '.history-row must declare contain-intrinsic-size with 64px');
+});
+
 test(`lines are at most ${MAX_LINE} characters (prompt text and schema descriptions excepted)`, () => {
   const long = [];
   for (const [file, text] of Object.entries(js)) {

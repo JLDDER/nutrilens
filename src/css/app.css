@@ -222,3 +222,10 @@ html.dark .dark\:text-slate-400 { color: #9AABA3; }
   border-top: 2px dashed var(--chart-tip-fg);
   flex-shrink: 0;
 }
+
+/* Long-list rendering optimization: skip off-screen layout/paint for daily history rows. */
+.history-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 64px;
+  contain-intrinsic-size: auto 64px;
+}

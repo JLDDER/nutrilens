@@ -257,8 +257,9 @@ it('toast: sits below the header bar, mouse-drag > 90px dismisses it, and Undo t
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll('#toastContainer .toast-item').length === 0, null, { timeout: 2000 });
 
-  // 2. Delete meal -> Undo toast appears; a routine toast does not wipe it out; clicking Undo restores the meal.
-  await page.click('[data-action="delete-meal"][data-id="m-swipe-1"]');
+  // 2. Delete meal (via edit modal) -> Undo toast appears; a routine toast does not wipe it out; clicking Undo restores the meal.
+  await page.click('[data-action="edit-meal"][data-id="m-swipe-1"]');
+  await page.click('[data-action="delete-meal-edit"]');
   const undoToast = page.locator('#toastContainer .toast-item[data-toast-kind="action"]');
   await undoToast.waitFor({ state: 'visible' });
   await page.click('#menuBtn');
@@ -355,6 +356,61 @@ it('a11y: modal inert/focus-trap/restore, dirty Escape guard, menu/tab keyboard 
   if (errState.invalid !== 'true' || !errState.errVisible || errState.activeId !== 'dailyWeightInput') {
     throw new Error(`weight validation a11y failed: ${JSON.stringify(errState)}`);
   }
+  return page;
+});
+
+it('daily UX flow: auto-open analysis, 0g round-trip, add/discard, dataModal 3 tabs, history tab separation & URL sync', async browser => {
+  const page = await freshPage(browser);
+  await fakeGemini(page, body => (body.generationConfig.responseSchema.properties.items
+    ? { reasoning: 'r', name: '雞胸便當', packageKcal: 0, items: [item({ name: '雞胸', weight: 100 })] }
+    : { estimates: [{ index: 1, geo: '', weight: 100, method: 'plain' }] }));
+  await page.goto(BASE);
+
+  // 1. Auto-open finished analysis without clicking job-open; 0 g zeroes then 100 g restores; add item + dirty discard confirmTwice.
+  await page.setInputFiles('[data-upload="0"]', { name: 'meal.jpg', mimeType: 'image/jpeg', buffer: PHOTO });
+  await page.waitForSelector('#preview0:not(.hidden)');
+  await page.click('#analyzeBtn');
+  await page.waitForSelector('#analysisResultBox:not(.hidden)', { timeout: 15000 });
+  const weightInput = page.locator('#resTableBody > [data-idx="0"] [data-item="weight"]');
+  await weightInput.fill('0');
+  if ((await totals(page))[0] !== 0) throw new Error('0 g must zero meal kcal');
+  await weightInput.fill('100');
+  if ((await totals(page))[0] <= 0) throw new Error('restoring 100 g must restore kcal from density');
+  await page.click('[data-action="add-analysis-item"]');
+  if (await page.locator('#resTableBody > [data-idx]').count() !== 2) throw new Error('add-analysis-item must add row');
+  await page.click('[data-action="discard-analysis"]');
+  if (await page.locator('#analysisResultBox').evaluate(el => el.classList.contains('hidden'))) {
+    throw new Error('dirty discard-analysis must require second click');
+  }
+  await page.click('[data-action="discard-analysis"]');
+  await page.waitForSelector('#analysisResultBox.hidden');
+
+  // 2. Date nav shows Today button + URL ?date=, Today button resets; history tab hides #favoritesBar + syncs ?tab=history.
+  await page.click('[data-action="date-prev"]');
+  await page.waitForSelector('#todayJumpBtn:not(.hidden)');
+  await page.waitForSelector('#timelineDateNote:not(.hidden)');
+  if (!page.url().includes('date=')) throw new Error(`expected date= in URL, got ${page.url()}`);
+  await page.click('#todayJumpBtn');
+  await page.waitForSelector('#todayJumpBtn.hidden');
+  await page.click('#tab-history');
+  await page.waitForSelector('#favoritesBar.hidden');
+  if (!page.url().includes('tab=history')) throw new Error(`expected tab=history in URL, got ${page.url()}`);
+
+  // 3. #dataModal 3 tabs switch cleanly with keyboard and clicks; #favForm shows labels + optional C/F.
+  await page.click('#menuBtn');
+  await page.click('[data-action="open-modal"][data-modal="dataModal"]');
+  await page.focus('#dataTab-favs');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('#dataPanel-backup:not(.hidden)');
+  await page.click('#dataTab-favs');
+  await page.click('[data-action="toggle-fav-form"]');
+  await page.fill('#newFavName', '燕麥拿鐵');
+  await page.fill('#newFavCal', '260');
+  await page.fill('#newFavP', '12');
+  await page.fill('#newFavC', '30');
+  await page.fill('#newFavF', '9');
+  await page.click('#favForm button[type="submit"]');
+  if (!(await page.textContent('#favManageList')).includes('燕麥拿鐵')) throw new Error('custom favorite with C/F not saved');
   return page;
 });
 

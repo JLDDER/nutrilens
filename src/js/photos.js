@@ -193,14 +193,27 @@ const photos = {
     } catch (err) { console.warn('[NutriLens] photos not saved', err); }
   },
 
-  /** Fills the thumbnails that mealCardTemplate rendered hidden, once their photos are loaded. */
-  async decorate(root) {
-    for (const el of $$('[data-photo-thumb]', root)) {
-      const images = await loadPhotos(el.dataset.photoThumb);
-      if (!images.length || !el.isConnected) continue;
-      $('img', el).src = images[0];
+  /** Fills thumbnails synchronously from photoCache when warm (no flicker), and loads cold ones in parallel. */
+  decorate(root) {
+    const apply = (el, images) => {
+      if (!images?.length || el.isConnected === false) return;
+      const img = $('img', el);
+      if (img) img.src = images[0];
       el.classList.remove('hidden');
+    };
+    const pending = [];
+    for (const el of $$('[data-photo-thumb]', root)) {
+      const id = el.dataset?.photoThumb;
+      if (!id) continue;
+      if (photoCache.has(id)) {
+        const hit = photoCache.get(id);
+        cachePhoto(id, hit);                                         // keep LRU order fresh
+        apply(el, hit);                                              // synchronous: zero flicker on re-renders
+      } else {
+        pending.push(loadPhotos(id).then(images => apply(el, images)));
+      }
     }
+    return pending.length ? Promise.all(pending).then(() => undefined) : Promise.resolve();
   },
 
   /** Startup housekeeping: deletes photos past the retention period and photos no meal or job uses. */
@@ -555,7 +568,9 @@ async function buildShareImage() {
     if (share.url) URL.revokeObjectURL(share.url);
     Object.assign(share, { blob, url: URL.createObjectURL(blob) });
     const preview = $('#sharePreview');
-    preview.src = share.url; preview.classList.remove('hidden');
+    preview.src = share.url;
+    preview.alt = meal ? t('shareMealAlt', { name: meal.name, cal: meal.cal }) : t('shareDayAlt', { d: shareDateLabel(share.id) });
+    preview.classList.remove('hidden');
     // A meal image is shown whole; a long day image fills the width and scrolls.
     preview.classList.toggle('max-h-[55vh]', share.kind === 'meal'); preview.classList.toggle('w-auto', share.kind === 'meal');
     preview.classList.toggle('mx-auto', share.kind === 'meal'); preview.classList.toggle('w-full', share.kind !== 'meal');
@@ -602,7 +617,7 @@ Object.assign(modal.onClose, {
     if (share.url) { URL.revokeObjectURL(share.url); share.url = null; }
     share.blob = null;
     const preview = $('#sharePreview');
-    if (preview) preview.removeAttribute('src');
+    if (preview) { preview.removeAttribute('src'); preview.alt = ''; }
   }
 });
 

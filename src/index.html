@@ -218,6 +218,15 @@
         </h1>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          id="todayJumpBtn"
+          data-action="date-today"
+          class="hidden btn text-xs font-semibold px-2.5 py-1.5 min-h-[40px] sm:min-h-[36px]
+                 border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/60
+                 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300
+                 dark:focus-visible:ring-offset-night-base whitespace-nowrap"
+          data-i18n="btnBackToday"></button>
         <div
           class="flex items-center bg-slate-100 dark:bg-night-panel rounded-lg border border-slate-200/70
                  dark:border-night-border focus-within:ring-2 focus-within:ring-emerald-600/35
@@ -226,7 +235,7 @@
           <button
             type="button"
             data-action="date-prev"
-            class="w-11 h-11 sm:w-10 sm:h-10 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
+            class="w-9 h-11 sm:w-10 sm:h-10 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
                    justify-center focus-visible:outline-none focus-visible:ring-2
                    focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n-title="prevDay"
@@ -235,11 +244,11 @@
             type="date"
             id="selectedDate"
             data-i18n-aria-label="mealDateLabel"
-            class="bg-transparent font-medium text-base sm:text-sm min-h-[40px] px-1 focus:outline-none cursor-pointer w-[8.5rem] sm:w-auto" />
+            class="bg-transparent font-medium text-base sm:text-sm min-h-[40px] px-1 focus:outline-none cursor-pointer w-[8.25rem] sm:w-auto" />
           <button
             type="button"
             data-action="date-next"
-            class="w-11 h-11 sm:w-10 sm:h-10 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
+            class="w-9 h-11 sm:w-10 sm:h-10 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
                    justify-center focus-visible:outline-none focus-visible:ring-2
                    focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n-title="nextDay"
@@ -276,6 +285,10 @@
               <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-key"/></svg>
               <span data-i18n="menuApiKey"></span>
               <span id="apiStatusText" class="ml-auto text-xs"></span>
+            </button>
+            <button type="button" role="menuitem" data-action="ob-replay" class="menu-item">
+              <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
+              <span data-i18n="replayOnboarding"></span>
             </button>
             <div class="my-1 border-t border-slate-100 dark:border-night-border"></div>
             <button type="button" role="menuitem" data-action="toggle-lang" class="menu-item">
@@ -460,6 +473,19 @@
 
         <!-- One card per food item: name, then grams / kcal / P / C / F (same layout as the meal editor) -->
         <div id="resTableBody" class="space-y-2"></div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" data-action="add-analysis-item" class="btn btn-soft text-xs">
+            <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
+            <span data-i18n="btnAddItem"></span>
+          </button>
+          <button
+            type="button"
+            data-action="discard-analysis"
+            class="btn text-xs text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40 px-2.5">
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+            <span data-i18n="btnDiscardResult"></span>
+          </button>
+        </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div class="text-sm">
@@ -507,7 +533,7 @@
           class="tab-btn"
           role="tab"
           id="tab-today"
-          aria-controls="timeline"
+          aria-controls="todayPanel"
           data-action="switch-tab"
           data-tab="today"
           aria-selected="true"
@@ -526,15 +552,32 @@
           data-i18n="tabHistory"></button>
       </div>
 
-      <div id="favoritesBar" class="mb-4">
-        <div class="text-sm text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-1.5">
-          <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
-          <span data-i18n="favTitle"></span>
+      <div id="todayPanel" role="tabpanel" aria-labelledby="tab-today">
+        <div
+          id="timelineDateNote"
+          class="hidden mb-3 px-3 py-2 rounded-xl border border-amber-200/80 dark:border-amber-800/60
+                 bg-amber-50/80 dark:bg-amber-950/40 text-xs font-medium text-amber-900 dark:text-amber-200
+                 flex items-center justify-between gap-2">
+          <span id="timelineDateText"></span>
+          <button
+            type="button"
+            data-action="date-today"
+            class="font-semibold underline shrink-0 min-h-[36px] inline-flex items-center px-1.5 rounded
+                   text-amber-800 dark:text-amber-300 focus-visible:outline-none focus-visible:ring-2
+                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+            data-i18n="btnBackToday"></button>
         </div>
-        <div id="favoritesList" class="flex flex-wrap gap-2"></div>
-      </div>
 
-      <div id="timeline" class="space-y-3" role="tabpanel" aria-labelledby="tab-today"></div>
+        <div id="favoritesBar" class="mb-4">
+          <div class="text-sm text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-1.5">
+            <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
+            <span data-i18n="favTitle"></span>
+          </div>
+          <div id="favoritesList" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div id="timeline" class="space-y-3"></div>
+      </div>
       <div id="historyWrap" class="hidden" role="tabpanel" aria-labelledby="tab-history">
         <div id="historyBody" class="space-y-2"></div>
       </div>
@@ -750,168 +793,239 @@
           data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
 
-      <div class="panel p-3.5 space-y-2">
-        <div class="flex items-center justify-between text-sm font-semibold">
-          <span class="flex items-center gap-1.5">
-            <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
-            <span data-i18n="favManageTitle"></span>
-          </span>
-          <button type="button" data-action="toggle-fav-form" class="btn btn-primary text-xs px-3 py-1.5">
-            <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
-            <span data-i18n="btnAddFav"></span>
-          </button>
-        </div>
-        <form
-          id="favForm"
-          class="hidden grid grid-cols-2 sm:grid-cols-5 gap-1.5 text-sm bg-white dark:bg-night-card p-2.5
-                 rounded-lg border border-emerald-200 dark:border-emerald-800/60">
-          <input
-            type="text"
-            id="newFavName"
-            required
-            maxlength="60"
-            data-i18n-placeholder="favNamePh"
-            data-i18n-aria-label="favNamePh"
-            class="field col-span-2 py-1.5" />
-          <input
-            type="text"
-            inputmode="decimal"
-            data-numeric
-            id="newFavCal"
-            value="500"
-            data-i18n-aria-label="favCalTitle"
-            data-i18n-title="favCalTitle"
-            class="field py-1.5 mono" />
-          <input
-            type="text"
-            inputmode="decimal"
-            data-numeric
-            id="newFavP"
-            value="30"
-            data-i18n-aria-label="favProteinTitle"
-            data-i18n-title="favProteinTitle"
-            class="field py-1.5 mono" />
-          <button type="submit" class="btn btn-primary py-1.5" data-i18n="btnSave"></button>
-        </form>
-        <div id="favManageList" class="space-y-1.5"></div>
-      </div>
-
-      <!-- Scale references: measured once, ticked under the photos (js: renderRefManage) -->
-      <div id="refPanel" class="panel p-3.5 space-y-2 scroll-mt-4">
-        <div class="text-sm font-semibold flex items-center gap-1.5">
-          <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-ruler"/></svg>
-          <span data-i18n="refTitle"></span>
-        </div>
-        <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="refHint"></p>
-        <div id="refList" class="space-y-1.5"></div>
-        <form id="refForm" class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-1.5 text-sm" novalidate>
-          <input
-            type="text"
-            id="newRefName"
-            required
-            maxlength="30"
-            data-i18n-placeholder="refNamePh"
-            data-i18n-aria-label="refNamePh"
-            class="field py-1.5 min-w-0 col-span-2 sm:col-span-1" />
-          <input
-            type="text"
-            id="newRefSize"
-            required
-            maxlength="30"
-            data-i18n-placeholder="refSizePh"
-            data-i18n-aria-label="refSizePh"
-            class="field py-1.5 min-w-0" />
-          <button type="submit" class="btn btn-primary px-3 py-1.5" data-i18n="refAdd"></button>
-        </form>
-        <p id="refError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-300" role="alert"></p>
-        <div id="refPresets" class="flex flex-wrap gap-1.5"></div>
-      </div>
-
-      <div class="space-y-2">
-        <div class="text-sm font-semibold" data-i18n="backupTitle"></div>
-        <div class="grid grid-cols-3 gap-2">
-          <button type="button" data-action="export-json" class="btn btn-soft text-xs py-2.5 flex-col">
-            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
-            <span data-i18n="btnBackupJSON"></span>
-          </button>
-          <label
-            class="relative btn btn-soft text-xs py-2.5 flex-col cursor-pointer focus-within:ring-2
-                   focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
-            <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-file-up"/></svg>
-            <span data-i18n="btnImportJSON"></span>
-            <input type="file" id="importFile" accept=".json,application/json" class="sr-only" />
-          </label>
-          <button type="button" data-action="export-csv" class="btn btn-soft text-xs py-2.5 flex-col">
-            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-file-csv"/></svg>
-            <span data-i18n="btnExportCSV"></span>
-          </button>
-        </div>
-        <p id="backupStatus" class="text-xs text-slate-500 dark:text-slate-400"></p>
-        <p id="cloudStatus" class="hidden text-xs text-slate-500 dark:text-slate-400"></p>
-      </div>
-
-      <div class="panel p-3.5 space-y-2 text-sm">
-        <label for="photoRetention" class="font-semibold flex items-center gap-1.5">
-          <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-camera"/></svg>
-          <span data-i18n="photoSettingsTitle"></span>
-        </label>
-        <select
-          id="photoRetention"
-          class="select-themed bg-slate-50 dark:bg-night-panel border border-slate-300 dark:border-night-border text-base sm:text-sm w-full">
-          <option value="days" data-i18n="photoKeep90"></option>
-          <option value="forever" data-i18n="photoKeepForever"></option>
-        </select>
-        <p
-          id="photoForeverWarn"
-          class="hidden text-xs text-amber-700 dark:text-amber-400"
-          data-i18n="photoForeverWarn"></p>
-        <p id="photoUsage" class="text-xs text-slate-500"></p>
-        <p class="text-xs text-slate-400" data-i18n="photoSafariHint"></p>
-      </div>
-
-      <div class="grid grid-cols-2 gap-2">
-        <button type="button" data-action="restore-demo" class="btn btn-soft text-xs py-2.5">
-          <svg class="icon text-emerald-500 dark:text-emerald-400" aria-hidden="true"><use href="#i-sparkles"/></svg>
-          <span data-i18n="btnRestoreDemo"></span>
-        </button>
-        <button type="button" data-action="ob-replay" class="btn btn-soft text-xs py-2.5">
-          <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
-          <span data-i18n="replayOnboarding"></span>
-        </button>
-      </div>
-
-      <details class="panel p-3 text-sm">
-        <summary class="font-semibold flex items-center justify-between">
-          <span data-i18n="advancedTitle"></span>
-          <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
-        </summary>
-        <p class="text-xs text-slate-500 mt-2" data-i18n="diagDesc"></p>
-        <div class="grid grid-cols-2 gap-2 mt-2">
-          <button
-            type="button"
-            data-action="copy-log"
-            class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLog"></span></button>
-          <button
-            type="button"
-            data-action="clear-log"
-            class="btn btn-soft text-xs py-2"><span data-i18n="btnClearLog"></span></button>
-        </div>
-        <button type="button" data-action="open-validation" class="btn btn-soft text-xs py-2 w-full mt-2">
-          <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-scale"/></svg>
-          <span data-i18n="valOpen"></span>
-        </button>
-      </details>
-
-      <!-- Destructive action last, low emphasis, two-step confirm -->
-      <div class="flex items-center justify-between pt-1">
+      <div
+        class="flex flex-wrap gap-1.5 border-b border-slate-100 dark:border-night-border pb-3"
+        role="tablist"
+        data-i18n-aria-label="dataModalTitle">
         <button
           type="button"
-          data-action="clear-all"
-          class="btn text-xs text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40
-                 px-2">
-          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
-          <span data-i18n="btnClearAllData"></span>
-        </button>
+          class="tab-btn min-h-[36px] flex-1 text-center px-2.5 py-2 whitespace-nowrap"
+          role="tab"
+          id="dataTab-favs"
+          aria-controls="dataPanel-favs"
+          data-action="switch-data-tab"
+          data-data-tab="favs"
+          aria-selected="true"
+          tabindex="0"
+          data-i18n="dataTabFavs"></button>
+        <button
+          type="button"
+          class="tab-btn min-h-[36px] flex-1 text-center px-2.5 py-2 whitespace-nowrap"
+          role="tab"
+          id="dataTab-backup"
+          aria-controls="dataPanel-backup"
+          data-action="switch-data-tab"
+          data-data-tab="backup"
+          aria-selected="false"
+          tabindex="-1"
+          data-i18n="dataTabBackup"></button>
+        <button
+          type="button"
+          class="tab-btn min-h-[36px] flex-1 text-center px-2.5 py-2 whitespace-nowrap"
+          role="tab"
+          id="dataTab-advanced"
+          aria-controls="dataPanel-advanced"
+          data-action="switch-data-tab"
+          data-data-tab="advanced"
+          aria-selected="false"
+          tabindex="-1"
+          data-i18n="dataTabAdvanced"></button>
+      </div>
+
+      <!-- Tab 1: Usual meals & scale references -->
+      <div id="dataPanel-favs" class="space-y-4" role="tabpanel" aria-labelledby="dataTab-favs">
+        <div class="panel p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between text-sm font-semibold">
+            <span class="flex items-center gap-1.5">
+              <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
+              <span data-i18n="favManageTitle"></span>
+            </span>
+            <button type="button" data-action="toggle-fav-form" class="btn btn-primary text-xs px-3 py-1.5">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
+              <span data-i18n="btnAddFav"></span>
+            </button>
+          </div>
+          <form
+            id="favForm"
+            class="hidden space-y-2.5 text-sm bg-white dark:bg-night-card p-3
+                   rounded-xl border border-emerald-200 dark:border-emerald-800/60">
+            <div class="flex flex-col gap-1">
+              <label for="newFavName" class="text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="favNamePh"></label>
+              <input
+                type="text"
+                id="newFavName"
+                required
+                maxlength="60"
+                data-i18n-placeholder="favNamePh"
+                class="field w-full py-1.5" />
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div class="flex flex-col gap-1">
+                <label for="newFavCal" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favCalTitle"></label>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  data-numeric
+                  id="newFavCal"
+                  value="500"
+                  class="field w-full py-1.5 mono" />
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="newFavP" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favProteinTitle"></label>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  data-numeric
+                  id="newFavP"
+                  value="30"
+                  class="field w-full py-1.5 mono" />
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="newFavC" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favCarbsTitle"></label>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  data-numeric
+                  id="newFavC"
+                  value=""
+                  data-i18n-placeholder="favMacroOptional"
+                  class="field w-full py-1.5 mono" />
+              </div>
+              <div class="flex flex-col gap-1">
+                <label for="newFavF" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favFatTitle"></label>
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  data-numeric
+                  id="newFavF"
+                  value=""
+                  data-i18n-placeholder="favMacroOptional"
+                  class="field w-full py-1.5 mono" />
+              </div>
+            </div>
+            <div class="flex justify-end">
+              <button type="submit" class="btn btn-primary px-4 py-1.5" data-i18n="btnSave"></button>
+            </div>
+          </form>
+          <div id="favManageList" class="space-y-1.5"></div>
+        </div>
+
+        <!-- Scale references: measured once, ticked under the photos (js: renderRefManage) -->
+        <div id="refPanel" class="panel p-3.5 space-y-2 scroll-mt-4">
+          <div class="text-sm font-semibold flex items-center gap-1.5">
+            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-ruler"/></svg>
+            <span data-i18n="refTitle"></span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="refHint"></p>
+          <div id="refList" class="space-y-1.5"></div>
+          <form id="refForm" class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-1.5 text-sm" novalidate>
+            <input
+              type="text"
+              id="newRefName"
+              required
+              maxlength="30"
+              data-i18n-placeholder="refNamePh"
+              data-i18n-aria-label="refNamePh"
+              class="field py-1.5 min-w-0 col-span-2 sm:col-span-1" />
+            <input
+              type="text"
+              id="newRefSize"
+              required
+              maxlength="30"
+              data-i18n-placeholder="refSizePh"
+              data-i18n-aria-label="refSizePh"
+              class="field py-1.5 min-w-0" />
+            <button type="submit" class="btn btn-primary px-3 py-1.5" data-i18n="refAdd"></button>
+          </form>
+          <p id="refError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-300" role="alert"></p>
+          <div id="refPresets" class="flex flex-wrap gap-1.5"></div>
+        </div>
+      </div>
+
+      <!-- Tab 2: Backup, export & meal photos -->
+      <div id="dataPanel-backup" class="hidden space-y-4" role="tabpanel" aria-labelledby="dataTab-backup">
+        <div class="space-y-2">
+          <div class="text-sm font-semibold" data-i18n="backupTitle"></div>
+          <div class="grid grid-cols-3 gap-2">
+            <button type="button" data-action="export-json" class="btn btn-soft text-xs py-2.5 flex-col">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+              <span data-i18n="btnBackupJSON"></span>
+            </button>
+            <label
+              class="relative btn btn-soft text-xs py-2.5 flex-col cursor-pointer focus-within:ring-2
+                     focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
+              <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-file-up"/></svg>
+              <span data-i18n="btnImportJSON"></span>
+              <input type="file" id="importFile" accept=".json,application/json" class="sr-only" />
+            </label>
+            <button type="button" data-action="export-csv" class="btn btn-soft text-xs py-2.5 flex-col">
+              <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-file-csv"/></svg>
+              <span data-i18n="btnExportCSV"></span>
+            </button>
+          </div>
+          <p id="backupStatus" class="text-xs text-slate-500 dark:text-slate-400"></p>
+          <p id="cloudStatus" class="hidden text-xs text-slate-500 dark:text-slate-400"></p>
+        </div>
+
+        <div class="panel p-3.5 space-y-2 text-sm">
+          <label for="photoRetention" class="font-semibold flex items-center gap-1.5">
+            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-camera"/></svg>
+            <span data-i18n="photoSettingsTitle"></span>
+          </label>
+          <select
+            id="photoRetention"
+            class="select-themed bg-slate-50 dark:bg-night-panel border border-slate-300 dark:border-night-border text-base sm:text-sm w-full">
+            <option value="days" data-i18n="photoKeep90"></option>
+            <option value="forever" data-i18n="photoKeepForever"></option>
+          </select>
+          <p
+            id="photoForeverWarn"
+            class="hidden text-xs text-amber-700 dark:text-amber-400"
+            data-i18n="photoForeverWarn"></p>
+          <p id="photoUsage" class="text-xs text-slate-500"></p>
+          <p class="text-xs text-slate-400" data-i18n="photoSafariHint"></p>
+        </div>
+      </div>
+
+      <!-- Tab 3: Advanced tools, diagnostics, demo data & destructive reset -->
+      <div id="dataPanel-advanced" class="hidden space-y-3" role="tabpanel" aria-labelledby="dataTab-advanced">
+        <div class="panel p-3.5 space-y-2.5 text-sm">
+          <div class="font-semibold" data-i18n="advancedTitle"></div>
+          <p class="text-xs text-slate-500" data-i18n="diagDesc"></p>
+          <div class="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-action="copy-log"
+              class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLog"></span></button>
+            <button
+              type="button"
+              data-action="clear-log"
+              class="btn btn-soft text-xs py-2"><span data-i18n="btnClearLog"></span></button>
+          </div>
+          <button type="button" data-action="open-validation" class="btn btn-soft text-xs py-2 w-full">
+            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-scale"/></svg>
+            <span data-i18n="valOpen"></span>
+          </button>
+          <button type="button" data-action="restore-demo" class="btn btn-soft text-xs py-2 w-full">
+            <svg class="icon text-emerald-500 dark:text-emerald-400" aria-hidden="true"><use href="#i-sparkles"/></svg>
+            <span data-i18n="btnRestoreDemo"></span>
+          </button>
+        </div>
+
+        <!-- Destructive action last, low emphasis, two-step confirm -->
+        <div class="panel p-3 flex items-center justify-between gap-2 border-rose-200/70 dark:border-rose-900/60">
+          <button
+            type="button"
+            data-action="clear-all"
+            class="btn text-xs text-rose-600 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/40
+                   px-2.5">
+            <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+            <span data-i18n="btnClearAllData"></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="flex justify-end pt-1">
         <button type="button" data-action="close-modal" class="btn btn-soft text-xs" data-i18n="btnClose"></button>
       </div>
     </div>

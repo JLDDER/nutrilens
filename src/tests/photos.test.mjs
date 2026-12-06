@@ -391,4 +391,98 @@ describe('photos.js robustness', () => {
     ]);
     assert.deepEqual([...idb.records.keys()].sort(), ['ok-jpg', 'ok-png', 'ok-webp']);
   });
+
+  test('photos.decorate applies warm photoCache entries synchronously and fetches cold photos in parallel', async () => {
+    const idb = makeFakeIDB();
+    const app = loadApp({ globals: { indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    const photos = app.get('photos');
+    const photoCache = app.get('photoCache');
+    const photoStore = app.get('photoStore');
+
+    // Pre-warm p1 in photoCache; defer p2 and p3 in photoStore.get to verify parallelism.
+    photoCache.set('p1', [JPEG]);
+    const started = [];
+    const resolvers = new Map();
+    photoStore.get = id => {
+      started.push(id);
+      return new Promise(res => { resolvers.set(id, () => res({ id, images: [id === 'p2' ? PNG : WEBP] })); });
+    };
+
+    const mkThumb = id => {
+      const classes = new Set(['hidden']);
+      const img = { src: '' };
+      return {
+        dataset: { photoThumb: id },
+        isConnected: true,
+        img,
+        classList: { remove: c => classes.delete(c), contains: c => classes.has(c) },
+        querySelector: sel => (sel === 'img' ? img : null)
+      };
+    };
+    const t1 = mkThumb('p1'), t2 = mkThumb('p2'), t3 = mkThumb('p3');
+    const root = { querySelectorAll: sel => (sel === '[data-photo-thumb]' ? [t1, t2, t3] : []) };
+
+    // Call WITHOUT awaiting first: warm cache entry must apply synchronously, and cold fetches must start concurrently!
+    const done = photos.decorate(root);
+    assert.equal(t1.img.src, JPEG, 'cached photo must fill img.src synchronously without microtask flicker');
+    assert.equal(t1.classList.contains('hidden'), false, 'cached photo thumbnail must unhide synchronously');
+    await Promise.resolve();
+    assert.deepEqual(started, ['p2', 'p3'], 'cold photos must be fetched in parallel via Promise.all');
+
+    // Resolve p3 before p2 and await completion.
+    resolvers.get('p3')();
+    resolvers.get('p2')();
+    await done;
+    assert.equal(t2.img.src, PNG);
+    assert.equal(t2.classList.contains('hidden'), false);
+    assert.equal(t3.img.src, WEBP);
+    assert.equal(t3.classList.contains('hidden'), false);
+  });
+
+  test('buildShareImage sets dynamic meaningful alt on #sharePreview and clears it on close', async () => {
+    const fakeURL = { createObjectURL: () => 'blob:share-alt', revokeObjectURL() {} };
+    const mkCtx = () => ({ scale() {}, fillRect() {}, fillText() {}, beginPath() {}, moveTo() {}, arcTo() {}, closePath() {},
+      fill() {}, save() {}, clip() {}, drawImage() {}, restore() {}, measureText: () => ({ width: 10 }) });
+    const makeCanvas = () => ({ width: 0, height: 0, getContext: () => mkCtx(), toBlob: cb => cb(new Blob(['ok'], { type: 'image/jpeg' })) });
+    const wrapClassList = set => ({
+      add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c),
+      toggle: (c, f) => (f === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : f ? set.add(c) : set.delete(c))
+    });
+    const shareModalEl = { id: 'shareModal', classList: wrapClassList(new Set(['open'])), querySelector: () => null };
+    const sharePreviewEl = { src: '', alt: '', classList: wrapClassList(new Set(['hidden'])),
+      removeAttribute(k) { if (k === 'src') this.src = ''; } };
+    const shareBusyEl = { classList: wrapClassList(new Set()) };
+    const shareGoalsEl = { checked: true };
+    const shareSendEl = { classList: wrapClassList(new Set()), disabled: false };
+    const els = { '#shareModal': shareModalEl, '#sharePreview': sharePreviewEl, '#shareBusy': shareBusyEl,
+      '#shareGoals': shareGoalsEl, '[data-action="share-send"]': shareSendEl };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, body: { style: {} },
+      documentElement: { classList: wrapClassList(new Set()), lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null,
+      querySelectorAll: sel => (sel === '.modal.open' ? (shareModalEl.classList.contains('open') ? [shareModalEl] : []) : []),
+      getElementById: id => els['#' + id] || null,
+      createElement: tag => (tag === 'canvas' ? makeCanvas() : { classList: wrapClassList(new Set()), style: {}, append() {}, addEventListener() {} }),
+      hidden: false, title: ''
+    };
+    const app = loadApp({ globals: { document: doc, window: { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {} },
+      URL: fakeURL, File: class FakeFile { constructor(parts, name, opts) { this.name = name; this.type = opts?.type; } } } });
+    const today = app.get('todayStr')();
+    app.get('db').saveMeals([{ id: 'm-alt', date: today, time: '12:00', name: '蒜泥白肉便當', cal: 650, p: 35, c: 70, f: 22, items: [] }]);
+    app.run(`renderMealShare = async () => document.createElement('canvas'); renderDayShare = async () => document.createElement('canvas');`);
+
+    app.run(`share.kind = 'meal'; share.id = 'm-alt';`);
+    await app.get('buildShareImage')();
+    assert.ok(sharePreviewEl.alt.includes('蒜泥白肉便當') && sharePreviewEl.alt.includes('650'),
+      `meal sharePreview.alt must include meal name and kcal, got: ${sharePreviewEl.alt}`);
+
+    app.run(`share.kind = 'day'; share.id = '2026-10-15';`);
+    await app.get('buildShareImage')();
+    assert.ok(sharePreviewEl.alt.length > 0 && /10/.test(sharePreviewEl.alt),
+      `day sharePreview.alt must describe the day, got: ${sharePreviewEl.alt}`);
+
+    app.get('modal').close();
+    assert.equal(sharePreviewEl.alt, '', 'closing shareModal must clear preview alt');
+  });
 });
+

@@ -305,6 +305,7 @@ const TIME_RE = /^\d{2}:\d{2}$/;
 const fmtDate = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 /** Parses YYYY-MM-DD in the local time zone (new Date('YYYY-MM-DD') would be UTC). */
 const parseDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const isValidDate = s => DATE_RE.test(s) && fmtDate(parseDate(s)) === s;
 const shiftDate = (s, days) => { const d = parseDate(s); d.setDate(d.getDate() + days); return fmtDate(d); };
 /** Whole days from date a to date b (YYYY-MM-DD). */
 const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
@@ -1275,13 +1276,27 @@ function mealFromFavorite(fav, date, time) {
     cal: fav.cal, p: fav.p, c: fav.c, f: fav.f, items, favId: fav.id
   };
 }
-/** A hand-entered favorite only has kcal and protein; carbs default to 50 % of energy
- *  (capped by what protein leaves over) and fat takes the remainder. */
-function favoriteFromForm(name, calInput, proteinInput) {
+/** A hand-entered favorite always has kcal and protein; carbs and fat are optional.
+ *  When both are omitted/blank, carbs default to 50 % of energy (capped by protein) and fat takes the rest. */
+function favoriteFromForm(name, calInput, proteinInput, carbsInput = '', fatInput = '') {
   const cal = Math.max(1, Math.round(num(calInput, 500)));
   const p = Math.max(0, Math.round(num(proteinInput, (cal * 0.25) / 4)));
-  const c = Math.max(0, Math.min(Math.round((cal * 0.5) / 4), Math.floor((cal - p * 4) / 4)));
-  const f = Math.max(0, Math.round((cal - p * 4 - c * 4) / 9));
+  const hasC = carbsInput !== undefined && carbsInput !== null && String(carbsInput).trim() !== '' && Number.isFinite(num(carbsInput, NaN));
+  const hasF = fatInput !== undefined && fatInput !== null && String(fatInput).trim() !== '' && Number.isFinite(num(fatInput, NaN));
+  let c, f;
+  if (hasC && hasF) {
+    c = Math.max(0, Math.round(num(carbsInput, 0)));
+    f = Math.max(0, Math.round(num(fatInput, 0)));
+  } else if (hasC) {
+    c = Math.max(0, Math.round(num(carbsInput, 0)));
+    f = Math.max(0, Math.round((cal - p * 4 - c * 4) / 9));
+  } else if (hasF) {
+    f = Math.max(0, Math.round(num(fatInput, 0)));
+    c = Math.max(0, Math.round((cal - p * 4 - f * 9) / 4));
+  } else {
+    c = Math.max(0, Math.min(Math.round((cal * 0.5) / 4), Math.floor((cal - p * 4) / 4)));
+    f = Math.max(0, Math.round((cal - p * 4 - c * 4) / 9));
+  }
   return { id: uid(), name, cal, p, c, f, reasoning: '' };
 }
 
@@ -2770,6 +2785,7 @@ const state = {
   followToday: true,
   weightRange: 14,                   // number of entries in the weight chart; 0 = all
   tab: 'today',
+  dataTab: 'favs',
   theme: 'light',
   /** Meal-suggestion dialog: { slots, result, avoid, busy, correcting, error, ctrl } (see openSuggest), or null before first use. */
   suggest: null
@@ -3209,7 +3225,7 @@ const modal = {
     mealModal: () => {
       const fromFavorites = !!state.editing?.favId;
       state.editing = null;
-      if (fromFavorites) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true }));   // back to the favorites list
+      if (fromFavorites) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true, tab: 'favs' }));
     }
   },
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
@@ -3314,7 +3330,7 @@ const tabTitle = {
 };
 
 /* ── 9. Views ───────────────────────────────────────────────────────── */
-const selectedDate = () => $('#selectedDate').value || todayStr();
+const selectedDate = () => $('#selectedDate')?.value || todayStr();
 
 function applyI18n() {
   document.documentElement.lang = lang === 'zh' ? 'zh-TW' : 'en';
@@ -3429,12 +3445,24 @@ function renderStaticTemplates() {
   $('#calcStrategy').innerHTML = CALC_SLIDERS.strategy.map(calcSliderTemplate).join('');
 }
 
+function renderDateChrome(date = selectedDate()) {
+  const isToday = date === todayStr();
+  $('#todayJumpBtn')?.classList.toggle('hidden', isToday);
+  const note = $('#timelineDateNote');
+  if (note) {
+    note.classList.toggle('hidden', isToday);
+    const txt = $('#timelineDateText');
+    if (txt) txt.textContent = isToday ? '' : t('viewingDateNote', { d: date.slice(5).replace('-', '/') });
+  }
+}
+
 function renderAll() {
   const meals = db.meals(), date = selectedDate();
   const dayMeals = meals.filter(m => m.date === date);
+  renderDateChrome(date);
   renderDashboard(dayMeals, db.goalsFor(date), date);
   renderTimeline(dayMeals);
-  renderHistory(meals);
+  if (state.tab === 'history') renderHistory(meals);
   renderWeight();
   renderFavorites();
   renderBanner();
@@ -3458,10 +3486,14 @@ function renderDashboard(dayMeals, goals, date) {
   label.dataset.i18n = remain >= 0 ? 'remainCalLabel' : 'overCalLabel'; label.textContent = t(label.dataset.i18n);
   remainEl.className = `text-5xl sm:text-6xl font-bold leading-none mt-1 mono ${isOver
     ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`;
-  badge.textContent = status === 'onTarget' ? t('nearBadge') : isOver ? t('overBadge', { n: -remain }) : t('remainBadge', { n: remain });
-  badge.className = `text-xs font-semibold px-2.5 py-1 rounded-full border ${isOver
-    ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50'
-    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50'}`;
+  const badgeKey = { weightOnly: 'statusNotStarted', onTarget: 'nearBadge', over: 'statusOverTarget', under: 'statusOnTrack' }[status];
+  badge.textContent = t(badgeKey);
+  const badgeTone = status === 'weightOnly'
+    ? 'bg-slate-100 dark:bg-night-panel text-slate-600 dark:text-slate-300 border-slate-200 dark:border-night-border'
+    : isOver
+      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50'
+      : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50';
+  badge.className = `text-xs font-semibold px-2.5 py-1 rounded-full border ${badgeTone}`;
 
   const ratio = goals.cal > 0 ? Math.min(1, total.cal / goals.cal) : 0;
   const bar = $('#calBar');
@@ -3584,6 +3616,7 @@ function mealCardTemplate(m, isFavorite) {
         <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
                  hover:bg-slate-100 dark:hover:bg-night-hover
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
                  ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
           aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
           <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
@@ -3591,18 +3624,15 @@ function mealCardTemplate(m, isFavorite) {
         <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
                  hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                 hover:text-emerald-600 dark:hover:text-emerald-400"
+                 hover:text-emerald-600 dark:hover:text-emerald-400
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
           title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
         <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
                  hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                 hover:text-emerald-600 dark:hover:text-emerald-400"
+                 hover:text-emerald-600 dark:hover:text-emerald-400
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
           title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
-        <button type="button" data-action="delete-meal" data-id="${esc(m.id)}"
-          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                 hover:text-rose-600 dark:hover:text-rose-400"
-          title="${t('delete')}" aria-label="${t('delete')}">${icon('trash', 'text-lg')}</button>
       </div>
     </div>
     ${m.reasoning ? `<p class="text-xs text-slate-500 dark:text-slate-400 mb-2 leading-relaxed">${esc(m.reasoning)}</p>` : ''}
@@ -3624,8 +3654,6 @@ function mealCardTemplate(m, isFavorite) {
       <div class="flex justify-end gap-2 mt-2">
         <button type="button" data-action="log-again" data-id="${esc(m.id)}"
           class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
-        <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
-          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('pencil')}<span>${t('mealEdit')}</span></button>
       </div>
     </details>
   </article>`;
@@ -3654,6 +3682,7 @@ function renderHistory(meals) {
   meals.forEach(m => { const d = (days[m.date] ??= blank()); d.n++; d.cal += m.cal; d.p += m.p; d.c += m.c; d.f += m.f; });
 
   const dates = Object.keys(days).sort().reverse(), body = $('#historyBody');
+  if (!body) return;
   if (!dates.length) { body.innerHTML = `<div class="py-6 text-center text-slate-500 text-sm">${t('noHistory')}</div>`; return; }
   body.innerHTML = dates.map(date => {
     const goals = goalsOn(history, date) || current;
@@ -3661,8 +3690,9 @@ function renderHistory(meals) {
     const label = { weightOnly: t('weightOnly'), onTarget: t('onTarget'), over: `+${diff} kcal`, under: `${diff} kcal` }[status];
     const w = weightByDate[date];
     return `<button type="button" data-action="jump-date" data-date="${date}"
-      class="panel w-full text-left p-3 flex items-center gap-3
-             hover:border-emerald-400">
+      class="history-row panel w-full text-left p-3 flex items-center gap-3
+             hover:border-emerald-400 focus-visible:outline-none focus-visible:ring-2
+             focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
       <div class="w-14 shrink-0">
         <div class="font-bold mono">${date.slice(5).replace('-', '/')}</div>
         <div class="text-xs text-slate-500">${t('mealsN', { n: d.n })}</div>
@@ -4039,9 +4069,11 @@ const mealTime = {
   reset() { mealTime.auto = true; mealTime.refresh(); }
 };
 function setSelectedDate(date) {
-  const next = DATE_RE.test(date) ? date : todayStr();
-  $('#selectedDate').value = next;
+  const next = isValidDate(date) ? date : todayStr();
+  const input = $('#selectedDate');
+  if (input) input.value = next;
   state.followToday = next === todayStr();
+  syncUrlState();
   renderAll();
 }
 /** Runs every few seconds: elapsed counters, auto meal time, midnight rollover. */
@@ -4313,7 +4345,9 @@ async function runJob(job) {
     };
     Object.assign(job, { status: 'done', finishedAt: Date.now() });
     rec.outcome = 'ok';
-    toast(t('analysisDone', { s: ((Date.now() - startedAt) / 1000).toFixed(1) }));
+    const autoOpened = !state.analysis && findJob(job.id) === job;
+    if (autoOpened) openJobResult(job.id, null, { scroll: !document.hidden && !$$('.modal.open').length });
+    toast(t(autoOpened ? 'analysisDoneAuto' : 'analysisDone', { s: ((Date.now() - startedAt) / 1000).toFixed(1) }));
     tabTitle.notify(t('titleDone'));
   } catch (err) {
     const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
@@ -4355,7 +4389,7 @@ function dismissJob(id) { state.jobs = state.jobs.filter(j => j.id !== id); pers
 
 /** Loads a finished job into the editor; saving uses the job's own date and time.
  *  Unsaved edits of another result are only replaced after a second click. */
-function openJobResult(id, el) {
+function openJobResult(id, el, { scroll = true } = {}) {
   const job = findJob(id); if (!job?.result) return;
   clearToasts({ keepAction: true });
   const current = state.analysis;
@@ -4369,14 +4403,17 @@ function openJobResult(id, el) {
     source: r.angleCount === 0 ? 'text' : undefined
   };
   setPortion(100);
+  confirmTwice.reset();
   renderAnalysis();
-  $('#analysisResultBox').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (scroll) $('#analysisResultBox')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
 }
 
 /* 10.4 Analysis editor */
 function setPortion(percent) {
   state.portion = percent / 100;
-  $('#portionSlider').value = percent; $('#portionPctText').textContent = percent + '%';
+  const sl = $('#portionSlider'), pctEl = $('#portionPctText');
+  if (sl) sl.value = percent;
+  if (pctEl) pctEl.textContent = percent + '%';
   $$('[data-action="portion"]').forEach(b => {
     const on = Number(b.dataset.pct) === percent;
     b.classList.toggle('btn-primary', on); b.classList.toggle('btn-soft', !on); b.setAttribute('aria-pressed', String(on));
@@ -4400,7 +4437,8 @@ function onItemInput(el) {
   const v = num(el.value, NaN), field = el.dataset.item;
   if (!Number.isFinite(v) || v < 0) return;
   if (field === 'weight') {
-    if (v > 0) { it.weight = v / state.portion; renderAnalysisTotals(); }      // the input shows the eaten weight
+    it.weight = v / state.portion;                             // 0 g zeroes weight/macros while preserving density `d`
+    renderAnalysisTotals();
     return;
   }
   // A nutrient edit sets that item's per-gram density at the eaten weight. Editing P/C/F recomputes
@@ -4413,11 +4451,31 @@ function onItemInput(el) {
   }
   renderAnalysisTotals();
 }
+function addAnalysisItem() {
+  if (!state.analysis) return;
+  const weight = state.portion > 0 ? 100 / state.portion : 100;
+  state.analysis.items.push(toEditableItem({ name: t('newItem'), weight, cal: 0, p: 0, c: 0, f: 0 }));
+  state.analysis.dirty = true;
+  renderAnalysis();
+  $('#resTableBody > [data-idx]:last-child [data-item="name"]')?.select?.();
+}
+function discardAnalysis(el) {
+  if (!state.analysis) return;
+  const run = () => {
+    state.analysis = null;
+    renderAnalysis();
+    toast(t('analysisDiscarded'));
+  };
+  if (state.analysis.dirty && el) return confirmTwice(el, 'discardEdits', run);
+  run();
+}
 function removeAnalysisItem(idx) { if (!state.analysis) return; state.analysis.items.splice(idx, 1); state.analysis.dirty = true; renderAnalysis(); }
 
 function saveAnalysisAsMeal() {
-  const a = state.analysis; if (!a || !a.items.length) return;
-  const meal = mealFromAnalysis(a, {
+  const a = state.analysis; if (!a) return;
+  const validItems = a.items.filter(it => String(it.name || '').trim());
+  if (!validItems.length) return toast(t('mealNeedItem'), 'error');
+  const meal = mealFromAnalysis({ ...a, items: validItems }, {
     portion: state.portion,
     name: $('#resMealName').value.trim() || a.name,
     date: a.date || selectedDate(),
@@ -4434,6 +4492,7 @@ function saveAnalysisAsMeal() {
   }
   store.setStr(STORAGE_KEYS.hintResult, '1');
   if (a.jobId && findJob(a.jobId)) dismissJob(a.jobId);
+  confirmTwice.reset();
   state.analysis = null; renderAnalysis();
   toast(t('mealSaved')); renderAll();
 }
@@ -4492,8 +4551,12 @@ function removeFavorite(idx) {
 }
 function addFavoriteFromForm() {
   const name = $('#newFavName').value.trim(); if (!name) return;
-  db.saveFavs([...db.favs(), favoriteFromForm(name, $('#newFavCal').value, $('#newFavP').value)]);
-  $('#newFavName').value = ''; $('#favForm').classList.add('hidden');
+  const cEl = $('#newFavC'), fEl = $('#newFavF');
+  db.saveFavs([...db.favs(), favoriteFromForm(name, $('#newFavCal').value, $('#newFavP').value, cEl?.value, fEl?.value)]);
+  $('#newFavName').value = '';
+  if (cEl) cEl.value = '';
+  if (fEl) fEl.value = '';
+  $('#favForm').classList.add('hidden');
   renderFavManage(); renderFavorites(); toast(t('favAdded'));
 }
 
@@ -4586,8 +4649,8 @@ function toggleScaleRef(id) {
   renderRefRow();
 }
 function openRefManager() {
-  MODAL_OPENERS.dataModal('dataModal');
-  requestAnimationFrame(() => $('#refPanel').scrollIntoView({ block: 'start' }));
+  MODAL_OPENERS.dataModal('dataModal', { tab: 'favs' });
+  requestAnimationFrame(() => $('#refPanel')?.scrollIntoView?.({ block: 'start' }));
 }
 
 /* 10.6 Saved-meal editor (#mealModal)
@@ -5156,18 +5219,71 @@ function clearApiKey() {
 }
 
 /* 10.10 Navigation */
+const DATA_TABS = ['favs', 'backup', 'advanced'];
+function readUrlState() {
+  try {
+    const search = globalThis.location?.search || '';
+    if (!search) return { date: null, tab: null };
+    const p = new URL('http://x/' + (search.startsWith('?') ? search : '?' + search)).searchParams;
+    const rawDate = p.get('date'), rawTab = p.get('tab');
+    return {
+      date: rawDate && isValidDate(rawDate) ? rawDate : null,
+      tab: rawTab === 'history' || rawTab === 'today' ? rawTab : null
+    };
+  } catch { return { date: null, tab: null }; }
+}
+function syncUrlState() {
+  if (IS_CLAUDE) return;
+  try {
+    const loc = globalThis.location, hist = globalThis.history;
+    if (!loc || typeof hist?.replaceState !== 'function') return;
+    if (loc.protocol === 'file:' || loc.origin === 'null' || !loc.href) return;
+    const url = new URL(loc.href);
+    const date = selectedDate();
+    if (date && date !== todayStr()) url.searchParams.set('date', date);
+    else url.searchParams.delete('date');
+    if (state.tab && state.tab !== 'today') url.searchParams.set('tab', state.tab);
+    else url.searchParams.delete('tab');
+    const next = url.pathname + url.search + url.hash;
+    const cur = (loc.pathname || '') + (loc.search || '') + (loc.hash || '');
+    if (next !== cur) hist.replaceState(null, '', next);
+  } catch { /* sandboxed or restricted origin: ignore silently */ }
+}
+function restoreUrlState() {
+  const { date, tab } = readUrlState();
+  const initialDate = date || todayStr();
+  const dateInput = $('#selectedDate');
+  if (dateInput) dateInput.value = initialDate;
+  state.followToday = initialDate === todayStr();
+  switchTab(tab === 'history' ? 'history' : 'today', { syncUrl: false, render: false });
+}
 function shiftSelectedDate(days) { setSelectedDate(shiftDate(selectedDate(), days)); }
-function switchTab(tab) {
-  state.tab = tab;
+function switchTab(tab, { syncUrl = true, render = true } = {}) {
+  state.tab = tab === 'history' ? 'history' : 'today';
   $$('[data-action="switch-tab"]').forEach(b => {
-    const on = b.dataset.tab === tab;
+    const on = b.dataset.tab === state.tab;
     b.setAttribute('aria-selected', String(on));
     b.setAttribute('tabindex', on ? '0' : '-1');
   });
-  $('#timeline').classList.toggle('hidden', tab !== 'today');
-  $('#historyWrap').classList.toggle('hidden', tab !== 'history');
+  $('#todayPanel')?.classList.toggle('hidden', state.tab !== 'today');
+  $('#favoritesBar')?.classList.toggle('hidden', state.tab !== 'today');
+  $('#timeline')?.classList.toggle('hidden', state.tab !== 'today');
+  $('#historyWrap')?.classList.toggle('hidden', state.tab !== 'history');
+  if (render && state.tab === 'history') renderHistory(db.meals());
+  if (syncUrl) syncUrlState();
 }
-function jumpToDate(date) { switchTab('today'); setSelectedDate(date); }
+function switchDataTab(tab) {
+  const next = DATA_TABS.includes(tab) ? tab : 'favs';
+  confirmTwice.reset();
+  state.dataTab = next;
+  $$('[data-action="switch-data-tab"]').forEach(b => {
+    const on = b.dataset.dataTab === next;
+    b.setAttribute('aria-selected', String(on));
+    b.setAttribute('tabindex', on ? '0' : '-1');
+  });
+  DATA_TABS.forEach(k => { $('#dataPanel-' + k)?.classList.toggle('hidden', k !== next); });
+}
+function jumpToDate(date) { switchTab('today', { syncUrl: false }); setSelectedDate(date); }
 
 /* 10.11 Demo data & top banner
  * Seeded demo meals/weights carry `demo: true`, and demo favorites keep their fixed
@@ -5249,6 +5365,7 @@ const GOAL_PRESETS = [
 ];
 /** AI Studio screenshots for the key guide (personal data masked), stored next to index.html. */
 const GUIDE_IMAGE_FILES = { list: 'images/guide-list.jpg', create: 'images/guide-create.jpg', copied: 'images/guide-copied.jpg' };
+const GUIDE_IMAGE_DIMS = { list: [560, 606], create: [560, 455], copied: [560, 713] };
 /** Key guide: 3 steps. `images` refer to GUIDE_IMAGE_FILES; `link` adds the AI Studio button. */
 const KEY_GUIDE_STEPS = [
   { title: 'guideS1', desc: 'guideS1d', link: true },
@@ -5552,8 +5669,12 @@ function openKeyGuide() {
         <div class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">${t(s.desc)}</div>
         ${s.link ? `<a href="${AI_STUDIO_KEY_URL}" target="_blank" rel="noopener noreferrer"
           class="btn btn-primary w-full py-2.5"><span>${t('guideOpen')}</span>${icon('chevron-right')}</a>` : ''}
-        ${(s.images || []).filter(([id]) => shots[id]).map(([id, alt]) => `<img src="${shots[id]}" alt="${esc(t(alt))}" loading="lazy"
-          class="w-full rounded-xl border border-slate-200 dark:border-night-border" />`).join('')}
+        ${(s.images || []).filter(([id]) => shots[id]).map(([id, alt]) => {
+          const [w, h] = GUIDE_IMAGE_DIMS[id] || [];
+          const dims = w && h ? ` width="${w}" height="${h}"` : '';
+          return `<img src="${shots[id]}" alt="${esc(t(alt))}"${dims} loading="lazy"
+          class="w-full h-auto rounded-xl border border-slate-200 dark:border-night-border" />`;
+        }).join('')}
       </div></li>`).join('');
   const el = $('#keyGuide');
   if (!keyGuideOpen()) scrollLock.lock();
@@ -6011,7 +6132,11 @@ function toggleSuggestPlace(id) {
 /** Modal id → opener. Modals not listed simply open. */
 const MODAL_OPENERS = {
   goalModal: openGoalModal,
-  dataModal: (id, opts) => { renderFavManage(); renderRefManage(); renderBackupStatus(); photos.renderSettings(); modal.open('dataModal', opts); },
+  dataModal: (id, opts = {}) => {
+    switchDataTab(opts.tab || 'favs');
+    renderFavManage(); renderRefManage(); renderBackupStatus(); photos.renderSettings();
+    modal.open('dataModal', opts);
+  },
   apiModal: openApiModal
 };
 
@@ -6020,7 +6145,9 @@ const ACTIONS = {
   // navigation & chrome
   'date-prev': () => shiftSelectedDate(-1),
   'date-next': () => shiftSelectedDate(1),
+  'date-today': () => setSelectedDate(todayStr()),
   'switch-tab': el => switchTab(el.dataset.tab),
+  'switch-data-tab': el => switchDataTab(el.dataset.dataTab),
   'jump-date': el => jumpToDate(el.dataset.date),
   'weight-range': el => { state.weightRange = Number(el.dataset.range); renderWeight(); },
   'open-modal': el => (MODAL_OPENERS[el.dataset.modal] || modal.open)(el.dataset.modal),
@@ -6049,6 +6176,8 @@ const ACTIONS = {
   'job-retry': el => retryJob(el.dataset.id),
   'job-dismiss': el => dismissJob(el.dataset.id),
   'job-open': el => openJobResult(el.dataset.id, el),
+  'add-analysis-item': addAnalysisItem,
+  'discard-analysis': el => discardAnalysis(el),
   'remove-item': el => removeAnalysisItem(Number(el.dataset.idx)),
   'save-meal': saveAnalysisAsMeal,
   // meals & favorites
@@ -6170,6 +6299,7 @@ function bindEvents() {
         const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1)
           : tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
         if (next?.dataset.tab) switchTab(next.dataset.tab);
+        else if (next?.dataset.dataTab) switchDataTab(next.dataset.dataTab);
         next?.focus?.();
         return;
       }
@@ -6235,7 +6365,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   cloud.quiet = offline;
   initData({ unknownUser: offline });
   cloud.quiet = false;
-  $('#selectedDate').value = todayStr();
+  restoreUrlState();
   mealTime.reset();
   bindEvents();
   applyI18n();

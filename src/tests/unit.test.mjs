@@ -2118,3 +2118,526 @@ describe('theme, WCAG contrast & PWA meta', () => {
     assert.match(text.className, /\bdark:text-emerald-400\b/);
   });
 });
+
+describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', () => {
+  function makeDomEnv({ storage = {}, location = null, history = null } = {}) {
+    const docListeners = new Map();
+    let activeElement = null;
+
+    const matchesPart = (el, part) => {
+      part = part.trim();
+      if (!part) return false;
+      const tokens = part.match(/#[\w-]+|\.[\w-]+|\[[^\]]+\]|[a-z][a-z0-9]*/gi) || [];
+      if (!tokens.length) return false;
+      return tokens.every(tok => {
+        if (tok.startsWith('#')) return el.id === tok.slice(1);
+        if (tok.startsWith('.')) return el.classList.contains(tok.slice(1));
+        if (tok.startsWith('[')) {
+          const m = tok.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
+          if (!m) return false;
+          const val = el.getAttribute(m[1]);
+          return m[2] === undefined ? val !== null : val === m[2];
+        }
+        return el.tagName === tok.toUpperCase();
+      });
+    };
+    const matchesSel = (el, sel) => sel.split(',').some(p => matchesPart(el, p));
+
+    function mkEl(tag = 'div', opts = {}) {
+      const attrs = new Map();
+      const classes = new Set(opts.classes || []);
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: opts.id || '',
+        parentNode: null,
+        children: [],
+        style: {},
+        dataset: { ...(opts.dataset || {}) },
+        type: opts.type || '',
+        value: opts.value ?? '',
+        checked: !!opts.checked,
+        disabled: !!opts.disabled,
+        textContent: opts.textContent || '',
+        innerHTML: '',
+        placeholder: '',
+        isConnected: true,
+        scrollIntoView() {},
+        select() {},
+        get className() { return [...classes].join(' '); },
+        set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+        classList: {
+          add: (...cs) => cs.forEach(c => classes.add(c)),
+          remove: (...cs) => cs.forEach(c => classes.delete(c)),
+          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: c => classes.has(c)
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === 'id') el.id = String(v);
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            el.dataset[dk] = String(v);
+          }
+        },
+        getAttribute(k) {
+          if (k === 'id') return el.id || null;
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            if (el.dataset[dk] !== undefined) return String(el.dataset[dk]);
+          }
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        hasAttribute(k) { return el.getAttribute(k) !== null; },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (!n || typeof n !== 'object') continue;
+            n.parentNode = el;
+            el.children.push(n);
+          }
+          return el;
+        },
+        contains(other) {
+          for (let cur = other; cur; cur = cur.parentNode) if (cur === el) return true;
+          return false;
+        },
+        closest(sel) {
+          for (let cur = el; cur; cur = cur.parentNode) if (matchesSel(cur, sel)) return cur;
+          return null;
+        },
+        querySelectorAll(sel) {
+          // Support simple direct-child / descendant selectors like "#resTableBody > [data-idx="0"]"
+          const parts = sel.split(/\s*>\s*|\s+/).filter(Boolean);
+          const findAll = (root, token) => {
+            const out = [];
+            const walk = node => {
+              for (const c of node.children) {
+                if (matchesSel(c, token)) out.push(c);
+                walk(c);
+              }
+            };
+            walk(root);
+            return out;
+          };
+          let cur = [el];
+          for (const part of parts) {
+            const next = [];
+            for (const node of cur) next.push(...findAll(node, part));
+            cur = next;
+          }
+          return cur;
+        },
+        querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+        focus() { activeElement = el; },
+        addEventListener() {}, removeEventListener() {}
+      };
+      for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
+      return el;
+    }
+
+    const body = mkEl('body');
+    const doc = {
+      body,
+      documentElement: mkEl('html', { attrs: { lang: 'zh-TW' } }),
+      get activeElement() { return activeElement; },
+      set activeElement(v) { activeElement = v; },
+      hidden: false,
+      title: 'NutriLens AI',
+      querySelector: sel => body.querySelector(sel),
+      querySelectorAll: sel => body.querySelectorAll(sel),
+      getElementById: id => body.querySelector('#' + id),
+      createElement: tag => mkEl(tag),
+      addEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
+      removeEventListener() {},
+      dispatch(type, init = {}) {
+        let prevented = false;
+        const ev = { type, target: body, key: '', shiftKey: false, preventDefault() { prevented = true; }, ...init,
+          get defaultPrevented() { return prevented; } };
+        for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
+        return ev;
+      }
+    };
+    const globals = { document: doc, window: { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {} },
+      requestAnimationFrame: cb => cb() };
+    if (location) globals.location = location;
+    if (history) globals.history = history;
+    const a = loadApp({ storage, globals });
+    return { app: a, doc, body, mkEl };
+  }
+
+  test('onItemInput accepts 0 g (zeroes weight & macros) and preserves density d so changing back to 100 g restores macros', () => {
+    const { app: a, body, mkEl } = makeDomEnv();
+    const resTableBody = mkEl('div', { id: 'resTableBody' });
+    const row = mkEl('div', { dataset: { idx: '0' } });
+    const weightIn = mkEl('input', { dataset: { item: 'weight' }, value: '200' });
+    const calIn = mkEl('input', { dataset: { item: 'cal' }, value: '360' });
+    const pIn = mkEl('input', { dataset: { item: 'p' }, value: '6' });
+    const cIn = mkEl('input', { dataset: { item: 'c' }, value: '80' });
+    const fIn = mkEl('input', { dataset: { item: 'f' }, value: '0.6' });
+    row.append(weightIn, calIn, pIn, cIn, fIn);
+    resTableBody.append(row);
+    const resRange = mkEl('div', { id: 'resRange' });
+    const resFatLedger = mkEl('div', { id: 'resFatLedger' });
+    const resTotalCal = mkEl('span', { id: 'resTotalCal' });
+    const resTotalP = mkEl('b', { id: 'resTotalP' });
+    const resTotalC = mkEl('b', { id: 'resTotalC' });
+    const resTotalF = mkEl('b', { id: 'resTotalF' });
+    body.append(resTableBody, resRange, resFatLedger, resTotalCal, resTotalP, resTotalC, resTotalF);
+
+    a.run(`state.portion = 1;
+      state.analysis = { name: '白飯餐', dirty: false, items: [{ name: '白飯', weight: 200,
+        d: { cal: 1.8, p: 0.03, c: 0.4, f: 0.003 } }] };`);
+
+    // 1. Edit weight to 0 g -> weight & displayed macros zero out, density d preserved.
+    weightIn.value = '0';
+    a.get('onItemInput')(weightIn);
+    const it0 = plain(a.get('state').analysis.items[0]);
+    assert.equal(it0.weight, 0, 'weight must become 0 when user types 0 g');
+    assert.deepEqual(it0.d, { cal: 1.8, p: 0.03, c: 0.4, f: 0.003 }, 'density d must be preserved at 0 g');
+    assert.equal(calIn.value, 0);
+    assert.equal(pIn.value, 0);
+    assert.equal(cIn.value, 0);
+    assert.equal(fIn.value, 0);
+    assert.equal(resTotalCal.textContent, 0);
+
+    // 2. Change back to 100 g -> macros restored accurately from preserved density d.
+    weightIn.value = '100';
+    a.get('onItemInput')(weightIn);
+    const it100 = plain(a.get('state').analysis.items[0]);
+    assert.equal(it100.weight, 100);
+    assert.equal(calIn.value, 180);
+    assert.equal(pIn.value, 3);
+    assert.equal(cIn.value, 40);
+    assert.equal(fIn.value, 0.3);
+    assert.equal(resTotalCal.textContent, 180);
+    assert.equal(resTotalC.textContent, 40);
+  });
+
+  test('saveAnalysisAsMeal shows mealNeedItem error toast when items are empty or unnamed', () => {
+    const { app: a, body, mkEl } = makeDomEnv();
+    body.append(mkEl('input', { id: 'resMealName', value: '空餐' }));
+    a.run('globalThis.__toasts = []; toast = (msg, type = "success") => { globalThis.__toasts.push({ msg, type }); };');
+
+    // 0 items
+    a.run('state.analysis = { name: "空餐", reasoning: "", angleCount: 1, items: [] }; state.portion = 1;');
+    a.get('saveAnalysisAsMeal')();
+    let toasts = plain(a.get('globalThis.__toasts'));
+    assert.equal(toasts.length, 1, 'saving with 0 items must show a toast instead of silently returning');
+    assert.equal(toasts[0].type, 'error');
+    assert.equal(toasts[0].msg, a.get('t')('mealNeedItem'));
+    assert.equal(a.get('db').meals().length, 0);
+    assert.ok(a.get('state').analysis, 'state.analysis must remain open when save is rejected');
+
+    // Unnamed item only
+    a.run('state.analysis = { name: "空餐", reasoning: "", angleCount: 1, items: [{ name: "   ", weight: 100, d: { cal: 1, p: 0, c: 0, f: 0 } }] };');
+    a.get('saveAnalysisAsMeal')();
+    toasts = plain(a.get('globalThis.__toasts'));
+    assert.equal(toasts.length, 2);
+    assert.equal(toasts[1].type, 'error');
+    assert.equal(toasts[1].msg, a.get('t')('mealNeedItem'));
+  });
+
+  test('#analysisResultBox supports add-analysis-item, discard-analysis (confirmTwice when dirty), and runJob auto-opens when editor is empty', async () => {
+    const { app: a, body, mkEl } = makeDomEnv();
+    const resBox = mkEl('div', { id: 'analysisResultBox', classes: ['hidden'] });
+    const resMealName = mkEl('input', { id: 'resMealName' });
+    const resBadge = mkEl('span', { id: 'resBadge' });
+    const resReasoning = mkEl('p', { id: 'resReasoning' });
+    const resMeta = mkEl('p', { id: 'resMeta' });
+    const resTableBody = mkEl('div', { id: 'resTableBody' });
+    const firstResultHint = mkEl('div', { id: 'firstResultHint' });
+    const resRange = mkEl('div', { id: 'resRange' });
+    const resFatLedger = mkEl('div', { id: 'resFatLedger' });
+    const resTotalCal = mkEl('span', { id: 'resTotalCal' });
+    const resTotalP = mkEl('b', { id: 'resTotalP' });
+    const resTotalC = mkEl('b', { id: 'resTotalC' });
+    const resTotalF = mkEl('b', { id: 'resTotalF' });
+    const portionSlider = mkEl('input', { id: 'portionSlider', value: '100' });
+    const portionPctText = mkEl('strong', { id: 'portionPctText' });
+    const jobsPanel = mkEl('div', { id: 'jobsPanel' });
+    const discardBtn = mkEl('button', { type: 'button', dataset: { action: 'discard-analysis' } });
+    const discardSpan = mkEl('span', { dataset: { i18n: 'btnDiscardResult' }, textContent: '捨棄結果' });
+    discardBtn.append(discardSpan);
+    resBox.append(resMealName, resBadge, resReasoning, resMeta, resTableBody, firstResultHint, resRange, resFatLedger,
+      resTotalCal, resTotalP, resTotalC, resTotalF, portionSlider, portionPctText, discardBtn);
+    body.append(resBox, jobsPanel);
+
+    a.run(`globalThis.__toasts = []; toast = (msg, type = 'success') => { globalThis.__toasts.push({ msg, type }); };
+      analyzeJob = async () => ({ name: '烤鮭魚餐盒', reasoning: 'ok', modelUsed: 'demo', isDemo: true,
+        items: [{ name: '鮭魚', weight: 120, cal: 240, p: 24, c: 0, f: 16 }] });`);
+
+    // 1. runJob auto-opens result when state.analysis is null.
+    const j1 = { id: 'j-auto-1', date: '2026-10-01', time: '12:00', note: '', images: [], imageInfo: [], lang: 'zh', status: 'running' };
+    a.run(`state.jobs = [${JSON.stringify(j1)}]; state.analysis = null;`);
+    await a.get('runJob')(a.get('state').jobs[0]);
+    assert.ok(a.get('state').analysis, 'runJob must auto-open result when editor is empty');
+    assert.equal(a.get('state').analysis.jobId, 'j-auto-1');
+    assert.equal(resBox.classList.contains('hidden'), false);
+
+    // 2. Second runJob finishing while editor is already open must NOT overwrite current analysis.
+    const j2 = { id: 'j-auto-2', date: '2026-10-01', time: '18:00', note: '', images: [], imageInfo: [], lang: 'zh', status: 'running' };
+    a.run(`state.jobs.push(${JSON.stringify(j2)});`);
+    await a.get('runJob')(a.get('state').jobs[1]);
+    assert.equal(a.get('state').analysis.jobId, 'j-auto-1', 'runJob must not overwrite an already-open analysis');
+
+    // 3. add-analysis-item appends an editable item and marks analysis dirty.
+    assert.equal(typeof a.get('ACTIONS')['add-analysis-item'], 'function', 'add-analysis-item action must exist');
+    a.get('ACTIONS')['add-analysis-item']();
+    assert.equal(a.get('state').analysis.items.length, 2);
+    assert.equal(a.get('state').analysis.dirty, true);
+
+    // 4. discard-analysis requires confirmTwice when dirty.
+    assert.equal(typeof a.get('ACTIONS')['discard-analysis'], 'function', 'discard-analysis action must exist');
+    a.get('ACTIONS')['discard-analysis'](discardBtn);
+    assert.ok(a.get('state').analysis, 'first click on dirty discard-analysis must arm confirmTwice');
+    assert.equal(discardSpan.textContent, a.get('t')('discardEdits'));
+    a.get('ACTIONS')['discard-analysis'](discardBtn);
+    assert.equal(a.get('state').analysis, null, 'second click must discard analysis');
+    assert.equal(resBox.classList.contains('hidden'), true);
+
+    // 5. Clean analysis discards immediately on first click.
+    a.get('openJobResult')('j-auto-2');
+    assert.equal(a.get('state').analysis.dirty, false);
+    a.get('ACTIONS')['discard-analysis'](discardBtn);
+    assert.equal(a.get('state').analysis, null, 'clean analysis must discard on first click');
+  });
+
+  test('switching to history tab hides #favoritesBar and renderAll skips rebuilding #historyBody while on today tab', () => {
+    const { app: a, body, mkEl } = makeDomEnv();
+    const selectedDate = mkEl('input', { id: 'selectedDate', value: a.get('todayStr')() });
+    const tabToday = mkEl('button', { id: 'tab-today', dataset: { action: 'switch-tab', tab: 'today' }, attrs: { role: 'tab', 'aria-selected': 'true', tabindex: '0' } });
+    const tabHistory = mkEl('button', { id: 'tab-history', dataset: { action: 'switch-tab', tab: 'history' }, attrs: { role: 'tab', 'aria-selected': 'false', tabindex: '-1' } });
+    const todayPanel = mkEl('div', { id: 'todayPanel' });
+    const favoritesBar = mkEl('div', { id: 'favoritesBar' });
+    const timeline = mkEl('div', { id: 'timeline' });
+    todayPanel.append(favoritesBar, timeline);
+    const historyWrap = mkEl('div', { id: 'historyWrap', classes: ['hidden'] });
+    const historyBody = mkEl('div', { id: 'historyBody' });
+    historyWrap.append(historyBody);
+    body.append(selectedDate, tabToday, tabHistory, todayPanel, historyWrap);
+
+    a.run('renderDashboard = () => {}; renderTimeline = () => {}; renderWeight = () => {}; renderFavorites = () => {}; renderBanner = () => {};');
+    a.get('db').saveMeals([
+      { id: 'm1', date: '2026-10-01', time: '12:00', name: '便當', cal: 600, p: 35, c: 70, f: 18, items: [] },
+      { id: 'm2', date: '2026-10-02', time: '12:00', name: '沙拉', cal: 400, p: 30, c: 35, f: 12, items: [] }
+    ]);
+
+    // On today tab: renderAll must NOT rebuild #historyBody.
+    a.run("state.tab = 'today';");
+    a.get('renderAll')();
+    assert.equal(historyBody.innerHTML, '', 'renderAll must skip renderHistory while on today tab');
+    assert.equal(favoritesBar.classList.contains('hidden'), false);
+
+    // Switching to history tab hides #favoritesBar and renders #historyBody on demand with .history-row.
+    a.get('switchTab')('history');
+    assert.equal(favoritesBar.classList.contains('hidden'), true, '#favoritesBar must be hidden on history tab');
+    assert.equal(todayPanel.classList.contains('hidden'), true, '#todayPanel must be hidden on history tab');
+    assert.equal(historyWrap.classList.contains('hidden'), false);
+    assert.match(historyBody.innerHTML, /10\/02/);
+    assert.match(historyBody.innerHTML, /\bhistory-row\b/, 'history rows must apply .history-row for content-visibility: auto');
+
+    // Switching back to today restores #favoritesBar.
+    a.get('switchTab')('today');
+    assert.equal(favoritesBar.classList.contains('hidden'), false);
+    assert.equal(todayPanel.classList.contains('hidden'), false);
+    assert.equal(historyWrap.classList.contains('hidden'), true);
+  });
+
+  test('setSelectedDate/switchTab sync non-today date and tab via history.replaceState, restore on init, and toggle today quick-return button', () => {
+    const replaced = [];
+    const loc = { href: 'https://example.com/nutrilens/', origin: 'https://example.com', protocol: 'https:', pathname: '/nutrilens/', search: '', hash: '' };
+    const hist = {
+      replaceState(_st, _t, url) {
+        replaced.push(url);
+        const u = new URL(url, loc.origin);
+        loc.href = u.href; loc.pathname = u.pathname; loc.search = u.search; loc.hash = u.hash;
+      }
+    };
+    const { app: a, body, mkEl } = makeDomEnv({ location: loc, history: hist });
+    const selectedDate = mkEl('input', { id: 'selectedDate', value: a.get('todayStr')() });
+    const todayJumpBtn = mkEl('button', { id: 'todayJumpBtn', classes: ['hidden'] });
+    const timelineDateNote = mkEl('div', { id: 'timelineDateNote', classes: ['hidden'] });
+    const timelineDateText = mkEl('span', { id: 'timelineDateText' });
+    timelineDateNote.append(timelineDateText);
+    const todayPanel = mkEl('div', { id: 'todayPanel' });
+    const favoritesBar = mkEl('div', { id: 'favoritesBar' });
+    const timeline = mkEl('div', { id: 'timeline' });
+    const historyWrap = mkEl('div', { id: 'historyWrap', classes: ['hidden'] });
+    const historyBody = mkEl('div', { id: 'historyBody' });
+    historyWrap.append(historyBody);
+    body.append(selectedDate, todayJumpBtn, timelineDateNote, todayPanel, favoritesBar, timeline, historyWrap);
+    a.run('renderDashboard = () => {}; renderTimeline = () => {}; renderWeight = () => {}; renderFavorites = () => {}; renderBanner = () => {};');
+
+    // Non-today date -> shows today button & date note, syncs ?date=
+    a.get('setSelectedDate')('2026-10-15');
+    assert.equal(todayJumpBtn.classList.contains('hidden'), false, '#todayJumpBtn must show on non-today date');
+    assert.equal(timelineDateNote.classList.contains('hidden'), false, '#timelineDateNote must show on non-today date');
+    assert.match(timelineDateText.textContent, /10\/15/);
+    assert.equal(replaced.at(-1), '/nutrilens/?date=2026-10-15');
+
+    // Switch to history -> syncs both ?date= and &tab=history
+    a.get('switchTab')('history');
+    assert.equal(replaced.at(-1), '/nutrilens/?date=2026-10-15&tab=history');
+
+    // Quick-return to today -> hides today button & date note, drops date from URL
+    assert.equal(typeof a.get('ACTIONS')['date-today'], 'function', 'date-today action must exist');
+    a.get('ACTIONS')['date-today']();
+    assert.equal(selectedDate.value, a.get('todayStr')());
+    assert.equal(todayJumpBtn.classList.contains('hidden'), true);
+    assert.equal(timelineDateNote.classList.contains('hidden'), true);
+    assert.equal(replaced.at(-1), '/nutrilens/?tab=history');
+
+    // Back to today tab -> clean URL without query params
+    a.get('switchTab')('today');
+    assert.equal(replaced.at(-1), '/nutrilens/');
+
+    // Boot URL restoration from ?date=2026-10-12&tab=history
+    const locBoot = { href: 'https://example.com/nutrilens/?date=2026-10-12&tab=history', origin: 'https://example.com',
+      protocol: 'https:', pathname: '/nutrilens/', search: '?date=2026-10-12&tab=history', hash: '' };
+    const env2 = makeDomEnv({ location: locBoot, history: { replaceState() {} } });
+    const sd2 = env2.mkEl('input', { id: 'selectedDate', value: '' });
+    const tp2 = env2.mkEl('div', { id: 'todayPanel' });
+    const fb2 = env2.mkEl('div', { id: 'favoritesBar' });
+    const tl2 = env2.mkEl('div', { id: 'timeline' });
+    const hw2 = env2.mkEl('div', { id: 'historyWrap', classes: ['hidden'] });
+    const hb2 = env2.mkEl('div', { id: 'historyBody' });
+    hw2.append(hb2);
+    env2.body.append(sd2, tp2, fb2, tl2, hw2);
+    env2.app.get('restoreUrlState')();
+    assert.equal(sd2.value, '2026-10-12');
+    assert.equal(env2.app.get('state').followToday, false);
+    assert.equal(env2.app.get('state').tab, 'history');
+    assert.equal(hw2.classList.contains('hidden'), false);
+    assert.equal(fb2.classList.contains('hidden'), true);
+
+    // file:// / throwing replaceState never throws.
+    const env3 = makeDomEnv({
+      location: { href: 'file:///tmp/index.html', origin: 'null', protocol: 'file:', pathname: '/tmp/index.html', search: '', hash: '' },
+      history: { replaceState() { throw new Error('SecurityError'); } }
+    });
+    env3.body.append(env3.mkEl('input', { id: 'selectedDate', value: '' }));
+    env3.app.run('renderAll = () => {};');
+    assert.doesNotThrow(() => env3.app.get('setSelectedDate')('2026-10-15'));
+  });
+
+  test('favoriteFromForm supports optional carbs/fat while keeping 50% fallback when blank, and addFavoriteFromForm reads #newFavC/#newFavF', () => {
+    const { app: a, body, mkEl } = makeDomEnv();
+    const f = a.get('favoriteFromForm');
+
+    // Backward-compatible fallback when carbs & fat are omitted or blank
+    const legacy = plain(f('便當', '500', '30'));
+    assert.deepEqual({ cal: legacy.cal, p: legacy.p, c: legacy.c, f: legacy.f }, { cal: 500, p: 30, c: 63, f: 14 });
+    const blank = plain(f('便當', '500', '30', '', ''));
+    assert.deepEqual({ cal: blank.cal, p: blank.p, c: blank.c, f: blank.f }, { cal: 500, p: 30, c: 63, f: 14 });
+
+    // Both carbs and fat provided
+    const full = plain(f('雞胸餐', '450', '40', '45', '12'));
+    assert.deepEqual({ cal: full.cal, p: full.p, c: full.c, f: full.f }, { cal: 450, p: 40, c: 45, f: 12 });
+
+    // Only carbs provided -> fat fills remainder
+    const onlyC = plain(f('飯糰', '500', '30', '50', ''));
+    assert.deepEqual({ cal: onlyC.cal, p: onlyC.p, c: onlyC.c, f: onlyC.f }, { cal: 500, p: 30, c: 50, f: 20 });
+
+    // Only fat provided -> carbs fills remainder
+    const onlyF = plain(f('酪梨', '500', '30', '', '10'));
+    assert.deepEqual({ cal: onlyF.cal, p: onlyF.p, c: onlyF.c, f: onlyF.f }, { cal: 500, p: 30, c: 73, f: 10 });
+
+    // addFavoriteFromForm wires #newFavC and #newFavF and clears them on submit
+    const form = mkEl('form', { id: 'favForm' });
+    const nIn = mkEl('input', { id: 'newFavName', value: '鮪魚蛋餅' });
+    const calIn = mkEl('input', { id: 'newFavCal', value: '380' });
+    const pIn = mkEl('input', { id: 'newFavP', value: '22' });
+    const cIn = mkEl('input', { id: 'newFavC', value: '36' });
+    const fIn = mkEl('input', { id: 'newFavF', value: '16' });
+    form.append(nIn, calIn, pIn, cIn, fIn);
+    body.append(form);
+    a.run('renderFavManage = () => {}; renderFavorites = () => {}; toast = () => {};');
+    a.get('addFavoriteFromForm')();
+    const saved = plain(a.get('db').favs()).at(-1);
+    assert.deepEqual({ name: saved.name, cal: saved.cal, p: saved.p, c: saved.c, f: saved.f },
+      { name: '鮪魚蛋餅', cal: 380, p: 22, c: 36, f: 16 });
+    assert.equal(cIn.value, '');
+    assert.equal(fIn.value, '');
+  });
+
+  test('#dataModal 3-tab WAI-ARIA navigation, manage-refs tab selection, dashboard badge deduplication, mealCard streamlining, and keyGuide dimensions', () => {
+    const { app: a, doc, body, mkEl } = makeDomEnv();
+    const dataModal = mkEl('div', { id: 'dataModal', classes: ['modal'], attrs: { role: 'dialog', 'aria-labelledby': 'dataModalTitle' } });
+    const title = mkEl('h3', { id: 'dataModalTitle', attrs: { tabindex: '-1' } });
+    const tablist = mkEl('div', { attrs: { role: 'tablist' } });
+    const tFavs = mkEl('button', { id: 'dataTab-favs', dataset: { action: 'switch-data-tab', dataTab: 'favs' }, attrs: { role: 'tab', 'aria-selected': 'true', tabindex: '0' } });
+    const tBackup = mkEl('button', { id: 'dataTab-backup', dataset: { action: 'switch-data-tab', dataTab: 'backup' }, attrs: { role: 'tab', 'aria-selected': 'false', tabindex: '-1' } });
+    const tAdv = mkEl('button', { id: 'dataTab-advanced', dataset: { action: 'switch-data-tab', dataTab: 'advanced' }, attrs: { role: 'tab', 'aria-selected': 'false', tabindex: '-1' } });
+    tablist.append(tFavs, tBackup, tAdv);
+    const pFavs = mkEl('div', { id: 'dataPanel-favs' });
+    const refPanel = mkEl('div', { id: 'refPanel' });
+    pFavs.append(refPanel);
+    const pBackup = mkEl('div', { id: 'dataPanel-backup', classes: ['hidden'] });
+    const pAdv = mkEl('div', { id: 'dataPanel-advanced', classes: ['hidden'] });
+    dataModal.append(title, tablist, pFavs, pBackup, pAdv);
+
+    // Dashboard & keyGuide elements
+    const dashIds = ['dashboardTitle', 'totalCalDisplay', 'goalCalDisplay', 'mealCountDisplay', 'suggestBtn',
+      'remainCalDisplay', 'calorieStatusBadge', 'remainCalLabel', 'calBar', 'plateStrip'];
+    const dashEls = Object.fromEntries(dashIds.map(id => [id, mkEl('div', { id })]));
+    const keyGuide = mkEl('div', { id: 'keyGuide', classes: ['hidden'] });
+    const guideTitle = mkEl('h3', { id: 'guideTitle', attrs: { tabindex: '-1' } });
+    const guideSteps = mkEl('ol', { id: 'guideSteps' });
+    keyGuide.append(guideTitle, guideSteps);
+    body.append(dataModal, ...Object.values(dashEls), keyGuide);
+
+    a.run('renderFavManage = () => {}; renderRefManage = () => {}; renderBackupStatus = () => {}; photos.renderSettings = () => {}; renderPlates = () => {};');
+    a.get('bindEvents')();
+
+    // 1. ArrowRight cycles #dataModal tabs with roving tabindex
+    tFavs.focus();
+    doc.dispatch('keydown', { key: 'ArrowRight', target: tFavs });
+    assert.equal(a.get('state').dataTab, 'backup');
+    assert.equal(tBackup.getAttribute('aria-selected'), 'true');
+    assert.equal(tBackup.getAttribute('tabindex'), '0');
+    assert.equal(tFavs.getAttribute('tabindex'), '-1');
+    assert.equal(pBackup.classList.contains('hidden'), false);
+    assert.equal(pFavs.classList.contains('hidden'), true);
+    assert.equal(doc.activeElement, tBackup);
+
+    doc.dispatch('keydown', { key: 'End', target: tBackup });
+    assert.equal(a.get('state').dataTab, 'advanced');
+    assert.equal(pAdv.classList.contains('hidden'), false);
+
+    // 2. openRefManager always activates first tab ('favs')
+    a.get('openRefManager')();
+    assert.equal(a.get('state').dataTab, 'favs');
+    assert.equal(pFavs.classList.contains('hidden'), false);
+    assert.equal(pAdv.classList.contains('hidden'), true);
+
+    // 3. Dashboard badge shows concise status label (never repeats numeric remaining kcal)
+    a.run('MACROS.forEach(m => {});'); // macro bars omitted -> stub MACROS loop check via real elements
+    for (const m of a.get('MACROS')) {
+      for (const prefix of ['total', 'goal', 'pct', 'over', 'bar', 'prog']) body.append(mkEl('div', { id: prefix + m.id }));
+    }
+    const today = a.get('todayStr')();
+    a.get('renderDashboard')([{ id: 'm1', cal: 400, p: 30, c: 40, f: 12, time: '12:00', name: '餐' }], { cal: 2000, p: 120, c: 200, f: 60 }, today);
+    assert.doesNotMatch(dashEls.calorieStatusBadge.textContent, /1600/, 'dashboard badge must not duplicate the 1600 kcal hero number');
+    assert.equal(dashEls.calorieStatusBadge.textContent, a.get('t')('statusOnTrack'));
+    a.get('renderDashboard')([{ id: 'm1', cal: 2300, p: 120, c: 240, f: 80, time: '12:00', name: '餐' }], { cal: 2000, p: 120, c: 200, f: 60 }, today);
+    assert.doesNotMatch(dashEls.calorieStatusBadge.textContent, /300/, 'over badge must not duplicate the 300 kcal hero number');
+    assert.equal(dashEls.calorieStatusBadge.textContent, a.get('t')('statusOverTarget'));
+
+    // 4. Meal card removes top-right delete icon & duplicate edit button inside <details>
+    const cardHtml = a.get('mealCardTemplate')({ id: 'm1', time: '12:00', name: '雞胸便當', angleCount: 1, cal: 500, p: 40, c: 50, f: 12, items: [] }, false);
+    assert.doesNotMatch(cardHtml, /data-action="delete-meal"/, 'meal card header must not show direct delete icon');
+    assert.equal((cardHtml.match(/data-action="edit-meal"/g) || []).length, 1, 'meal card must have only one edit-meal button');
+
+    // 5. Key guide images include explicit width and height to prevent CLS
+    a.get('openKeyGuide')();
+    assert.match(guideSteps.innerHTML, /guide-list\.jpg[^>]*width="560"[^>]*height="606"/);
+    assert.match(guideSteps.innerHTML, /guide-create\.jpg[^>]*width="560"[^>]*height="455"/);
+    assert.match(guideSteps.innerHTML, /guide-copied\.jpg[^>]*width="560"[^>]*height="713"/);
+  });
+});
+

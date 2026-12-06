@@ -577,7 +577,23 @@ const I18N = {
     btnRedetectTier: '重新偵測',
     tierUpdatedPaid: '已偵測為付費層級',
     tierUpdatedFree: '已偵測為免費層級（使用 {m}）',
-    tierUpdatedUnknown: '暫時無法偵測層級，將先使用 {m}'
+    tierUpdatedUnknown: '暫時無法偵測層級，將先使用 {m}',
+    btnDiscardResult: '捨棄結果',
+    analysisDiscarded: '已捨棄分析結果',
+    analysisDoneAuto: '分析好了，已展開結果供確認',
+    dataTabFavs: '常用與比例尺',
+    dataTabBackup: '備份與照片',
+    dataTabAdvanced: '進階工具',
+    favCarbsTitle: '碳水 (g)',
+    favFatTitle: '脂肪 (g)',
+    favMacroOptional: '選填',
+    btnBackToday: '今天',
+    viewingDateNote: '正在檢視 {d} 的紀錄',
+    statusNotStarted: '尚未記錄',
+    statusOnTrack: '進度正常',
+    statusOverTarget: '已超標',
+    shareMealAlt: '{name}（{cal} kcal）分享圖預覽',
+    shareDayAlt: '{d} 飲食紀錄分享圖預覽'
   },
   en: {
     appTitle: 'NutriLens AI Meal Tracker',
@@ -1147,7 +1163,23 @@ const I18N = {
     btnRedetectTier: 'Re-detect',
     tierUpdatedPaid: 'Detected paid API tier',
     tierUpdatedFree: 'Detected free API tier (using {m})',
-    tierUpdatedUnknown: 'Could not detect tier right now; using {m} for now'
+    tierUpdatedUnknown: 'Could not detect tier right now; using {m} for now',
+    btnDiscardResult: 'Discard result',
+    analysisDiscarded: 'Analysis result discarded',
+    analysisDoneAuto: 'Done — result opened below for review',
+    dataTabFavs: 'Usual & scale',
+    dataTabBackup: 'Backup & photos',
+    dataTabAdvanced: 'Advanced',
+    favCarbsTitle: 'Carbs (g)',
+    favFatTitle: 'Fat (g)',
+    favMacroOptional: 'Optional',
+    btnBackToday: 'Today',
+    viewingDateNote: 'Viewing records for {d}',
+    statusNotStarted: 'Not logged',
+    statusOnTrack: 'On track',
+    statusOverTarget: 'Over target',
+    shareMealAlt: 'Share image preview for {name} ({cal} kcal)',
+    shareDayAlt: 'Share image preview for {d} meal log'
   }
 };
 

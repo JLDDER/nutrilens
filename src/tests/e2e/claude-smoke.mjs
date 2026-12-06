@@ -144,6 +144,7 @@ it('backup button with photos only in the cloud: feedback at once, saved without
   await page.waitForFunction(() => document.querySelector('#selectedDate')?.value, null, { timeout: 15000 });
   await page.waitForTimeout(500);
   await page.evaluate(() => MODAL_OPENERS.dataModal('dataModal'));
+  await page.click('#dataTab-backup');
   await page.click('[data-action="export-json"]');
   await page.waitForFunction(() => /正在準備備份/.test(document.querySelector('#toastContainer')?.textContent || ''), null, { timeout: 1000 });
   await page.waitForFunction(() => window.__fake.saves.length === 1, null, { timeout: 15000 });
