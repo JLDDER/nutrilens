@@ -2472,7 +2472,6 @@ const state = {
   weightRange: 14,                   // number of entries in the weight chart; 0 = all
   tab: 'today',
   theme: 'light',
-  charts: { weight: null },
   /** Meal-suggestion dialog: { slots, result, avoid, busy, correcting, error, ctrl } (see openSuggest), or null before first use. */
   suggest: null
 };
@@ -3031,56 +3030,8 @@ function renderWeight() {
   renderWeightChart(list);
 }
 
-const chartColors = () => state.theme === 'dark'
-  ? { grid: '#26332D', tick: '#87978F', point: '#1A2420', line: '#76AE98', avg: '#E1E8E3' }
-  : { grid: '#D0DAD4', tick: '#5B6C65', point: '#ffffff', line: '#3F6E5E', avg: '#1E2B27' };
-const chartsAvailable = () => typeof Chart !== 'undefined';  // Chart.js comes from a CDN and may fail to load
-
-/** Axis ticks and tooltips: one decimal (Chart.js steps such as 0.4 produce 90.80000000000003). */
+/** Axis ticks and tooltips: one decimal. */
 const kg1 = v => `${Number(v).toFixed(1)} kg`;
-function renderWeightChart(list) {
-  const canvas = $('#weightHistoryChart');
-  if (!canvas || !chartsAvailable()) return;
-  const ma = movingAverage(list, 7);                         // compute on the full list, then slice
-  const n = state.weightRange || list.length;
-  const view = list.slice(-n), maView = ma.slice(-n);
-  const labels = view.map(w => w.date.slice(5)), raw = view.map(w => w.weight);
-  const chart = state.charts.weight;
-  if (chart) {
-    chart.data.labels = labels; chart.data.datasets[0].data = raw; chart.data.datasets[1].data = maView; chart.update();
-    return;
-  }
-  const c = chartColors(), ctx = canvas.getContext('2d');
-  if (Chart.defaults?.font) Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;   // the handwritten face
-  state.charts.weight = new Chart(ctx, {
-    type: 'line',
-    data: { labels, datasets: [
-      {
-        label: t('chartDaily'), data: raw, borderColor: c.line, borderWidth: 2,
-        pointBackgroundColor: c.point, pointBorderColor: c.line, pointBorderWidth: 2, pointRadius: 4,
-        fill: false, tension: .25,
-        // monotone: the curve never dips or rises between two points (equal days stay flat)
-        cubicInterpolationMode: 'monotone'
-      },
-      {
-        label: t('chartMA'), data: maView, borderColor: c.avg, borderWidth: 2, borderDash: [4, 4], pointRadius: 0,
-        fill: false, tension: .35, cubicInterpolationMode: 'monotone'
-      }
-    ] },
-    options: {
-      responsive: true, maintainAspectRatio: false,
-      plugins: {
-        legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 }, color: c.tick } },
-        tooltip: { callbacks: { label: x => ` ${x.dataset.label}: ${kg1(x.parsed.y)}` } }
-      },
-      scales: {
-        x: { grid: { display: false }, ticks: { font: { size: 11 }, color: c.tick } },
-        // precision 1: steps are whole tenths, so one-decimal labels never repeat (e.g. 89.7 vs 89.8)
-        y: { grid: { color: c.grid }, ticks: { font: { size: 11 }, color: c.tick, precision: 1, callback: v => kg1(v) } }
-      }
-    }
-  });
-}
 
 /** Explains the numbers: kcal per gram, then protein → fat → carbs, each as grams ↔ kcal. */
 function renderCalcExplain(cs, r) {
@@ -3090,12 +3041,6 @@ function renderCalcExplain(cs, r) {
   $('#calcExplain').innerHTML = `<div class="font-semibold">${esc(t('calcExplainHead'))}</div>`
     + line('text-rose-500', 'calcExplainP') + line('text-sky-500', 'calcExplainF')
     + line('text-amber-600', macrosExceedTarget(cs) ? 'calcExplainCZero' : 'calcExplainC');
-}
-
-/** Colors and labels are fixed at construction, so theme/language changes rebuild the chart. */
-function rebuildCharts() {
-  state.charts.weight?.destroy(); state.charts.weight = null;
-  renderWeight();
 }
 
 /* Number grid for one food item. Phones: grams + kcal on the first row, P / C / F on the second,
@@ -3357,13 +3302,12 @@ function applyTheme(theme, notify = false) {
   store.setStr(STORAGE_KEYS.theme, state.theme);
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
   renderThemeIcon();
-  rebuildCharts();
   if (notify) toast(t(state.theme === 'dark' ? 'toastDark' : 'toastLight'));
 }
 function applyLanguage(next) {
   lang = next === 'en' ? 'en' : 'zh';
   store.setStr(STORAGE_KEYS.lang, lang);
-  applyI18n(); rebuildCharts(); renderAll(); renderAnalysis(); renderCalc();
+  applyI18n(); renderAll(); renderAnalysis(); renderCalc();
   renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest();
   if (!$('#onboarding').classList.contains('hidden')) {
     const step = $('#obBack').dataset.step;

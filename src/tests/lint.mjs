@@ -19,7 +19,7 @@ try { ({ ESLint } = require('eslint')); globals = require('globals'); } catch {
 }
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-const FILES = ['js/i18n.js', 'js/foods.js', 'js/fat.js', 'js/app.js', 'js/photos.js'];
+const FILES = ['js/i18n.js', 'js/foods.js', 'js/fat.js', 'js/app.js', 'js/chart.js', 'js/photos.js'];
 const parts = FILES.map(f => ({ f, text: readFileSync(path.join(SRC, f), 'utf8') }));
 const bundle = parts.map(p => p.text).join('\n');
 
@@ -28,8 +28,7 @@ const eslint = new ESLint({
   overrideConfig: {
     languageOptions: {
       ecmaVersion: 2023, sourceType: 'script',
-      // Chart.js and lucide come from <script> tags in index.html.
-      globals: { ...globals.browser, Chart: 'readonly' }
+      globals: { ...globals.browser }
     },
     rules: {
       'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }], eqeqeq: 'error', 'no-var': 'error',

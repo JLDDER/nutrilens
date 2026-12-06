@@ -7,7 +7,7 @@
        Production only: `node build.mjs` activates this policy for dist/index.html.
        Left commented in source so local dev can load Tailwind Play CDN, and stripped
        in `node build.mjs --claude` so it never conflicts with the artifact host.
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
        CSP:END -->
   <meta name="description" content="拍下餐點照片，AI 估算熱量與蛋白質、碳水、脂肪，搭配每日目標與體重趨勢自我管理。" />
   <!-- The app has its own light and dark themes: declaring it stops browsers (iOS Safari, Chrome) from auto-darkening
@@ -34,7 +34,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=LXGW+WenKai+TC:wght@400;700&display=swap" />
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 
   <!-- TAILWIND:BEGIN
        Development only: the Play CDN compiles classes in the browser.
@@ -539,10 +538,7 @@
             data-range="0"
             data-i18n="rangeAll"></button>
         </div>
-        <div class="relative h-48 w-full"><canvas
-            id="weightHistoryChart"
-            role="img"
-            aria-label="Weight chart"></canvas></div>
+        <div id="weightHistoryChart" class="w-full h-56 relative"></div>
       </div>
     </section>
   </main>
@@ -1248,6 +1244,7 @@
 <script src="js/foods.js"></script>
 <script src="js/fat.js"></script>
 <script src="js/app.js"></script>
+<script src="js/chart.js"></script>
 <script src="js/photos.js"></script>
 </body>
 </html>

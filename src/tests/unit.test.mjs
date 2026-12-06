@@ -778,8 +778,8 @@ describe('security', () => {
       assert.ok(activeDist.indexOf(m[0]) < activeDist.indexOf('<script'), 'CSP meta must precede all scripts');
       const csp = m[1];
       assert.match(csp, /default-src 'self'/);
-      assert.match(csp, /script-src 'self' 'unsafe-inline' https:\/\/cdnjs\.cloudflare\.com/);
-      assert.doesNotMatch(csp, /cdn\.tailwindcss\.com|unsafe-eval/);
+      assert.match(csp, /script-src 'self' 'unsafe-inline';/);
+      assert.doesNotMatch(csp, /cdn\.tailwindcss\.com|cdnjs\.cloudflare\.com|unsafe-eval/);
       assert.match(csp, /style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com/);
       assert.match(csp, /font-src 'self' https:\/\/fonts\.gstatic\.com/);
       assert.match(csp, /img-src 'self' data: blob:/);
@@ -787,7 +787,7 @@ describe('security', () => {
       assert.match(csp, /object-src 'none'/);
       assert.match(csp, /base-uri 'self'/);
       assert.match(csp, /form-action 'self'/);
-      assert.doesNotMatch(distHtml, /cdn\.tailwindcss\.com/);
+      assert.doesNotMatch(distHtml, /cdn\.tailwindcss\.com|cdnjs\.cloudflare\.com|chart\.umd\.js/);
 
       runBuild(['--claude']);
       const claudeHtml = fs.readFileSync(path.join(tmp, 'dist-claude', 'index.html'), 'utf8');

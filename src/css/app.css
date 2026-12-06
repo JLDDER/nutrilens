@@ -5,11 +5,33 @@
   color-scheme: only light;     /* "only": browsers must not auto-darken it; the saved theme decides, not the browser (see the color-scheme meta in index.html) */
   --slider-active: #1E2B27;
   --slider-track: #B3C2BA;
+  --chart-grid: rgba(30, 43, 39, .08);
+  --chart-axis: #5B6C65;
+  --chart-line: #3F6E5E;
+  --chart-point-fill: #EDF1EE;
+  --chart-ma: #1E2B27;
+  --chart-crosshair: rgba(30, 43, 39, .28);
+  --chart-tip-bg: #1E2B27;
+  --chart-tip-fg: #EDF1EE;
+  --chart-tip-muted: #D0DAD4;
+  --chart-tip-accent: #76AE98;
+  --chart-tip-border: rgba(255, 255, 255, .1);
 }
 html.dark {
   color-scheme: dark;
   --slider-active: #E1E8E3;
   --slider-track: #2E3C36;
+  --chart-grid: rgba(225, 232, 227, .09);
+  --chart-axis: #9AABA3;
+  --chart-line: #76AE98;
+  --chart-point-fill: #212D28;
+  --chart-ma: #E1E8E3;
+  --chart-crosshair: rgba(225, 232, 227, .3);
+  --chart-tip-bg: #121A17;
+  --chart-tip-fg: #E1E8E3;
+  --chart-tip-muted: #9AABA3;
+  --chart-tip-accent: #76AE98;
+  --chart-tip-border: rgba(225, 232, 227, .18);
 }
 
 body {
@@ -111,3 +133,50 @@ details[open] .chev { transform: rotate(180deg); }
 /* Dark theme: small grey text drawn with the light theme's greys (no dark: variant in the markup) is lifted to
    a readable grey on the dark plates (≥ 4.5:1 on #212D28). */
 html.dark .text-slate-400, html.dark .text-slate-500, html.dark .dark\:text-slate-400 { color: #9AABA3; }
+
+/* Inline SVG weight trend chart: colors follow CSS variables above so light/dark switches without JS redraw. */
+.wc-svg { touch-action: pan-y; user-select: none; outline: none; border-radius: 10px; }
+.wc-svg:focus-visible { outline: 2px solid var(--chart-line); outline-offset: 2px; }
+.wc-svg text {
+  font-family: 'LXGW WenKai TC', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  fill: var(--chart-axis);
+}
+.wc-svg text.wc-empty { font-size: 14px; }
+.wc-grid line { stroke: var(--chart-grid); stroke-width: 1; }
+.wc-daily-line { stroke: var(--chart-line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.wc-ma-line { stroke: var(--chart-ma); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.wc-dot { fill: var(--chart-point-fill); stroke: var(--chart-line); stroke-width: 2; }
+.wc-crosshair { stroke: var(--chart-crosshair); stroke-width: 1; stroke-dasharray: 3 3; }
+.wc-active-dot { fill: var(--chart-line); stroke: var(--chart-point-fill); stroke-width: 2; }
+.wc-active-ma { fill: var(--chart-ma); stroke: var(--chart-point-fill); stroke-width: 1.5; }
+.wc-tooltip {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  background: var(--chart-tip-bg);
+  color: var(--chart-tip-fg);
+  border: 1px solid var(--chart-tip-border);
+  border-radius: 10px;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, .22);
+  white-space: nowrap;
+}
+.wc-tip-date { color: var(--chart-tip-muted); font-size: 11px; margin-bottom: 2px; }
+.wc-tip-row { display: flex; align-items: center; gap: 6px; }
+.wc-tip-row strong { margin-left: auto; padding-left: 8px; font-weight: 700; }
+.wc-tip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 2px solid var(--chart-tip-accent);
+  flex-shrink: 0;
+}
+.wc-tip-dash {
+  width: 10px;
+  border-top: 2px dashed var(--chart-tip-fg);
+  flex-shrink: 0;
+}
