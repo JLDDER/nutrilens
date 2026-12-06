@@ -248,7 +248,7 @@ const PERIOD_CLASSES = {
  *  Colors: emerald = fine, amber = over the calorie target, sky = under, slate = neutral.
  *  Red is reserved for errors and destructive actions (and protein's own color). */
 const DAY_STATUS_CLASSES = {
-  weightOnly: 'bg-slate-100 dark:bg-[#26332D] text-slate-500 px-2 py-0.5 rounded text-xs',
+  weightOnly: 'bg-slate-100 dark:bg-night-track text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded text-xs',
   onTarget: 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded text-xs font-semibold',
   over: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded text-xs font-semibold',
   under: 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 px-2 py-0.5 rounded text-xs font-semibold'
@@ -722,13 +722,13 @@ const cloudOverlay = {
   ensure() {
     if (this.el) return this.el;
     this.el = document.createElement('div');
-    this.el.className = 'fixed inset-0 z-[80] bg-white dark:bg-[#121A17] flex items-center justify-center p-6 text-center';
+    this.el.className = 'fixed inset-0 z-[80] bg-white dark:bg-night-base flex items-center justify-center p-6 text-center';
     document.body.append(this.el);
     return this.el;
   },
   show(kind) {
     this.ensure().innerHTML = kind === 'loading'
-      ? `<div class="space-y-3 text-slate-600 dark:text-slate-300">${icon('loader', 'animate-spin text-2xl text-emerald-600')}
+      ? `<div class="space-y-3 text-slate-600 dark:text-slate-300">${icon('loader', 'animate-spin text-2xl text-emerald-600 dark:text-emerald-400')}
           <p class="text-sm">${t('cloudLoading')}</p></div>` : '';
   },
   hide() {
@@ -741,7 +741,7 @@ const cloudOverlay = {
     const el = this.ensure();
     if (this.onClick) { el.removeEventListener('click', this.onClick); this.onClick = null; }
     el.innerHTML = `<div class="max-w-sm space-y-4">
-      ${icon('circle-alert', 'text-3xl text-amber-500')}
+      ${icon('circle-alert', 'text-3xl text-amber-500 dark:text-amber-400')}
       <h2 class="text-lg font-bold">${t('cloudDownTitle')}</h2>
       <p class="text-sm text-slate-600 dark:text-slate-300">${t('cloudDownBody')}</p>
       <p class="text-xs text-slate-500 dark:text-slate-400">${t(persistent ? 'cloudDownLocal' : 'cloudDownMemory')}</p>
@@ -3052,7 +3052,7 @@ const macroBarTemplate = m => `
         class="hidden ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded-full
                bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"></span></span>
     </div>
-    <div class="w-full bg-slate-100 dark:bg-[#26332D] h-2.5 rounded-full overflow-hidden"
+    <div class="w-full bg-slate-100 dark:bg-night-track h-2.5 rounded-full overflow-hidden"
          role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="macroLabel${m.id}" id="prog${m.id}">
       <div id="bar${m.id}" class="${m.bar} h-full rounded-full transition-all duration-500" style="width:0%"></div>
     </div>
@@ -3062,10 +3062,10 @@ const uploadSlotTemplate = (s, i) => `
   <div class="relative ${s.main ? 'col-span-2' : 'hidden'}" data-slot="${i}">
     <label
       class="border-2 border-dashed
-             ${s.main ? 'border-emerald-400 dark:border-emerald-700 h-36 sm:h-40' : 'border-slate-300 dark:border-[#2E3C36] h-24'}
+             ${s.main ? 'border-emerald-400 dark:border-emerald-700 h-36 sm:h-40' : 'border-slate-300 dark:border-night-border h-24'}
              hover:border-emerald-500 rounded-xl p-3 flex flex-col items-center
              justify-center cursor-pointer transition bg-slate-50/60
-             dark:bg-[#212D28]/50 overflow-hidden relative
+             dark:bg-night-panel/50 overflow-hidden relative
              focus-within:border-emerald-600 dark:focus-within:border-emerald-400
              focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
       <input type="file" accept="image/*" class="sr-only" data-upload="${i}" />
@@ -3079,7 +3079,7 @@ const uploadSlotTemplate = (s, i) => `
       </div>
     </label>
     <button type="button" id="clearBtn${i}" data-action="clear-image" data-idx="${i}" data-i18n-aria-label="removePhoto"
-      class="hidden absolute top-2 right-2 w-8 h-8 bg-slate-900/70
+      class="hidden absolute top-2 right-2 w-11 h-11 sm:w-9 sm:h-9 bg-slate-900/70
              hover:bg-rose-600 text-white rounded-full items-center justify-center
              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
   </div>`;
@@ -3093,8 +3093,8 @@ function renderUploadSlots() {
 /** Slider + typed value + −/+ steppers (fine adjustment without dragging; also how phones enter negatives). */
 const stepButton = (s, dir) => `<button type="button" data-action="calc-step" data-key="${s.key}" data-dir="${dir}"
   data-i18n-step-dir="${dir > 0 ? 'inc' : 'dec'}" data-i18n-step-label="${s.label}"
-  class="w-10 h-10 rounded-lg border border-slate-200 dark:border-[#2E3C36]
-         bg-white dark:bg-[#212D28] hover:bg-slate-100 dark:hover:bg-[#2E3C36]
+  class="w-10 h-10 rounded-lg border border-slate-200 dark:border-night-border
+         bg-white dark:bg-night-panel hover:bg-slate-100 dark:hover:bg-night-hover
          text-base font-bold leading-none focus-visible:outline-none focus-visible:ring-2
          focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
   aria-label="${esc(t(dir > 0 ? 'stepInc' : 'stepDec', { name: t(s.label) }))}">${dir > 0 ? '+' : '−'}</button>`;
@@ -3106,7 +3106,7 @@ const calcSliderTemplate = s => `
         ${stepButton(s, -1)}
         <input type="text" inputmode="decimal" data-numeric ${s.min < 0 ? 'data-allow-negative' : ''}
           id="calc-num-${s.key}" data-calc="${s.key}" autocomplete="off"
-          class="w-16 field px-1.5 py-1 text-center mono font-semibold text-sm"
+          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 text-center mono font-semibold"
           aria-describedby="calc-range-hint-${s.key}" />
         ${stepButton(s, 1)}
         ${s.unit === 'unitYrs' ? '<span class="mono text-slate-500 w-8" data-i18n="unitYrs"></span>' : `<span class="mono text-slate-500 w-8">${s.unit}</span>`}
@@ -3125,7 +3125,7 @@ const calcSliderTemplate = s => `
 const activitySelectTemplate = () => `
   <div class="flex flex-col gap-1.5 justify-center">
     <label for="calc-activity" class="text-xs font-medium" data-i18n="calcActivity"></label>
-    <select id="calc-activity" data-calc="activity" class="select-themed bg-white dark:bg-[#212D28] border border-slate-300 dark:border-[#2E3C36]">
+    <select id="calc-activity" data-calc="activity" class="select-themed bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
       ${ACTIVITY_LEVELS.map(a => `<option value="${a.factor}" data-i18n="${a.label}"></option>`).join('')}
     </select>
   </div>`;
@@ -3164,7 +3164,8 @@ function renderDashboard(dayMeals, goals, date) {
   remainEl.innerHTML = `${Math.abs(remain)}<span class="text-xl ml-1.5">kcal</span>`;   // the label above says remaining or over
   const label = $('#remainCalLabel');                          // "remaining" vs "over target"
   label.dataset.i18n = remain >= 0 ? 'remainCalLabel' : 'overCalLabel'; label.textContent = t(label.dataset.i18n);
-  remainEl.className = `text-5xl sm:text-6xl font-bold leading-none mt-1 mono ${isOver ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`;
+  remainEl.className = `text-5xl sm:text-6xl font-bold leading-none mt-1 mono ${isOver
+    ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`;
   badge.textContent = status === 'onTarget' ? t('nearBadge') : isOver ? t('overBadge', { n: -remain }) : t('remainBadge', { n: remain });
   badge.className = `text-xs font-semibold px-2.5 py-1 rounded-full border ${isOver
     ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50'
@@ -3198,13 +3199,13 @@ const plateTemplate = m => {
   const kcal = Math.round(num(m.cal)), label = `${m.time} ${m.name} ${kcal} kcal`;
   const face = m.photoId
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
-         class="relative w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-[#2E3C36] overflow-hidden
-                bg-slate-200 dark:bg-[#212D28] flex items-center justify-center text-2xl text-slate-500
+         class="relative w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-night-border overflow-hidden
+                bg-slate-200 dark:bg-night-panel flex items-center justify-center text-2xl text-slate-500
                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
          <span aria-hidden="true">${esc([...m.name][0] || '')}</span>
          <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img class="w-full h-full object-cover" alt="" /></span>
        </button>`
-    : `<div class="w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-[#2E3C36] bg-slate-200 dark:bg-[#212D28]
+    : `<div class="w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-night-border bg-slate-200 dark:bg-night-panel
          flex items-center justify-center text-2xl text-slate-500" role="img" aria-label="${esc(label)}">${esc([...m.name][0] || '')}</div>`;
   return `<div class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start">${face}
     <div class="text-sm text-slate-500 dark:text-slate-400 mt-1">${esc(m.time)}</div>
@@ -3237,13 +3238,13 @@ const periodBadge = time => {
 const fmtMacro = v => round1(num(v));
 /** One food item inside an expanded meal card: name, weight, kcal and P / C / F. */
 const mealItemTemplate = it => `
-  <div class="bg-white dark:bg-[#1A2420] px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-[#2E3C36]">
+  <div class="bg-white dark:bg-night-card px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-night-border">
     <div class="flex items-center justify-between gap-2">
       <span class="font-medium">${esc(it.name)} <span class="text-slate-400 mono">(${Math.round(it.weight)}g)</span></span>
       <span class="mono text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">${Math.round(it.cal)} kcal</span>
     </div>
     <div class="mono text-xs mt-0.5 flex gap-2.5">
-      <span class="text-rose-600 dark:text-rose-400">P ${fmtMacro(it.p)}g</span><span
+      <span class="text-rose-600 dark:text-rose-300">P ${fmtMacro(it.p)}g</span><span
         class="text-amber-700 dark:text-amber-400">C ${fmtMacro(it.c)}g</span><span class="text-sky-600 dark:text-sky-400">F ${fmtMacro(it.f)}g</span>
     </div>
   </div>`;
@@ -3251,8 +3252,8 @@ const mealItemTemplate = it => `
 /** Thumbnail of a meal's first photo; rendered hidden and shown by photos.decorate() once loaded. */
 const mealThumbTemplate = m => !m.photoId ? '' : `
   <button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-photo-thumb="${esc(m.photoId)}"
-    class="hidden w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-[#212D28]
-           border border-slate-200 dark:border-[#2E3C36]"
+    class="hidden w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel
+           border border-slate-200 dark:border-night-border"
     aria-label="${t('photoView')}"><img alt="" class="w-full h-full object-cover" /></button>`;
 
 const CHIP_CLASSES = {
@@ -3268,7 +3269,8 @@ function mealSourceChip(m) {
   if (m.angleCount === 0) return `<span class="${CHIP_CLASSES.quick}">${icon('star', 'mr-0.5')}${t('quickBadge')}</span>`;
   const label = `${icon('camera', 'mr-0.5')}${m.angleCount === 1 ? t('angle1') : t('angles', { n: m.angleCount })}`;
   return m.photoId
-    ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" title="${t('photoView')}" class="${CHIP_CLASSES.photo}">${label}</button>`
+    ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" title="${t('photoView')}"
+         class="${CHIP_CLASSES.photo} min-h-[36px] inline-flex items-center px-2">${label}</button>`
     : `<span class="${CHIP_CLASSES.photo}">${label}</span>`;
 }
 
@@ -3289,30 +3291,30 @@ function mealCardTemplate(m, isFavorite) {
         <span class="mono font-bold text-emerald-600 dark:text-emerald-400 text-base mr-1 whitespace-nowrap">${m.cal} <span class="text-xs">kcal</span></span>
         <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-[#2E3C36]
-                 ${isFavorite ? 'text-amber-500' : 'text-slate-400 hover:text-amber-500'}"
+                 hover:bg-slate-100 dark:hover:bg-night-hover
+                 ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
           aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
           <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
         </button>
         <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-[#2E3C36] text-slate-400
-                 hover:text-emerald-600"
+                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                 hover:text-emerald-600 dark:hover:text-emerald-400"
           title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
         <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-[#2E3C36] text-slate-400
-                 hover:text-emerald-600"
+                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                 hover:text-emerald-600 dark:hover:text-emerald-400"
           title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
         <button type="button" data-action="delete-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-[#2E3C36] text-slate-400
-                 hover:text-rose-500"
+                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                 hover:text-rose-600 dark:hover:text-rose-400"
           title="${t('delete')}" aria-label="${t('delete')}">${icon('trash', 'text-lg')}</button>
       </div>
     </div>
     ${m.reasoning ? `<p class="text-xs text-slate-500 dark:text-slate-400 mb-2 leading-relaxed">${esc(m.reasoning)}</p>` : ''}
-    <details class="pt-1 border-t border-slate-100 dark:border-[#2E3C36]">
+    <details class="pt-1 border-t border-slate-100 dark:border-night-border">
       <summary class="flex flex-wrap items-center justify-between gap-2">
         <span class="flex gap-2 text-xs mono">
           <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-semibold">P: ${m.p}g</span>
@@ -3324,14 +3326,14 @@ function mealCardTemplate(m, isFavorite) {
           ${icon('chevron-down', 'text-xs chev transition')}
         </span>` : ''}
       </summary>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-[#2E3C36]">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
         ${m.items.map(mealItemTemplate).join('')}
       </div>
       <div class="flex justify-end gap-2 mt-2">
         <button type="button" data-action="log-again" data-id="${esc(m.id)}"
-          class="btn btn-soft text-xs px-2.5 py-1">${icon('plus')}<span>${t('logAgainToday')}</span></button>
+          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
         <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
-          class="btn btn-soft text-xs px-2.5 py-1">${icon('pencil')}<span>${t('mealEdit')}</span></button>
+          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('pencil')}<span>${t('mealEdit')}</span></button>
       </div>
     </details>
   </article>`;
@@ -3389,22 +3391,25 @@ function renderHistory(meals) {
 function renderFavorites() {
   const favs = db.favs();
   $('#favoritesList').innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-400">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
-    <button type="button" data-action="quick-log" data-idx="${i}" class="btn btn-soft rounded-xl px-3 py-2">${icon('plus', 'text-emerald-600')}
+    <button type="button" data-action="quick-log" data-idx="${i}"
+      class="btn btn-soft rounded-xl px-3 py-2">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
       <span>${esc(f.name)}</span><span class="mono text-emerald-600 dark:text-emerald-400 font-bold ml-1">${Math.round(f.cal)} kcal</span></button>`).join('');
 }
 
 function renderFavManage() {
   const favs = db.favs();
   $('#favManageList').innerHTML = favs.length ? favs.map((f, i) => `
-    <div class="flex items-center justify-between bg-white dark:bg-[#1A2420] px-3 py-2 rounded-lg border border-slate-200 dark:border-[#2E3C36] text-xs">
+    <div class="flex items-center justify-between bg-white dark:bg-night-card px-3 py-2 rounded-lg border border-slate-200 dark:border-night-border text-xs">
       <div><div class="font-bold">${esc(f.name)}</div><div
         class="text-xs text-slate-400 mono">${Math.round(f.cal)} kcal (P:${f.p}g / C:${f.c}g / F:${f.f}g)</div></div>
       <span class="flex shrink-0">
         <button type="button" data-action="edit-fav" data-idx="${i}"
-          class="w-10 h-10 inline-flex items-center justify-center text-slate-400 hover:text-emerald-600 rounded-lg"
+          class="w-10 h-10 inline-flex items-center justify-center text-slate-400
+                 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg"
           aria-label="${t('mealEdit')}">${icon('pencil')}</button>
         <button type="button" data-action="remove-fav" data-idx="${i}"
-          class="w-10 h-10 inline-flex items-center justify-center text-slate-400 hover:text-rose-500 rounded-lg"
+          class="w-10 h-10 inline-flex items-center justify-center text-slate-400
+                 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg"
           aria-label="${t('delete')}">${icon('trash')}</button>
       </span>
     </div>`).join('') : `<div class="text-xs text-slate-400 text-center py-2">${t('noFav')}</div>`;
@@ -3453,8 +3458,8 @@ function renderCalcExplain(cs, r) {
     p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal) };
   const line = (cls, key) => `<div class="flex gap-1.5"><span class="${cls} font-bold shrink-0">●</span><span class="mono">${esc(t(key, v))}</span></div>`;
   $('#calcExplain').innerHTML = `<div class="font-semibold">${esc(t('calcExplainHead'))}</div>`
-    + line('text-rose-500', 'calcExplainP') + line('text-sky-500', 'calcExplainF')
-    + line('text-amber-600', macrosExceedTarget(cs) ? 'calcExplainCZero' : 'calcExplainC');
+    + line('text-rose-600 dark:text-rose-300', 'calcExplainP') + line('text-sky-600 dark:text-sky-300', 'calcExplainF')
+    + line('text-amber-700 dark:text-amber-400', macrosExceedTarget(cs) ? 'calcExplainCZero' : 'calcExplainC');
 }
 
 /* Number grid for one food item. Phones: grams + kcal on the first row, P / C / F on the second,
@@ -3470,14 +3475,14 @@ const itemNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
            dark:text-slate-100 w-full" /></label>`;
 function analysisItemTemplate(it, i) {
   const n = itemNutrients(it, state.portion);
-  return `<div data-idx="${i}" class="bg-white dark:bg-[#212D28] rounded-xl border border-slate-200 dark:border-[#2E3C36] p-3 space-y-2">
+  return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">
     <div class="flex items-center gap-2">
       <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
         class="field flex-1 min-w-0 py-1.5 font-medium text-base sm:text-sm" />
       <button type="button" data-action="remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
-               text-slate-400 hover:text-rose-500 hover:bg-slate-100
-               dark:hover:bg-[#2E3C36]" aria-label="${t('delete')}">${icon('trash')}</button>
+               text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
+               dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>
     ${it.src ? `<p class="text-xs text-slate-500 dark:text-slate-400">${esc(itemSourceText(it.src))}</p>` : ''}
     <div class="${NUM_GRID}">
@@ -3580,8 +3585,9 @@ function renderCalc() {
   $('#calc-activity').value = String(cs.activity);
   $$('[data-action="calc-gender"]').forEach(b => {
     const on = b.dataset.gender === cs.gender;
-    b.className = `px-4 py-1.5 rounded-full transition focus-visible:outline-none focus-visible:ring-2
-      focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 ${on
+    b.className = `px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full transition
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+      dark:focus-visible:ring-emerald-400 ${on
       ? 'font-semibold bg-emerald-600 text-white'
       : 'font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white'}`;
     b.setAttribute('aria-pressed', String(on));
@@ -3595,7 +3601,8 @@ function renderCalc() {
   bmrWarn.textContent = tooLow ? t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[cs.gender] ?? KCAL_FLOOR.female) }) : '';
   bmrWarn.classList.toggle('hidden', !tooLow);
   // The warning sits mid-form; the sticky total turns amber too so it is seen without scrolling
-  $('#calc-target').classList.toggle('text-amber-600', tooLow);
+  $('#calc-target').classList.toggle('text-amber-700', tooLow);
+  $('#calc-target').classList.toggle('dark:text-amber-400', tooLow);
   $('#calc-bmr-flag').classList.toggle('hidden', !tooLow);
   // Low-carb note only when carbs are above 0 (0 g already has its own, stronger warning)
   $('#calcLowCarbWarn').classList.toggle('hidden', !(r.c.g > 0 && r.c.g < CARB_MIN_G));
@@ -3608,7 +3615,7 @@ const jobButton = (action, id, labelKey, cls = 'btn-soft') => `<button type="but
 const elapsedSeconds = job => Math.round((Date.now() - job.startedAt) / 1000);
 const jobFailedView = j => ({
   body: `
-    <div class="text-sm font-medium text-rose-600 dark:text-rose-400">${esc(j.error || '')}</div>
+    <div class="text-sm font-medium text-rose-600 dark:text-rose-300">${esc(j.error || '')}</div>
     <div class="text-xs text-slate-500 mono">${esc(j.date)} ${esc(j.time)}</div>`,
   actions: jobButton('job-retry', j.id, 'jobRetry', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
 });
@@ -3618,13 +3625,13 @@ const JOB_VIEWS = {
   running: j => ({
     body: `
       <div class="flex items-center gap-1.5 text-sm font-medium">
-        ${icon('loader', 'animate-spin text-emerald-600')}
+        ${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
         <span>${t(jobStageKey(j))}</span>
         <span class="mono text-slate-500" data-elapsed="${esc(j.id)}">${elapsedSeconds(j)}s</span>
       </div>
       <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${IS_CLAUDE
         ? t('claudeKeepOpen', { range: t(/opus/.test(j.model || '') ? 'claudeTimeOpus' : 'claudeTimeDefault') }) : t('jobKeepOpen')}</div>
-      <div class="${elapsedSeconds(j) > CONFIG.claude.slowSeconds && IS_CLAUDE ? '' : 'hidden'} text-xs text-amber-600 dark:text-amber-400 mt-0.5"
+      <div class="${elapsedSeconds(j) > CONFIG.claude.slowSeconds && IS_CLAUDE ? '' : 'hidden'} text-xs text-amber-700 dark:text-amber-400 mt-0.5"
         data-slow="${esc(j.id)}">${t('claudeSlow')}</div>`,
     actions: jobButton('job-cancel', j.id, 'jobCancel')
   }),
@@ -3633,7 +3640,7 @@ const JOB_VIEWS = {
       <div class="text-sm font-semibold">✓ ${esc(j.result.name)}</div>
       <div class="text-xs text-slate-500">
         ${roundedTotals(j.result.items).cal} kcal · ${esc(j.time)}${j.result.isDemo ? ` · ${t('demoBadge')}` : ''}
-      </div>${IS_CLAUDE ? `<div class="text-xs text-amber-600 dark:text-amber-400">${t('claudeUnsaved')}</div>` : ''}`,
+      </div>${IS_CLAUDE ? `<div class="text-xs text-amber-700 dark:text-amber-400">${t('claudeUnsaved')}</div>` : ''}`,
     actions: jobButton('job-open', j.id, 'jobOpen', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
   }),
   error: jobFailedView,
@@ -3647,7 +3654,7 @@ function renderJobs() {
     const src = j.images?.[0] || j.thumb;
     const thumb = src
       ? `<img src="${esc(src)}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
-      : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-[#26332D] shrink-0"></div>';
+      : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-night-track shrink-0"></div>';
     return `
       <div class="panel p-3 flex flex-wrap items-center gap-3">
         ${thumb}
@@ -3675,7 +3682,7 @@ const updateApiDot = () => {
   const hasKey = db.apiKey().length > 5;
   $('#apiStatusDot').className = `absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${hasKey ? 'hidden' : 'bg-amber-500'}`;
   $('#apiStatusText').textContent = t(hasKey ? 'keySet' : 'keyNotSet');
-  $('#apiStatusText').className = `ml-auto text-xs ${hasKey ? 'text-emerald-600' : 'text-amber-600'}`;
+  $('#apiStatusText').className = `ml-auto text-xs ${hasKey ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`;
 };
 const appMenu = {
   isOpen: () => !!$('#appMenu') && !$('#appMenu').classList.contains('hidden'),
@@ -3753,10 +3760,15 @@ function clockTick() {
 }
 
 /* 10.1 Theme & language */
+const THEME_COLORS = { light: '#EDF1EE', dark: '#121A17' };
 function applyTheme(theme, notify = false) {
   state.theme = theme === 'dark' ? 'dark' : 'light';
   store.setStr(STORAGE_KEYS.theme, state.theme);
   document.documentElement.classList.toggle('dark', state.theme === 'dark');
+  $$('meta[name="theme-color"]').forEach(m => {
+    m.removeAttribute?.('media');
+    m.setAttribute('content', THEME_COLORS[state.theme]);
+  });
   renderThemeIcon();
   if (notify) toast(t(state.theme === 'dark' ? 'toastDark' : 'toastLight'));
 }
@@ -4135,23 +4147,25 @@ const SCALE_REF_PRESETS = [{ name: 'refPresetCoin', size: 'refPresetCoinSize' },
 
 const REF_CHIP_CLASS = {
   on: 'bg-emerald-600 border-emerald-600 text-white',
-  off: 'bg-white dark:bg-[#212D28] border-slate-200 dark:border-[#2E3C36] text-slate-700 dark:text-slate-200'
+  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
 };
-const REF_LINK_CLASS = 'text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2';
+const REF_LINK_CLASS = 'text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[36px]';
 const refChipTemplate = (r, on) => `
   <button type="button" data-action="toggle-ref" data-id="${esc(r.id)}" aria-pressed="${on}"
-    class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 rounded-full border text-xs font-medium ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
+    class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 min-h-[36px] rounded-full border
+           text-xs font-medium ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
     ${on ? icon('check') : ''}${esc(r.name)}
     <span class="${on ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}">${esc(r.size)}</span>
   </button>`;
 const refManageRowTemplate = r => `
-  <div class="flex items-center justify-between gap-2 bg-white dark:bg-[#1A2420] pl-3 pr-1 rounded-lg
-              border border-slate-200 dark:border-[#2E3C36] text-sm">
+  <div class="flex items-center justify-between gap-2 bg-white dark:bg-night-card pl-3 pr-1 rounded-lg
+              border border-slate-200 dark:border-night-border text-sm">
     <span class="min-w-0 py-2 break-words">
       <span class="font-semibold">${esc(r.name)}</span> <span class="text-slate-500 dark:text-slate-400">${esc(r.size)}</span>
     </span>
     <button type="button" data-action="remove-ref" data-id="${esc(r.id)}" aria-label="${t('delete')}"
-      class="w-10 h-10 shrink-0 inline-flex items-center justify-center text-slate-400 hover:text-rose-500 rounded-lg">${icon('trash')}</button>
+      class="w-10 h-10 shrink-0 inline-flex items-center justify-center text-slate-400
+             hover:text-rose-600 dark:hover:text-rose-400 rounded-lg">${icon('trash')}</button>
   </div>`;
 
 /** Chips under the photos: shown once there is a photo, as the references only go with photos. */
@@ -4174,7 +4188,7 @@ function renderRefManage() {
     : `<div class="text-xs text-slate-400 text-center py-2">${t('refNone')}</div>`;
   $('#refPresets').innerHTML = full ? '' : SCALE_REF_PRESETS.map((p, i) => (names.has(t(p.name)) ? '' : `
     <button type="button" data-action="add-ref-preset" data-idx="${i}" class="btn btn-soft text-xs px-3 py-2">
-      ${icon('plus')}${t(p.name)} <span class="text-slate-500 dark:text-slate-400">${t(p.size)}</span></button>`)).join('');
+      ${icon('plus')}${t(p.name)} <span class="text-slate-600 dark:text-slate-400">${t(p.size)}</span></button>`)).join('');
   $('#refForm').classList.toggle('hidden', full);
 }
 function addScaleRef(name, size) {
@@ -4278,14 +4292,14 @@ const editNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
     class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
            dark:text-slate-100 w-full" /></label>`;
 function editRowTemplate(it, i) {
-  return `<div data-idx="${i}" class="bg-white dark:bg-[#212D28] rounded-xl border border-slate-200 dark:border-[#2E3C36] p-3 space-y-2">
+  return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">
     <div class="flex items-center gap-2">
       <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="${esc(t('foodNameLabel'))}"
         class="field flex-1 min-w-0 py-1.5 font-medium text-base sm:text-sm" />
       <button type="button" data-action="edit-remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
-               text-slate-400 hover:text-rose-500 hover:bg-slate-100
-               dark:hover:bg-[#2E3C36]" aria-label="${t('delete')}">${icon('trash')}</button>
+               text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
+               dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>
     <div class="${NUM_GRID}">
       ${editNum('weight', Math.round(it.weight), 'unitGram')}
@@ -4699,7 +4713,7 @@ async function verifyKey(silent = false) {
     setStatus(status, 'text-emerald-600 dark:text-emerald-400', `${icon('circle-check')}<span>${esc(t('verifyOk', { n: models.length }))}</span>`);
     if (!silent) toast(t('modelListUpdated'));
   } catch (err) {
-    setStatus(status, 'text-rose-500', `${icon('circle-alert')}<span>${esc(t('verifyFail', { m: err.message }))}</span>`);
+    setStatus(status, 'text-rose-600 dark:text-rose-300', `${icon('circle-alert')}<span>${esc(t('verifyFail', { m: err.message }))}</span>`);
     if (!silent) toast(err.message, 'error');
   } finally { spinner.classList.remove('animate-spin'); }
 }
@@ -4890,8 +4904,8 @@ const OB_STEP_VIEWS = {
   welcome: () => `
     <div class="text-center space-y-2 pt-2">
       <div
-        class="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-emerald-600
-               to-teal-500 flex items-center justify-center text-white text-2xl">${icon('camera')}</div>
+        class="w-14 h-14 mx-auto rounded-2xl bg-emerald-600 dark:bg-emerald-500
+               flex items-center justify-center text-white text-2xl">${icon('camera')}</div>
       <h2 id="obTitle" tabindex="-1" data-ob-focus class="text-2xl font-bold tracking-tight focus:outline-none">${t('obWelcomeTitle')}</h2>
       <p class="text-sm text-slate-500 dark:text-slate-400">${t('obWelcomeSub')}</p>
     </div>
@@ -4899,13 +4913,13 @@ const OB_STEP_VIEWS = {
       `<li class="panel flex items-center gap-3 p-3 text-sm"><span
         class="w-8 h-8 rounded-full ${TONE_CLASSES[['emerald', 'sky', 'amber'][i]]}
                flex items-center justify-center shrink-0">${icon(ic)}</span>${t(key)}</li>`).join('')}</ol>
-    <p class="text-xs text-slate-500 dark:text-slate-400 flex gap-1.5">${icon('key', 'mt-0.5 text-amber-500')}<span>${t('obPrivacy')}</span></p>
+    <p class="text-xs text-slate-500 dark:text-slate-400 flex gap-1.5">${icon('key', 'mt-0.5 text-amber-500 dark:text-amber-400')}<span>${t('obPrivacy')}</span></p>
     <div class="space-y-2">
       <button type="button" data-action="ob-start" class="btn btn-primary w-full py-3 text-base font-semibold">${t('obStart')}</button>
       <button type="button" data-action="ob-explore" class="btn btn-outline w-full py-3">${t('obExplore')}</button>
       <label
         class="relative block text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline
-               cursor-pointer py-1.5 rounded-lg focus-within:ring-2 focus-within:ring-emerald-600/40
+               cursor-pointer py-2 min-h-[36px] rounded-lg focus-within:ring-2 focus-within:ring-emerald-600/40
                dark:focus-within:ring-emerald-400/50">${t('obImport')}
         <input type="file" id="obImportFile" accept=".json,application/json" class="sr-only" /></label>
     </div>`,
@@ -4942,7 +4956,7 @@ const OB_STEP_VIEWS = {
       </div>
     </div>
     <button type="button" data-action="open-guide" class="panel w-full flex items-center justify-between p-3 text-sm font-medium hover:border-emerald-400">
-      <span class="flex items-center gap-2">${icon('circle-alert', 'text-sky-500')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
+      <span class="flex items-center gap-2">${icon('circle-alert', 'text-sky-500 dark:text-sky-400')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
     <div class="space-y-2 pt-1">
       <button type="button" data-action="ob-next" data-next="2" id="obKeyNext"
         class="btn btn-primary w-full py-2.5" ${saved || st === 'ok' ? '' : 'disabled'}>${t('obNext')}</button>
@@ -4983,7 +4997,7 @@ const OB_STEP_VIEWS = {
       </div>
     </div>
     <div id="obGoalResult" class="panel p-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
-    <p id="obGoalError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-400" role="alert"></p>
+    <p id="obGoalError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-300" role="alert"></p>
 
     <p class="text-xs text-slate-500 dark:text-slate-400">${t('obWeightNote')}</p>
     <p class="text-xs text-slate-500 dark:text-slate-400">${t('calcDisclaimer')}</p>
@@ -5037,7 +5051,7 @@ const OB_STEP_AFTER = { 2: renderGoalPreview };
 
 async function onboardingVerifyKey() {
   const key = $('#obKey').value.trim(), status = $('#obKeyStatus'), btn = $('#obVerifyBtn');
-  if (!key) { status.innerHTML = `<span class="text-rose-600">${t('needKey')}</span>`; return; }
+  if (!key) { status.innerHTML = `<span class="text-rose-600 dark:text-rose-300">${t('needKey')}</span>`; return; }
   btn.disabled = true;
   status.innerHTML = `<span class="text-slate-500 flex items-center gap-1.5">${icon('loader', 'animate-spin')}${t('verifying')}</span>`;
   try {
@@ -5050,7 +5064,7 @@ async function onboardingVerifyKey() {
   } catch (err) {
     onboarding.form.keyStatus = 'error';
     status.innerHTML = `<span
-      class="text-rose-600 dark:text-rose-400 flex items-start gap-1.5">${icon('circle-alert', 'mt-0.5')}<span>${esc(keyErrorMessage(err))}</span></span>`;
+      class="text-rose-600 dark:text-rose-300 flex items-start gap-1.5">${icon('circle-alert', 'mt-0.5')}<span>${esc(keyErrorMessage(err))}</span></span>`;
   } finally { btn.disabled = false; }
 }
 async function onboardingPaste() {
@@ -5117,7 +5131,7 @@ function openKeyGuide() {
         ${s.link ? `<a href="${AI_STUDIO_KEY_URL}" target="_blank" rel="noopener noreferrer"
           class="btn btn-primary w-full py-2.5"><span>${t('guideOpen')}</span>${icon('chevron-right')}</a>` : ''}
         ${(s.images || []).filter(([id]) => shots[id]).map(([id, alt]) => `<img src="${shots[id]}" alt="${esc(t(alt))}" loading="lazy"
-          class="w-full rounded-xl border border-slate-200 dark:border-[#2E3C36]" />`).join('')}
+          class="w-full rounded-xl border border-slate-200 dark:border-night-border" />`).join('')}
       </div></li>`).join('');
   const el = $('#keyGuide');
   if (!keyGuideOpen()) scrollLock.lock();
@@ -5184,7 +5198,7 @@ function renderValidation() {
   const running = !!validation.ctrl, cases = validation.cases(), sum = validationSummary(cases);
   const modeName = m => t(m === 'precise' ? 'valModePrecise' : 'valModeStandard');
   const photoSlot = i => `
-    <label class="relative h-20 rounded-xl border-2 border-dashed border-slate-300 dark:border-[#2E3C36] flex items-center justify-center
+    <label class="relative h-20 rounded-xl border-2 border-dashed border-slate-300 dark:border-night-border flex items-center justify-center
                   text-xs text-slate-500 cursor-pointer overflow-hidden
                   focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
       <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" />
@@ -5196,7 +5210,7 @@ function renderValidation() {
     <label class="flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}${required ? ' *' : ''}</span>
       <input type="text" inputmode="decimal" data-numeric id="${id}" class="field py-1.5 px-2 mono text-base sm:text-sm w-full" /></label>`;
   const summaryRow = m => sum[m] ? `
-    <tr class="border-t border-slate-100 dark:border-[#2E3C36]">
+    <tr class="border-t border-slate-100 dark:border-night-border">
       <td class="py-1.5 pr-2 font-semibold">${modeName(m)}</td>
       <td class="py-1.5 px-1 mono text-center font-bold">${accuracy(sum[m].cal)}</td>
       <td class="py-1.5 px-1 mono text-center">${pct(sum[m].cal?.bias)}</td>
@@ -5208,7 +5222,8 @@ function renderValidation() {
     </tr>` : '';
   const caseRow = c => {
     const st = validationCaseStats(c);
-    const errClass = m => (Math.abs(st[m].errPct.cal) <= 10 ? 'text-emerald-600' : 'text-amber-600');
+    const errClass = m => (Math.abs(st[m].errPct.cal) <= 10
+      ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400');
     const cell = m => (st[m] ? `${Math.round(st[m].mean.cal)} <span class="${errClass(m)}">${pct(st[m].errPct.cal)}</span>` : '—');
     return `<div class="panel p-2.5 text-xs flex items-center gap-2">
       <div class="flex-1 min-w-0">
@@ -5216,8 +5231,8 @@ function renderValidation() {
         <div class="mono text-slate-500">${t('valTruth')} ${c.truth.cal} kcal · ${esc(c.model)}</div>
         <div class="mono">${t('valModeStandard')} ${cell('standard')} · ${t('valModePrecise')} ${cell('precise')}</div>
       </div>
-      <button type="button" data-action="val-delete" data-id="${esc(c.id)}" class="w-9 h-9 shrink-0 inline-flex items-center justify-center rounded-lg
-              text-slate-400 hover:text-rose-500" aria-label="${t('delete')}">${icon('trash')}</button>
+      <button type="button" data-action="val-delete" data-id="${esc(c.id)}" class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
+              text-slate-400 hover:text-rose-600 dark:hover:text-rose-400" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>`;
   };
   body.innerHTML = `
@@ -5241,14 +5256,14 @@ function renderValidation() {
         <label class="flex items-center gap-1.5"><input type="checkbox" id="valStd" checked class="accent-emerald-600 w-4 h-4" />${t('valModeStandard')}</label>
         <label class="flex items-center gap-1.5"><input type="checkbox" id="valPre" checked class="accent-emerald-600 w-4 h-4" />${t('valModePrecise')}</label>
         <label class="flex items-center gap-1.5">${t('valRuns')}
-          <select id="valRuns" class="field py-1 px-2 text-sm">
+          <select id="valRuns" class="field py-1 px-2">
             ${VAL_RUNS.map(n => `<option value="${n}" ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}
           </select></label>
       </div>
       <p class="text-xs text-slate-500">${esc(t('valModelNote', { m: IS_CLAUDE ? claudeAI.label(db.model(), true) : db.model() }))}</p>
       <p id="valCost" class="text-xs text-slate-500"></p>
       ${running
-        ? `<div class="flex items-center gap-2 text-sm">${icon('loader', 'animate-spin text-emerald-600')}
+        ? `<div class="flex items-center gap-2 text-sm">${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
              <span class="flex-1">${esc(validation.progress)}</span>
              <button type="button" data-action="val-cancel" class="btn btn-soft text-xs">${t('jobCancel')}</button></div>`
         : `<button type="button" data-action="val-run" class="btn btn-primary w-full py-2.5">${t('valRun')}</button>`}
@@ -5269,7 +5284,8 @@ function renderValidation() {
       <div class="grid grid-cols-3 gap-2">
         <button type="button" data-action="val-export" class="btn btn-soft text-xs">${t('valExport')}</button>
         <button type="button" data-action="val-copy" class="btn btn-soft text-xs">${t('valCopy')}</button>
-        <button type="button" data-action="val-clear" class="btn btn-soft text-xs text-rose-600"><span data-i18n="valClear">${t('valClear')}</span></button>
+        <button type="button" data-action="val-clear" class="btn btn-soft text-xs text-rose-600 dark:text-rose-300">
+          <span data-i18n="valClear">${t('valClear')}</span></button>
       </div>
     </div>` : `<p class="text-xs text-slate-500">${t('valEmpty')}</p>`}`;
   updateValidationCost();
@@ -5405,7 +5421,7 @@ function openSuggest() {
 
 const SUGGEST_CHIP_CLASS = {
   on: 'bg-emerald-600 border-emerald-600 text-white',
-  off: 'bg-white dark:bg-[#212D28] border-slate-200 dark:border-[#2E3C36] text-slate-700 dark:text-slate-200'
+  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
 };
 const suggestChip = (action, id, label, on, sub = '') => `
   <button type="button" data-action="${action}" data-id="${id}" aria-pressed="${on}"
@@ -5444,7 +5460,7 @@ function suggestResultHtml(s) {
   if (s.busy) {
     return `<div class="flex items-center justify-between gap-3 panel p-3 text-sm">
       <span class="inline-flex items-center gap-2">
-        ${icon('loader', 'animate-spin text-emerald-600')}${t(s.correcting ? 'suggestCorrecting' : 'suggestBusy')}
+        ${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}${t(s.correcting ? 'suggestCorrecting' : 'suggestBusy')}
       </span>
       <button type="button" data-action="suggest-cancel" class="btn btn-soft text-xs px-3 py-2">${t('suggestCancel')}</button></div>`;
   }
@@ -5475,7 +5491,7 @@ function suggestMealHtml(meal, target) {
 const SUGGEST_SOURCE_LABEL = { table: 'suggestMeasured', published: 'suggestPublished' };
 const suggestFoodLine = x => `<li>${esc(x.name)} ${esc(x.portion)}<span class="text-slate-500 dark:text-slate-400">${t('suggestGrams', { g: x.grams })}</span>${
   SUGGEST_SOURCE_LABEL[x.source] ? `<span class="ml-1 text-xs text-emerald-700 dark:text-emerald-400">${t(SUGGEST_SOURCE_LABEL[x.source])}</span>` : ''}</li>`;
-const PLACE_TAG_CLASS = 'shrink-0 text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-[#2E3C36] text-slate-600 dark:text-slate-300';
+const PLACE_TAG_CLASS = 'shrink-0 text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-night-hover text-slate-600 dark:text-slate-300';
 /** One option: foods with portions, its macros and how far it is from the meal's target. */
 function suggestOptionHtml(o, target) {
   const diff = target ? o.cal - target.cal : 0, near = !target || Math.abs(diff) <= target.cal * CONFIG.suggest.nearWithin;

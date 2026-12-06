@@ -105,6 +105,108 @@ test('semantic landmarks: skip-link, sr-only h1 with translate="no", heading hie
   assert.match(js['js/app.js'], /data-action="toggle-password"[^>]*data-target="obKey"/, '#obKey must have show/hide toggle');
 });
 
+test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, and 16px mobile form controls', () => {
+  const viewport = html.match(/<meta\s+name="viewport"\s+content="([^"]+)"/i)?.[1] || '';
+  assert.match(viewport, /\bviewport-fit=cover\b/, 'viewport must include viewport-fit=cover');
+
+  const manifest = JSON.parse(read('manifest.webmanifest'));
+  assert.equal(manifest.background_color, '#EDF1EE', 'manifest background_color must be celadon #EDF1EE');
+  assert.equal(manifest.theme_color, '#3F6E5E', 'manifest theme_color must be celadon #3F6E5E');
+
+  const headerTag = html.match(/<header\b[^>]*>/)?.[0] || '';
+  assert.match(headerTag, /env\(safe-area-inset-top\)/, '<header> must respect safe-area-inset-top');
+  const onboardingBlock = html.match(/id="onboarding"[\s\S]*?id="obBack"/)?.[0] || '';
+  assert.match(onboardingBlock, /env\(safe-area-inset-top\)/, '#onboarding must respect safe-area-inset-top');
+  assert.match(onboardingBlock, /env\(safe-area-inset-bottom\)/, '#onboarding must respect safe-area-inset-bottom');
+  const keyGuideBlock = html.match(/id="keyGuide"[\s\S]*?id="guideTitle"/)?.[0] || '';
+  assert.match(keyGuideBlock, /env\(safe-area-inset-bottom\)/, '#keyGuide must respect safe-area-inset-bottom');
+  for (const [modalId, nextId] of [['goalModal', 'dataModal'], ['shareModal', 'validateModal'], ['mealModal', 'onboarding']]) {
+    const start = html.indexOf(`id="${modalId}"`);
+    const end = html.indexOf(`id="${nextId}"`, start);
+    const slice = html.slice(start, end);
+    assert.match(slice, /sticky[\s\S]*?env\(safe-area-inset-bottom\)/, `#${modalId} sticky bar must respect safe-area-inset-bottom`);
+  }
+
+  const fieldRule = html.match(/\.field\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(fieldRule, /\btext-base\s+sm:text-sm\b/, '.field must default to text-base sm:text-sm to prevent iOS zoom');
+  assert.match(fieldRule, /\bplaceholder:text-slate-500\b/, '.field must set WCAG AA placeholder color');
+  const btnRule = html.match(/\.btn\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(btnRule, /\bmin-h-\[(?:3[6-9]|4\d)px\]/, '.btn must enforce >= 36px touch target height');
+
+  const dateInput = html.match(/<input\b[^>]*id="selectedDate"[^>]*>/)?.[0] || '';
+  assert.match(dateInput, /\btext-base\b/, '#selectedDate must use text-base on mobile');
+  assert.match(dateInput, /\bmin-h-\[(?:3[6-9]|4\d)px\]/, '#selectedDate height must be >= 36px');
+
+  for (const id of ['photoRetention', 'apiModelSelect', 'analysisModeSelect', 'customModelInput']) {
+    const tag = html.match(new RegExp(`<(?:input|select)\\b[^>]*id="${id}"[^>]*>`))?.[0] || '';
+    assert.ok(tag, `#${id} must exist`);
+    assert.doesNotMatch(tag, /\btext-xs\b/, `#${id} must not force text-xs on mobile`);
+  }
+  const calcNum = js['js/app.js'].match(/id="calc-num-\$\{s\.key\}"[\s\S]*?aria-describedby/)?.[0] || '';
+  assert.doesNotMatch(calcNum, /\btext-sm\b/, 'calc-num-* must inherit .field text-base sm:text-sm on mobile');
+  const valRuns = js['js/app.js'].match(/<select\s+id="valRuns"[^>]*>/)?.[0] || '';
+  assert.doesNotMatch(valRuns, /\btext-sm\b/, '#valRuns must inherit .field text-base sm:text-sm on mobile');
+});
+
+test('app.css: low-specificity dark muted-text rule, celadon .field.invalid, dark select options, touch-action', () => {
+  const css = read('css/app.css');
+  assert.doesNotMatch(css, /^html\.dark \.text-slate-400,\s*html\.dark \.text-slate-500/m, 'must not use high-specificity html.dark .text-slate-400');
+  assert.match(css, /:where\([^)]*\.dark[^)]*\)\s*\.text-slate-400|:where\([^)]*html\.dark\s+\.text-slate-400/, 'dark muted-text lift must use :where(...)');
+  assert.match(css, /touch-action:\s*manipulation/, 'interactive controls must declare touch-action: manipulation');
+  assert.match(css, /#toastContainer\s*\{[^}]*env\(safe-area-inset-top\)/, '#toastContainer must respect safe-area-inset-top');
+  assert.match(css, /details\s*>\s*summary\s*\{[^}]*min-height:\s*(?:3[6-9]|4\d)px/, 'details > summary must enforce >= 36px touch height');
+  assert.doesNotMatch(css, /#f43f5e/i, '.field.invalid must not use non-celadon #f43f5e');
+  assert.match(css, /\.field\.invalid\s*\{[^}]*(?:#9C4330|#B5523B)/i, '.field.invalid must use celadon brick');
+  assert.match(css, /\.select-themed\s*\{[^}]*font-size:\s*1rem/i, '.select-themed must be 1rem on mobile');
+  assert.match(css, /html\.dark\s+\.select-themed\s+option[\s\S]*?background-color:\s*#212D28/i, 'dark .select-themed option must style background/color');
+});
+
+test('semantic dark surface tokens in theme.js replace scattered arbitrary dark hex classes and dark ring-offset', () => {
+  const themeSrc = read('theme.js');
+  assert.match(themeSrc, /\bnight\s*:\s*\{[\s\S]*?base:\s*'#121A17'[\s\S]*?card:\s*'#1A2420'[\s\S]*?panel:\s*'#212D28'/, 'theme.js must define colors.night tokens');
+  const rawDarkHexes = [html, js['js/app.js']].flatMap(s => [...s.matchAll(/dark:[a-z0-9:/_-]*\[#[0-9A-Fa-f]+\]/g)].map(m => m[0]));
+  assert.deepEqual(rawDarkHexes, [], 'replace arbitrary dark:*[#...] classes with semantic night-* tokens');
+  const ringOffsetRules = [...html.matchAll(/focus-visible:ring-offset-1[^;]*/g)].map(m => m[0]);
+  assert.ok(ringOffsetRules.length >= 5);
+  for (const rule of ringOffsetRules) {
+    assert.match(rule, /dark:focus-visible:ring-offset-night-/, 'every focus-visible:ring-offset-1 must set a dark night ring-offset token');
+  }
+});
+
+test('WCAG AA contrast: audited light/dark text color pairs and SHARE.faint >= 4.5:1', () => {
+  const macroBlock = html.match(/<details id="macroExplainer"[\s\S]*?<\/details>/)?.[0] || '';
+  assert.doesNotMatch(macroBlock, /\btext-(?:rose|sky)-500\b/, '#macroExplainer must not use low-contrast 500 shades');
+  assert.match(macroBlock, /text-rose-600\s+dark:text-rose-[34]00/, '#macroExplainer protein label must pair light/dark AA colors');
+  assert.match(macroBlock, /text-sky-600\s+dark:text-sky-[34]00/, '#macroExplainer fat label must pair light/dark AA colors');
+
+  const clearKey = html.match(/<button[\s\S]*?data-action="clear-key"[\s\S]*?<\/button>/)?.[0] || '';
+  assert.doesNotMatch(clearKey, /\btext-rose-500\b/, 'clear-key must not use un-paired text-rose-500');
+  assert.match(clearKey, /text-rose-600\s+dark:text-rose-[34]00/, 'clear-key must pair light/dark AA colors');
+
+  const appSrc = js['js/app.js'];
+  assert.match(appSrc, /#apiStatusText'\)\.className\s*=.*text-emerald-600 dark:text-emerald-400.*text-amber-700 dark:text-amber-400/,
+    '#apiStatusText must pair AA light and dark colors');
+  assert.match(appSrc, /setStatus\(status,\s*'text-rose-600 dark:text-rose-[34]00'/, 'verifyKey error must pair AA light and dark rose');
+  assert.match(appSrc, /if \(!key\)\s*\{\s*status\.innerHTML = `<span class="text-rose-600 dark:text-rose-[34]00">/,
+    'onboarding empty-key error must pair AA light and dark rose');
+  assert.match(appSrc, /errClass\s*=[\s\S]*?text-emerald-600 dark:text-emerald-400[\s\S]*?text-amber-700 dark:text-amber-400/,
+    'validation error badge must pair AA light and dark colors');
+  assert.match(appSrc, /data-action="val-clear"[^>]*text-rose-600 dark:text-rose-[34]00/,
+    'val-clear button must pair AA light and dark rose');
+  assert.match(appSrc, /#calc-target'\)\.classList\.toggle\('text-amber-700',\s*tooLow\)/, '#calc-target warning must use text-amber-700');
+  assert.match(appSrc, /#calc-target'\)\.classList\.toggle\('dark:text-amber-400',\s*tooLow\)/, '#calc-target warning must toggle dark:text-amber-400');
+
+  const SHARE = app.get('SHARE');
+  const lum = hex => {
+    const rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const [l1, l2] = [lum(SHARE.faint), lum(SHARE.bg)].sort((a, b) => b - a);
+  const ratio = (l1 + 0.05) / (l2 + 0.05);
+  assert.ok(ratio >= 4.5, `SHARE.faint (${SHARE.faint}) on SHARE.bg (${SHARE.bg}) contrast must be >= 4.5:1, got ${ratio.toFixed(2)}`);
+});
+
 test(`lines are at most ${MAX_LINE} characters (prompt text and schema descriptions excepted)`, () => {
   const long = [];
   for (const [file, text] of Object.entries(js)) {

@@ -347,7 +347,7 @@ function stepPhoto(delta) {
 const SHARE = {
   w: 1080, pad: 64,
   font: '"LXGW WenKai TC", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif',
-  ink: '#1E2B27', muted: '#5B6C65', faint: '#87978F', line: '#D0DAD4', bg: '#EDF1EE', card: '#ffffff', mint: '#EEF5F2',
+  ink: '#1E2B27', muted: '#5B6C65', faint: '#5B6C65', line: '#D0DAD4', bg: '#EDF1EE', card: '#ffffff', mint: '#EEF5F2',
   green: '#3F6E5E', amber: '#A06F20', macro: { p: '#B5523B', c: '#C08A2B', f: '#3E7CA6' },
   mealPhotoH: 760, bannerH: 220, thumb: 188
 };

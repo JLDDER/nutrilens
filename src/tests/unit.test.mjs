@@ -2055,3 +2055,66 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
     assert.equal(doc.activeElement, obAge);
   });
 });
+
+describe('theme, WCAG contrast & PWA meta', () => {
+  test('applyTheme updates <meta name="theme-color"> to #EDF1EE (light) and #121A17 (dark)', () => {
+    const attrs = new Map([['name', 'theme-color'], ['content', '#EDF1EE'], ['media', '(prefers-color-scheme: light)']]);
+    const meta = {
+      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: k => attrs.delete(k)
+    };
+    const useAttrs = new Map();
+    const useEl = { setAttribute: (k, v) => useAttrs.set(k, String(v)) };
+    const iconAttrs = new Map();
+    const themeIcon = {
+      querySelector: sel => (sel === 'use' ? useEl : null),
+      setAttribute: (k, v) => iconAttrs.set(k, String(v))
+    };
+    const darkClasses = new Set();
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: {
+        lang: 'zh-TW',
+        classList: {
+          toggle: (c, f) => (f === undefined ? (darkClasses.has(c) ? (darkClasses.delete(c), false) : (darkClasses.add(c), true))
+            : (f ? darkClasses.add(c) : darkClasses.delete(c), f)),
+          contains: c => darkClasses.has(c)
+        }
+      },
+      querySelector: sel => (sel === '#themeIcon' ? themeIcon : sel === 'meta[name="theme-color"]' ? meta : null),
+      querySelectorAll: sel => (sel === 'meta[name="theme-color"]' ? [meta] : []),
+      getElementById: () => null, createElement: () => ({}), hidden: false, title: ''
+    };
+    const a = loadApp({ globals: { document: doc } });
+
+    a.get('applyTheme')('dark');
+    assert.equal(darkClasses.has('dark'), true);
+    assert.equal(meta.getAttribute('content'), '#121A17');
+    assert.equal(meta.getAttribute('media'), null);
+
+    a.get('applyTheme')('light');
+    assert.equal(darkClasses.has('dark'), false);
+    assert.equal(meta.getAttribute('content'), '#EDF1EE');
+  });
+
+  test('updateApiDot applies WCAG AA light and dark classes on #apiStatusText', () => {
+    const dot = { className: '' }, text = { textContent: '', className: '' };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { lang: 'zh-TW', classList: { contains: () => false, toggle() {} } },
+      querySelector: sel => (sel === '#apiStatusDot' ? dot : sel === '#apiStatusText' ? text : null),
+      querySelectorAll: () => [], getElementById: () => null, createElement: () => ({}), hidden: false, title: ''
+    };
+    const a = loadApp({ globals: { document: doc } });
+
+    a.get('updateApiDot')();
+    assert.match(text.className, /\btext-amber-700\b/);
+    assert.match(text.className, /\bdark:text-amber-400\b/);
+
+    a.localStorage.setItem('nutrilens_apikey_v1', 'AIzaSyTestKey123');
+    a.get('updateApiDot')();
+    assert.match(text.className, /\btext-emerald-600\b/);
+    assert.match(text.className, /\bdark:text-emerald-400\b/);
+  });
+});

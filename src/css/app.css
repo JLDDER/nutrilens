@@ -87,22 +87,40 @@ body {
 }
 .slider:active::-webkit-slider-thumb { transform: scale(1.15); }
 
+button, a, label, select, summary, input, textarea {
+  touch-action: manipulation;
+}
+input::placeholder, textarea::placeholder { color: #5B6C65; opacity: 1; }
+html.dark input::placeholder, html.dark textarea::placeholder { color: #9AABA3; opacity: 1; }
+
 /* Typed numbers outside the allowed range (not yet applied) */
-.field.invalid { border-color: #f43f5e; box-shadow: 0 0 0 2px rgba(244, 63, 94, .25); }
+.field.invalid { border-color: #9C4330; box-shadow: 0 0 0 2px rgba(156, 67, 48, .22); }
+html.dark .field.invalid { border-color: #CC6E54; box-shadow: 0 0 0 2px rgba(204, 110, 84, .3); }
 
 .select-themed {
   appearance: none;
   -webkit-appearance: none;
   border-radius: 999px;
   padding: 8px 36px 8px 16px;
-  font-size: 13px;
+  font-size: 1rem;
   width: 100%;
   cursor: pointer;
-  /* chevron-down icon, slate-500 */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+  /* chevron-down icon, celadon slate-500 */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235B6C65' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 14px center;
   background-size: 14px;
+}
+@media (min-width: 640px) {
+  .select-themed { font-size: 0.875rem; }
+}
+html.dark .select-themed {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239AABA3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+}
+html.dark .select-themed option,
+html.dark select.field option {
+  background-color: #212D28;
+  color: #E1E8E3;
 }
 .select-themed:focus-visible,
 details > summary:focus-visible {
@@ -130,7 +148,7 @@ html.dark details > summary:focus-visible {
   flex-shrink: 0;
 }
 
-details > summary { list-style: none; cursor: pointer; }
+details > summary { list-style: none; cursor: pointer; min-height: 36px; }
 details > summary::-webkit-details-marker { display: none; }
 details[open] .chev { transform: rotate(180deg); }
 
@@ -151,9 +169,12 @@ details[open] .chev { transform: rotate(180deg); }
   * { transition: none !important; animation: none !important; }
 }
 
-/* Dark theme: small grey text drawn with the light theme's greys (no dark: variant in the markup) is lifted to
-   a readable grey on the dark plates (≥ 4.5:1 on #212D28). */
-html.dark .text-slate-400, html.dark .text-slate-500, html.dark .dark\:text-slate-400 { color: #9AABA3; }
+/* Dark theme: small grey text drawn with the light theme's greys is lifted to a readable grey on the dark plates
+   (>= 4.5:1 on #212D28). Keeping :where(.dark) at (0,1,1) beats .text-slate-* (0,1,0) without overriding
+   hover:text-* (0,2,0) or dark:hover:text-* (0,3,0). */
+html:where(.dark) .text-slate-400,
+html:where(.dark) .text-slate-500,
+html.dark .dark\:text-slate-400 { color: #9AABA3; }
 
 /* Inline SVG weight trend chart: colors follow CSS variables above so light/dark switches without JS redraw. */
 .wc-svg { touch-action: pan-y; user-select: none; outline: none; border-radius: 10px; }

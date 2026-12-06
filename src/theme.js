@@ -27,6 +27,11 @@
       sky: {
         50: '#EDF3F8', 100: '#D6E4EF', 200: '#AFCAE0', 300: '#86AECF', 400: '#6195BF', 500: '#3E7CA6',
         600: '#33678B', 700: '#2A5372', 800: '#22425B', 900: '#1B3447', 950: '#0F1F2B'
+      },
+      // Dark celadon surfaces: page base, cards, raised panels, progress tracks, borders, hover fills, muted ink.
+      night: {
+        base: '#121A17', card: '#1A2420', panel: '#212D28', track: '#26332D', border: '#2E3C36', hover: '#2E3C36',
+        muted: '#9AABA3'
       }
     },
     // One handwritten family everywhere (LXGW WenKai TC, a Kai-style hand, not 標楷體), numbers included.
