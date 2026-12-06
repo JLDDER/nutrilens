@@ -45,6 +45,13 @@ const read = file => {
 
 let html = read('index.html');
 
+// 0. Content-Security-Policy (active in dist/index.html; omitted in dev for Tailwind Play CDN and in --claude for the artifact host)
+const cspBlock = /[ \t]*<!-- CSP:BEGIN[\s\S]*?CSP:END -->\r?\n?/;
+if (!cspBlock.test(html)) fail('CSP:BEGIN / CSP:END markers not found. (找不到 CSP 標記)');
+const cspMeta = html.match(cspBlock)[0].match(/^[ \t]*<meta\s+http-equiv="Content-Security-Policy"[^>]*>/m)?.[0]?.trim();
+if (!cspMeta) fail('CSP <meta> tag not found inside CSP markers. (CSP 標記中找不到 meta 標籤)');
+html = html.replace(cspBlock, () => (CLAUDE ? '' : `  ${cspMeta}\n`));
+
 // 1–2. Tailwind
 const block = /[ \t]*<!-- TAILWIND:BEGIN[\s\S]*?<!-- TAILWIND:END -->\r?\n?/;
 if (!block.test(html)) fail('TAILWIND:BEGIN / TAILWIND:END markers not found. (找不到 TAILWIND 標記)');

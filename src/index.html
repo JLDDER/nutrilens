@@ -3,6 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- CSP:BEGIN
+       Production only: `node build.mjs` activates this policy for dist/index.html.
+       Left commented in source so local dev can load Tailwind Play CDN, and stripped
+       in `node build.mjs --claude` so it never conflicts with the artifact host.
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+       CSP:END -->
   <meta name="description" content="拍下餐點照片，AI 估算熱量與蛋白質、碳水、脂肪，搭配每日目標與體重趨勢自我管理。" />
   <!-- The app has its own light and dark themes: declaring it stops browsers (iOS Safari, Chrome) from auto-darkening
        the light theme into a muddy grey that looks almost like the dark one. -->
