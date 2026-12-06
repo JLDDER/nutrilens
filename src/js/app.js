@@ -383,7 +383,7 @@ function mergeStampMap(a, b) {
 const CLOUD_TOMBSTONE_DAYS = 400;
 const CLOUD_MEAL_BUCKETS = 8;
 const cloud = {
-  db: null, col: null, photoCol: null, timer: null, retryTimer: null, writing: false, failed: false, why: '', lastOk: 0,
+  db: null, col: null, photoCol: null, timer: null, retryTimer: null, writing: false, failed: false, why: '', lastOk: 0, connectSeq: 0,
   quiet: false,                  // set while the app seeds its start-up defaults without knowing the cloud: not changes
   where: new Map(),              // meal id → id of the cloud document that holds it (or its tombstone)
   meta: null,
@@ -502,57 +502,101 @@ const cloud = {
 
   /** Sends what changed here, one document at a time, each merged with the cloud's current copy. */
   async flush() {
-    const m = this.m();
-    if (!this.col || this.writing || (!m.pend.length && !m.pendMeals.length)) return;
+    const m = this.m(), col = this.col;
+    if (!col || this.writing || (!m.pend.length && !m.pendMeals.length)) return;
     this.writing = true;
     let error = null;
     try {
-      // Meals, grouped by document: where each meal lives now, plus where the cloud last had it.
+      // Meals: snapshot timestamps before any await; write target months before removing moved meals from old months.
       let local; try { local = JSON.parse(kv.get(STORAGE_KEYS.meals) || '[]') || []; } catch { local = []; }
       const byId = new Map(local.filter(x => x?.id).map(x => [x.id, x]));
-      const groups = new Map();
-      const add = (doc, id) => { if (!groups.has(doc)) groups.set(doc, new Set()); groups.get(doc).add(id); };
-      for (const id of m.pendMeals) {
+      const sentMealTs = new Map(), failedMealIds = new Set();
+      const upsertGroups = new Map(), moveRemoveGroups = new Map(), moveTarget = new Map();
+      const add = (map, doc, id) => { if (!map.has(doc)) map.set(doc, new Set()); map.get(doc).add(id); };
+      for (const id of [...m.pendMeals]) {
         const meal = byId.get(id);
         if (meal?.demo) continue;
-        if (meal) add(this.mealDoc(meal.date, id), id);
+        if (meal) { delete m.dels[id]; if (!m.meals[id]) m.meals[id] = this.clock(); }
+        else { delete m.meals[id]; if (!m.dels[id]) m.dels[id] = this.clock(); }
+        sentMealTs.set(id, meal ? m.meals[id] : m.dels[id]);
         const was = this.where.get(id);
-        if (was && (!meal || was !== this.mealDoc(meal.date, id))) add(was, id);
-        if (!meal && !was) add(this.mealDoc(todayStr(), id), id);    // a tombstone needs a home
+        if (meal) {
+          const target = this.mealDoc(meal.date, id);
+          add(upsertGroups, target, id);
+          if (was && was !== target) { add(moveRemoveGroups, was, id); moveTarget.set(id, target); }
+        } else add(upsertGroups, was || this.mealDoc(todayStr(), id), id);   // a tombstone needs a home
       }
-      const done = new Set();
-      for (const [docId, ids] of groups) {
+      // Phase 1: write target months (upserts) and tombstones.
+      for (const [docId, ids] of upsertGroups) {
         try {
-          const ref = this.col.doc(docId), snap = await ref.get();
+          const ref = col.doc(docId), snap = await ref.get();
           const cur = snap.exists ? this.readMealDoc(snap.data()) : { items: {}, mt: {}, del: {} };
           for (const id of ids) {
-            const meal = byId.get(id), ts = meal ? m.meals[id] || this.clock() : m.dels[id] || this.clock();
+            const meal = byId.get(id), ts = sentMealTs.get(id);
             const theirs = Math.max(Number(cur.mt[id]) || 0, Number(cur.del[id]) || 0);
             if (theirs > ts) continue;                               // the cloud has a newer change: the next read brings it
-            if (meal && this.mealDoc(meal.date, id) === docId) { cur.items[id] = meal; cur.mt[id] = ts; delete cur.del[id]; this.where.set(id, docId); }
-            else if (meal) { delete cur.items[id]; delete cur.mt[id]; }   // moved to another month
-            else { delete cur.items[id]; delete cur.mt[id]; cur.del[id] = ts; this.where.set(id, docId); }
+            if (meal) { cur.items[id] = meal; cur.mt[id] = ts; delete cur.del[id]; }
+            else { delete cur.items[id]; delete cur.mt[id]; cur.del[id] = ts; }
           }
           const cutoff = Date.now() - CLOUD_TOMBSTONE_DAYS * 864e5;
           for (const [id, ts] of Object.entries(cur.del)) if (ts < cutoff) delete cur.del[id];
           await ref.set({ key: STORAGE_KEYS.meals, fmt: CLOUD_MEALS_FMT, items: cur.items, mt: cur.mt, del: cur.del, ts: this.clock() });
-          ids.forEach(id => done.add(id));
-        } catch (e) { error ||= e; console.warn('[NutriLens] cloud meals', docId, e); }   // other documents still go
+          for (const id of ids) if (!moveTarget.has(id)) this.where.set(id, docId);
+        } catch (e) {
+          error ||= e; ids.forEach(id => failedMealIds.add(id));
+          console.warn('[NutriLens] cloud meals', docId, e);         // other documents still go
+        }
       }
-      m.pendMeals = m.pendMeals.filter(id => !done.has(id) && !byId.get(id)?.demo);   // demo meals never go to the cloud
-      done.forEach(id => { delete m.meals[id]; delete m.dels[id]; });             // the cloud now holds this change
+      // Phase 2: remove moved meals from their old month only when the target month write succeeded.
+      for (const [docId, ids] of moveRemoveGroups) {
+        const ready = [...ids].filter(id => !failedMealIds.has(id));
+        if (!ready.length) continue;
+        try {
+          const ref = col.doc(docId), snap = await ref.get();
+          if (!snap.exists) { for (const id of ready) this.where.set(id, moveTarget.get(id)); continue; }
+          const cur = this.readMealDoc(snap.data());
+          for (const id of ready) {
+            const ts = sentMealTs.get(id);
+            const theirs = Math.max(Number(cur.mt[id]) || 0, Number(cur.del[id]) || 0);
+            if (theirs > ts) continue;
+            delete cur.items[id]; delete cur.mt[id];
+          }
+          const cutoff = Date.now() - CLOUD_TOMBSTONE_DAYS * 864e5;
+          for (const [id, ts] of Object.entries(cur.del)) if (ts < cutoff) delete cur.del[id];
+          await ref.set({ key: STORAGE_KEYS.meals, fmt: CLOUD_MEALS_FMT, items: cur.items, mt: cur.mt, del: cur.del, ts: this.clock() });
+          for (const id of ready) this.where.set(id, moveTarget.get(id));
+        } catch (e) {
+          error ||= e; ready.forEach(id => failedMealIds.add(id));
+          console.warn('[NutriLens] cloud meals', docId, e);
+        }
+      }
+      const cleared = new Set();
+      for (const [id, ts] of sentMealTs) {
+        if (!failedMealIds.has(id) && (m.meals[id] || m.dels[id]) === ts) {
+          cleared.add(id); delete m.meals[id]; delete m.dels[id];    // the cloud now holds this exact change
+        }
+      }
+      m.pendMeals = m.pendMeals.filter(id => !cleared.has(id) && !byId.get(id)?.demo);   // demo meals never go to the cloud
       this.saveMeta();
       // Other keys.
       for (const key of [...m.pend]) {
         try {
-          const ref = this.col.doc(key), snap = await ref.get(), cloudB = snap.exists ? snap.data() : null;
-          let v = kv.get(key), ts = m.keys[key] || this.clock();
+          if (!m.keys[key]) m.keys[key] = this.clock();
+          const sentTs = m.keys[key], localV = kv.get(key);
+          const ref = col.doc(key), snap = await ref.get(), cloudB = snap.exists ? snap.data() : null;
+          let v = localV, ts = sentTs;
           if (key === STORAGE_KEYS.photoCloud) v = mergeStampMap(v, cloudB?.v);
-          else if (cloudB && Number(cloudB.ts) > ts) { m.pend = m.pend.filter(k => k !== key); continue; }   // newer there
+          else if (cloudB && Number(cloudB.ts) > ts) {
+            if (m.keys[key] === sentTs) { m.pend = m.pend.filter(k => k !== key); delete m.keys[key]; }
+            this.saveMeta(); continue;                               // newer there
+          }
           ts = Math.max(ts, (Number(cloudB?.ts) || 0) + (key === STORAGE_KEYS.photoCloud ? 1 : 0));
           await ref.set({ key, v, ts });
-          if (key === STORAGE_KEYS.photoCloud && v !== kv.get(key)) kv.load(key, v);
-          m.pend = m.pend.filter(k => k !== key); delete m.keys[key];
+          if (key === STORAGE_KEYS.photoCloud) {
+            const merged = mergeStampMap(kv.get(key), v);
+            if (merged !== kv.get(key)) kv.load(key, merged);
+          }
+          if (m.keys[key] === sentTs) { m.pend = m.pend.filter(k => k !== key); delete m.keys[key]; }
         } catch (e) { error ||= e; console.warn('[NutriLens] cloud key', key, e); }
         this.saveMeta();
       }
@@ -568,15 +612,19 @@ const cloud = {
   },
 
   /** Reaches the viewer's cloud collection and merges it in. Resolves true when connected. */
-  async connect() {
+  async connect(seq = ++this.connectSeq) {
+    if (seq !== this.connectSeq) return false;
     if (!globalThis.claude?.use) { this.why = 'no-runtime'; return false; }
     // Called on window.claude itself: use() is a method of the runtime and fails when detached from it.
     const [db, user] = await Promise.all([globalThis.claude.use('db'), globalThis.claude.use('user')]);
+    if (seq !== this.connectSeq) return false;
     if (!db || !user) { this.why = !db ? 'no-db' : 'no-user'; return false; }
     const id = await user.id();
+    if (seq !== this.connectSeq) return false;
     if (!id) { this.why = 'no-id'; return false; }
     const col = db.collection(`data/users/${id}`);              // the viewer's own collection (3 segments: a collection path)
     const snap = await col.get();
+    if (seq !== this.connectSeq) return false;
     const changed = this.applyCloud(snap.docs);
     // Documents of the first cloud version (one per month): their meals are now in the new documents once sent.
     const old = snap.docs.filter(d => /@\d{4}-\d{2}$|@none$/.test(d.id) && d.data()?.key === STORAGE_KEYS.meals);
@@ -586,22 +634,47 @@ const cloud = {
       for (const d of old) for (const mid of Object.keys(this.readMealDoc(d.data()).items)) { m.pendMeals.push(mid); this.where.delete(mid); }
       m.pendMeals = [...new Set(m.pendMeals)];
       await this.flush();
-      if (!this.failed) for (const d of old) await col.doc(d.id).delete().catch(() => {});
+      if (seq !== this.connectSeq) return false;
+      if (!this.failed) for (const d of old) {
+        if (seq !== this.connectSeq) return false;
+        await col.doc(d.id).delete().catch(() => {});
+      }
     } else this.flush();
     return changed;
   },
 
+  /** Races one connect() attempt against a 12 s timeout; invalidates the attempt if it does not finish in time. */
+  async raceConnect() {
+    const seq = ++this.connectSeq;
+    this.why = '';
+    let tmr;
+    const ok = await Promise.race([
+      this.connect(seq).then(() => true).catch(e => {
+        if (seq === this.connectSeq) {
+          this.why = String(e?.code || e?.message || e).slice(0, 60);
+          console.warn('[NutriLens] cloud', e);
+        }
+        return false;
+      }),
+      new Promise(r => { tmr = setTimeout(() => r(false), 12_000); })
+    ]);
+    clearTimeout(tmr);
+    if (ok && this.col && seq === this.connectSeq) return true;
+    if (seq === this.connectSeq) {
+      if (!ok && !this.why) this.why = 'timeout';
+      this.connectSeq++;
+      this.col = null; this.photoCol = null;
+    }
+    return false;
+  },
+
   /** Before the app starts. Resolves 'ok', or 'offline' once the viewer chose to go on without the cloud. */
   async start() {
+    clearTimeout(this.retryTimer);
     const loading = setTimeout(() => cloudOverlay.show('loading'), 400);
-    let ok = false;
-    try {
-      ok = await Promise.race([this.connect().then(() => true), new Promise(r => setTimeout(() => r(false), 12_000))]);
-      if (!ok && !this.why) this.why = 'timeout';
-    } catch (e) { this.why = String(e?.code || e?.message || e).slice(0, 60); console.warn('[NutriLens] cloud', e); }
+    const ok = await this.raceConnect();
     clearTimeout(loading);
-    if (ok && this.col) { cloudOverlay.hide(); return 'ok'; }
-    this.col = null;                                            // a late answer must not count as connected
+    if (ok) { cloudOverlay.hide(); return 'ok'; }
     const choice = await cloudOverlay.ask();
     if (choice === 'retry') return this.start();
     this.retryLater();
@@ -611,12 +684,11 @@ const cloud = {
   retryLater() {
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(async () => {
-      try {
-        if (await Promise.race([this.connect().then(() => true), new Promise(r => setTimeout(() => r(false), 12_000))]) && this.col) {
-          renderAll(); toast(t('cloudBack')); return;
-        }
-      } catch (e) { this.why = String(e?.code || e?.message || e).slice(0, 60); }
-      this.col = null; this.retryLater();
+      if (this.col) return;
+      if (await this.raceConnect()) {
+        renderAll(); if (typeof photos !== 'undefined') photos?.scheduleCloudSync?.(); toast(t('cloudBack')); return;
+      }
+      if (!this.col) this.retryLater();
     }, 30_000);
   },
   /** Back in the foreground: another device may have changed something meanwhile. */
@@ -632,7 +704,7 @@ const cloud = {
 
 /** The full-screen notice while the cloud records load, and the choice when they cannot be reached. */
 const cloudOverlay = {
-  el: null,
+  el: null, onClick: null,
   ensure() {
     if (this.el) return this.el;
     this.el = document.createElement('div');
@@ -645,11 +717,16 @@ const cloudOverlay = {
       ? `<div class="space-y-3 text-slate-600 dark:text-slate-300">${icon('loader', 'animate-spin text-2xl text-emerald-600')}
           <p class="text-sm">${t('cloudLoading')}</p></div>` : '';
   },
-  hide() { this.el?.remove(); this.el = null; },
+  hide() {
+    if (this.el && this.onClick) this.el.removeEventListener('click', this.onClick);
+    this.onClick = null; this.el?.remove(); this.el = null;
+  },
   ask() {
     let persistent = false;
     try { localStorage.setItem('nutrilens_probe', '1'); localStorage.removeItem('nutrilens_probe'); persistent = true; } catch { /* memory only */ }
-    this.ensure().innerHTML = `<div class="max-w-sm space-y-4">
+    const el = this.ensure();
+    if (this.onClick) { el.removeEventListener('click', this.onClick); this.onClick = null; }
+    el.innerHTML = `<div class="max-w-sm space-y-4">
       ${icon('circle-alert', 'text-3xl text-amber-500')}
       <h2 class="text-lg font-bold">${t('cloudDownTitle')}</h2>
       <p class="text-sm text-slate-600 dark:text-slate-300">${t('cloudDownBody')}</p>
@@ -659,11 +736,15 @@ const cloudOverlay = {
         <button type="button" data-cloud="offline" class="btn btn-outline w-full py-3">${t('cloudGoOffline')}</button>
       </div></div>`;
     return new Promise(resolve => {
-      this.el.addEventListener('click', e => {
+      const onClick = e => {
         const b = e.target.closest('[data-cloud]'); if (!b) return;
+        el.removeEventListener('click', onClick);
+        if (this.onClick === onClick) this.onClick = null;
         if (b.dataset.cloud === 'retry') this.show('loading'); else this.hide();
         resolve(b.dataset.cloud);
-      }, { once: false });
+      };
+      this.onClick = onClick;
+      el.addEventListener('click', onClick);
     });
   }
 };

@@ -235,4 +235,201 @@ describe('Claude build: cloud records', () => {
     b.get('db').addMeal(meal('m2', '2026-11-04'));              // the app writes every meal back in its own field order
     assert.deepEqual(plain(m.pendMeals), ['m2']);
   });
+
+  test('cloud.flush keeps newer concurrent meal edit pending', async () => {
+    const env = sharedCloud(), a = device(env), cloud = a.get('cloud');
+    try {
+      await cloud.connect();
+      a.get('db').saveMeals([meal('m1', '2026-11-03', 'V1')]);
+      a.get('store').set('nutrilens_goals_v1', { cal: 1800 });
+      clearTimeout(cloud.timer);
+      const m = cloud.m(), mealDocId = cloud.mealDoc('2026-11-03', 'm1');
+      let releaseMealSet, releaseKeySet, v2MealTs = 0, v2KeyTs = 0, mealIntercepted = false, keyIntercepted = false;
+      const mealGate = new Promise(r => { releaseMealSet = r; });
+      const keyGate = new Promise(r => { releaseKeySet = r; });
+      const origDoc = cloud.col.doc.bind(cloud.col);
+      cloud.col.doc = id => {
+        const r = origDoc(id);
+        return {
+          ...r,
+          set: async body => {
+            if (id === mealDocId && !mealIntercepted) {
+              mealIntercepted = true;
+              a.get('db').saveMeals([meal('m1', '2026-11-03', 'V2')]);
+              clearTimeout(cloud.timer);
+              v2MealTs = m.meals.m1;
+              await mealGate;
+            }
+            if (id === 'nutrilens_goals_v1' && !keyIntercepted) {
+              keyIntercepted = true;
+              a.get('store').set('nutrilens_goals_v1', { cal: 1950 });
+              clearTimeout(cloud.timer);
+              v2KeyTs = m.keys.nutrilens_goals_v1;
+              await keyGate;
+            }
+            return r.set(body);
+          }
+        };
+      };
+      const flushing = cloud.flush();
+      await settle();
+      releaseMealSet();
+      await settle();
+      releaseKeySet();
+      await flushing;
+      clearTimeout(cloud.timer);
+
+      assert.ok(v2MealTs > 0, 'concurrent meal edit must have run during ref.set');
+      assert.ok(plain(m.pendMeals).includes('m1'), 'm1 must remain in m.pendMeals after V1 flush');
+      assert.equal(m.meals.m1, v2MealTs, 'm.meals.m1 must keep V2 timestamp');
+      assert.ok(v2KeyTs > 0, 'concurrent key edit must have run during ref.set');
+      assert.ok(plain(m.pend).includes('nutrilens_goals_v1'), 'non-meal key must remain in m.pend');
+      assert.equal(m.keys.nutrilens_goals_v1, v2KeyTs, 'm.keys must keep V2 timestamp');
+
+      // Second flush writes V2 and clears pending state.
+      await cloud.flush();
+      clearTimeout(cloud.timer);
+      assert.equal(env.docs.get(`${U}/${mealDocId}`)?.items?.m1?.name, 'V2');
+      assert.equal(JSON.parse(env.docs.get(`${U}/nutrilens_goals_v1`)?.v || '{}').cal, 1950);
+      assert.deepEqual(plain(m.pendMeals), []);
+      assert.deepEqual(plain(m.pend), []);
+    } finally {
+      clearTimeout(cloud.timer); clearTimeout(cloud.retryTimer);
+    }
+  });
+
+  test('cloud.flush does not remove meal from old month when new month write fails', async () => {
+    const env = sharedCloud(), a = device(env), cloud = a.get('cloud');
+    try {
+      await cloud.connect();
+      a.get('db').saveMeals([meal('m1', '2026-10-28', 'oct')]);
+      await sync(a);
+      const oldDocId = cloud.mealDoc('2026-10-28', 'm1');
+      const newDocId = cloud.mealDoc('2026-11-05', 'm1');
+      assert.notEqual(oldDocId, newDocId);
+      assert.ok(env.docs.get(`${U}/${oldDocId}`)?.items?.m1, 'm1 starts in old month');
+
+      a.get('db').saveMeals([meal('m1', '2026-11-05', 'nov')]);
+      clearTimeout(cloud.timer);
+      let failNew = true, oldSetCalls = 0;
+      const origDoc = cloud.col.doc.bind(cloud.col);
+      cloud.col.doc = id => {
+        const r = origDoc(id);
+        return {
+          ...r,
+          set: async body => {
+            if (id === newDocId && failNew) throw new Error('simulated new-month failure');
+            if (id === oldDocId) oldSetCalls++;
+            return r.set(body);
+          }
+        };
+      };
+
+      await cloud.flush();
+      clearTimeout(cloud.timer);
+      const m = cloud.m();
+      assert.equal(oldSetCalls, 0, 'docOld.set must not run when docNew.set fails');
+      assert.ok(env.docs.get(`${U}/${oldDocId}`)?.items?.m1, 'm1 must remain in old month doc');
+      assert.ok(plain(m.pendMeals).includes('m1'), 'm1 must remain in m.pendMeals');
+
+      // Once new-month write recovers, flush writes new month then removes old month.
+      failNew = false;
+      await cloud.flush();
+      clearTimeout(cloud.timer);
+      assert.equal(env.docs.get(`${U}/${newDocId}`)?.items?.m1?.name, 'nov');
+      assert.equal(env.docs.get(`${U}/${oldDocId}`)?.items?.m1, undefined);
+      assert.deepEqual(plain(m.pendMeals), []);
+    } finally {
+      clearTimeout(cloud.timer); clearTimeout(cloud.retryTimer);
+    }
+  });
+
+  test('cloud.start late connect after timeout is ignored via connectSeq', async () => {
+    const unhandled = [];
+    const onUnhandled = err => unhandled.push(err);
+    process.on('unhandledRejection', onUnhandled);
+    const pendingGets = [];
+    let liveOnline = false;
+    const db = {
+      doc: path => ({ collection: sub => db.collection(`${path}/${sub}`) }),
+      collection: base => (mustBe(base, true, 'collection()'), {
+        doc: () => ({ get: async () => ({ exists: false, data: () => undefined }), set: async () => {}, delete: async () => {} }),
+        get: () => liveOnline ? Promise.resolve({ docs: [] }) : new Promise((resolve, reject) => pendingGets.push({ resolve, reject }))
+      })
+    };
+    const claude = {
+      async use(name) {
+        if (this !== claude) throw new TypeError('Illegal invocation');
+        return { db, user: { id: async () => 'u1' } }[name] ?? null;
+      }
+    };
+    const fastTimeout = (fn, ms, ...args) => setTimeout(fn, ms === 12_000 ? 25 : ms === 400 ? 5 : ms, ...args);
+    const app = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude', claude, setTimeout: fastTimeout } });
+    const cloud = app.get('cloud'), overlay = app.get('cloudOverlay');
+    try {
+      app.run('renderAll = () => {};');
+      // Fake overlay element to verify click listener removal across retries.
+      const listeners = new Set();
+      overlay.el = {
+        innerHTML: '',
+        addEventListener: (ev, fn) => { if (ev === 'click') listeners.add(fn); },
+        removeEventListener: (ev, fn) => { if (ev === 'click') listeners.delete(fn); },
+        remove: () => {}
+      };
+      const clickChoice = choice => {
+        for (const fn of [...listeners]) fn({ target: { closest: () => ({ dataset: { cloud: choice } }) } });
+      };
+
+      // Attempt 1 times out -> user clicks retry; Attempt 2 times out -> user clicks offline.
+      const startPromise = cloud.start();
+      await new Promise(r => setTimeout(r, 45));
+      assert.equal(listeners.size, 1, 'ask() should attach exactly one click listener');
+      clickChoice('retry');
+      assert.equal(listeners.size, 0, 'ask() must remove click listener on retry resolve');
+
+      await new Promise(r => setTimeout(r, 45));
+      assert.equal(listeners.size, 1, 'repeated ask() must not stack click listeners');
+      clickChoice('offline');
+      assert.equal(listeners.size, 0, 'ask() must remove click listener on offline resolve');
+
+      const res = await startPromise;
+      clearTimeout(cloud.retryTimer);
+      assert.equal(res, 'offline');
+      assert.equal(cloud.col, null);
+      assert.equal(pendingGets.length, 2);
+
+      // Late resolve from attempt 1 and late reject from attempt 2 must both be ignored safely.
+      pendingGets[0].resolve({ docs: [] });
+      pendingGets[1].reject(new Error('late-connect-reject'));
+      await settle();
+
+      assert.equal(cloud.col, null, 'late connect resolve after timeout must not set cloud.col');
+      assert.equal(unhandled.length, 0, 'late connect rejection must not trigger unhandledRejection');
+
+      // Reconnect via retryLater should also schedule photo cloud sync.
+      liveOnline = true;
+      const shortApp = loadApp({
+        globals: {
+          NUTRILENS_PROVIDER: 'claude', claude,
+          setTimeout: (fn, ms, ...args) => setTimeout(fn, ms === 30_000 ? 15 : ms === 12_000 ? 25 : ms, ...args)
+        }
+      });
+      try {
+        shortApp.run('renderAll = () => {};');
+        let synced = 0;
+        shortApp.get('photos').scheduleCloudSync = () => { synced++; };
+        shortApp.get('cloud').retryLater();
+        await new Promise(r => setTimeout(r, 60));
+        assert.ok(shortApp.get('cloud').col, 'retryLater should reconnect when cloud returns');
+        assert.equal(synced, 1, 'retryLater reconnect should trigger photos.scheduleCloudSync()');
+      } finally {
+        clearTimeout(shortApp.get('cloud').timer);
+        clearTimeout(shortApp.get('cloud').retryTimer);
+      }
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+      clearTimeout(cloud.timer);
+      clearTimeout(cloud.retryTimer);
+    }
+  });
 });
