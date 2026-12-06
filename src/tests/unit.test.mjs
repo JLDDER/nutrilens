@@ -764,7 +764,7 @@ describe('security', () => {
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-csp-'));
     try {
-      for (const name of ['index.html', 'css', 'js']) fs.symlinkSync(path.join(srcDir, name), path.join(tmp, name));
+      for (const name of ['index.html', 'css', 'js', 'scripts.json']) fs.symlinkSync(path.join(srcDir, name), path.join(tmp, name));
       fs.writeFileSync(path.join(tmp, 'tailwind.out.css'), '/* test */');
       const runBuild = args => execFileSync(process.execPath, [path.join(srcDir, 'build.mjs'), ...args], {
         cwd: tmp, env: { ...process.env, SKIP_TAILWIND: '1' }, stdio: 'pipe'

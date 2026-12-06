@@ -7,12 +7,9 @@
 //
 // Source layout                      Output (upload everything inside dist/ to GitHub)
 //   index.html   markup              dist/index.html   one file: CSS and scripts inlined
-//   css/app.css  plain CSS           dist/images/      key-guide screenshots
-//   js/i18n.js   UI strings          dist/icons/       favicon and home-screen icon
-//   js/foods.js  food table
-//   js/app.js    application
-//   js/photos.js photos & sharing
-//   manifest.webmanifest              dist/manifest.webmanifest  "Add to Home Screen" as an app
+//   scripts.json ordered js/* list   dist/images/      key-guide screenshots
+//   css/app.css  plain CSS           dist/icons/       favicon and home-screen icon
+//   js/*.js      16 ordered scripts  dist/manifest.webmanifest  "Add to Home Screen" as an app
 //   images/, icons/
 //
 // Steps:
@@ -78,6 +75,11 @@ try {
 html = html.replace(block, () => `  <style>${css}</style>\n`);
 
 // 3. Inline local stylesheets and scripts (a "</script" inside a script would end the tag early)
+const scripts = JSON.parse(read('scripts.json'));
+const htmlScripts = [...html.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)].map(m => m[1]);
+if (JSON.stringify(htmlScripts) !== JSON.stringify(scripts)) {
+  fail(`index.html <script src="js/..."> order does not match scripts.json.\n  index.html:   ${htmlScripts.join(', ')}\n  scripts.json: ${scripts.join(', ')}`);
+}
 html = html.replace(/<link rel="stylesheet" href="(css\/[^"]+)" \/>/g, (_, file) => `<style>\n${read(file)}</style>`);
 html = html.replace(/<script src="(js\/[^"]+)"><\/script>/g, (_, file) => {
   const code = read(file);

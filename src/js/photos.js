@@ -193,6 +193,14 @@ const photos = {
     } catch (err) { console.warn('[NutriLens] photos not saved', err); }
   },
 
+  /** Reloads stored images for an interrupted or failed job when retrying after reload. */
+  async getForJob(id) {
+    try {
+      const rec = await photoStore.get(id);
+      return Array.isArray(rec?.images) ? [...rec.images] : [];
+    } catch { return []; }
+  },
+
   /** Fills thumbnails synchronously from photoCache when warm (no flicker), and loads cold ones in parallel. */
   decorate(root) {
     const apply = (el, images) => {
@@ -632,6 +640,7 @@ async function sendShare() {
 const saveShare = () => { if (share.blob) download(share.blob, shareFileName()); };   // download tells the viewer if it fails
 
 /* ── P6. Wiring ─────────────────────────────────────────────────────── */
+registerPhotoHooks(photos);
 Object.assign(ACTIONS, {
   'view-photos': el => openPhotoViewer(el.dataset.id),
   'photo-prev': () => stepPhoto(-1),

@@ -12,8 +12,9 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import vm from 'node:vm';
 
-const JS_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'js');
-const FILES = ['i18n.js', 'foods.js', 'fat.js', 'app.js', 'chart.js', 'photos.js'];
+const SRC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const JS_DIR = path.join(SRC_DIR, 'js');
+export const SCRIPTS = JSON.parse(readFileSync(path.join(SRC_DIR, 'scripts.json'), 'utf8'));
 
 function memoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -30,7 +31,7 @@ function memoryStorage(initial = {}) {
 
 const inert = () => new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => '' : inert()), apply: () => inert() });
 
-export function loadApp({ storage = {}, fetch, jsDir = JS_DIR, globals = {} } = {}) {
+export function loadApp({ storage = {}, fetch, jsDir = JS_DIR, globals = {}, scripts = SCRIPTS } = {}) {
   const localStorage = memoryStorage(storage);
   const listeners = () => ({ addEventListener() {}, removeEventListener() {} });
   const document = {
@@ -48,7 +49,7 @@ export function loadApp({ storage = {}, fetch, jsDir = JS_DIR, globals = {} } = 
     ...globals          // e.g. the Claude build: { NUTRILENS_PROVIDER: 'claude', claude: { use } }
   };
   const ctx = vm.createContext(sandbox);
-  const source = FILES.map(f => readFileSync(path.join(jsDir, f), 'utf8')).join('\n;\n');
+  const source = scripts.map(f => readFileSync(path.join(jsDir, f.replace(/^js\//, '')), 'utf8')).join('\n;\n');
   vm.runInContext(source, ctx, { filename: 'nutrilens-bundle.js' });
   return {
     ctx, localStorage,

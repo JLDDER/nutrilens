@@ -1,0 +1,352 @@
+'use strict';
+/* =====================================================================
+ * NutriLens AI — first-run 3-step onboarding & illustrated API key guide
+ * ===================================================================== */
+
+/* 10.12 Onboarding (first-run setup)
+ * Status: 'new' (welcome not answered) → 'setup' (in the steps) / 'exploring'
+ * (chose to look at the demo first) → 'done'. The step is persisted, so leaving to
+ * create a key in AI Studio, or a reload, resumes where the user was. */
+const GOAL_PRESETS = [
+  { key: 'lose', deficit: 20, label: 'goalLose', desc: 'goalLoseDesc' },
+  { key: 'keep', deficit: 0, label: 'goalKeep', desc: 'goalKeepDesc' },
+  { key: 'gain', deficit: -10, label: 'goalGain', desc: 'goalGainDesc' }
+];
+/** AI Studio screenshots for the key guide (personal data masked), stored next to index.html. */
+const GUIDE_IMAGE_FILES = { list: 'images/guide-list.jpg', create: 'images/guide-create.jpg', copied: 'images/guide-copied.jpg' };
+const GUIDE_IMAGE_DIMS = { list: [560, 606], create: [560, 455], copied: [560, 713] };
+/** Key guide: 3 steps. `images` refer to GUIDE_IMAGE_FILES; `link` adds the AI Studio button. */
+const KEY_GUIDE_STEPS = [
+  { title: 'guideS1', desc: 'guideS1d', link: true },
+  { title: 'guideS2', desc: 'guideS2d', images: [['list', 'guideImgList'], ['create', 'guideImgCreate']] },
+  { title: 'guideS3', desc: 'guideS3d', images: [['copied', 'guideImgCopied']] }
+];
+const AI_STUDIO_KEY_URL = 'https://aistudio.google.com/apikey';
+const PHOTO_TIPS = [
+  { icon: 'focus', tone: 'emerald', title: 'obTip1', desc: 'obTip1d' },
+  { icon: 'box', tone: 'sky', title: 'obTip2', desc: 'obTip2d' },
+  { icon: 'ruler', tone: 'amber', title: 'obTip3', desc: 'obTip3d' }
+];
+const OB_STEPS = 3;
+
+const onboarding = {
+  load: () => ({ status: 'done', step: 0, ...store.get(STORAGE_KEYS.onboarding, {}) }),
+  status: () => onboarding.load().status,
+  save(patch) { store.set(STORAGE_KEYS.onboarding, { ...onboarding.load(), ...patch }); },
+  /** In-memory form state for the current visit. */
+  form: { keyStatus: null, gender: null, age: '', height: '', weight: '', activity: 1.375, goal: 'lose' }
+};
+
+/** Maps key-verification errors to a sentence with a next step. */
+function keyErrorMessage(err) {
+  if (err.status === 400 || /API key not valid|API_KEY_INVALID/i.test(err.message)) return t('keyErrInvalid');
+  if (err.status === 401 || err.status === 403) return t('keyErrForbidden');
+  if (err.status === 429) return t('keyErrQuota');
+  return String(err.message || err);
+}
+
+function openOnboarding(step = 'welcome') {
+  const el = $('#onboarding');
+  const trigger = document.activeElement;
+  if (el.classList.contains('hidden')) scrollLock.lock();
+  el.classList.remove('hidden');
+  showOnboardingStep(step);
+  dialogA11y.activate(el, { initialFocus: $('#obBody [data-ob-focus]'), trigger });
+}
+function closeOnboarding() {
+  const el = $('#onboarding');
+  if (!el.classList.contains('hidden')) scrollLock.unlock();
+  el.classList.add('hidden');
+  dialogA11y.deactivate(el);
+  renderAll();
+}
+function showOnboardingStep(step) {
+  if (step !== 'welcome') onboarding.save({ status: onboarding.status() === 'done' ? 'done' : 'setup', step });
+  $('#obBack').classList.toggle('invisible', step === 'welcome');
+  $('#obBack').dataset.step = step;
+  $('#obDots').innerHTML = step === 'welcome' ? '' : Array.from({ length: OB_STEPS }, (_, i) => {
+    const done = i + 1 <= step, tone = i + 1 === step ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-emerald-400 dark:bg-emerald-500';
+    return `<span class="w-7 h-1.5 rounded-full bg-slate-200 dark:bg-night-track overflow-hidden"><span
+      class="block w-full h-full rounded-full origin-left transition-[transform,background-color] duration-300 ${done ? tone : 'bg-transparent'}"
+      style="transform:scaleX(${done ? 1 : 0})"></span></span>`;
+  }).join('') + `<span class="sr-only">${t('obStepOf', { n: step })}</span>`;
+  $('#obBody').innerHTML = OB_STEP_VIEWS[step]();
+  OB_STEP_AFTER[step]?.();
+  $('#obBody [data-ob-focus]')?.focus();
+}
+
+const obHeading = (title, sub) => `<div><h2 id="obTitle" tabindex="-1" data-ob-focus
+  class="text-xl sm:text-2xl font-bold tracking-tight text-balance focus:outline-none">${t(title)}</h2>
+  ${sub ? `<p class="text-sm text-slate-500 dark:text-slate-400 mt-1 text-pretty">${t(sub)}</p>` : ''}</div>`;
+const choiceCard = (name, value, checked, title, desc, iconHtml = '') => `
+  <label
+    class="panel flex items-start gap-3 p-3 cursor-pointer
+           has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50
+           dark:has-[:checked]:bg-emerald-950/40">
+    <input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} class="mt-1 accent-emerald-600" />
+    ${iconHtml}<span><span class="block text-sm font-bold">${title}</span>${desc ? `<span
+      class="block text-xs text-slate-500 dark:text-slate-400">${desc}</span>` : ''}</span>
+  </label>`;
+
+const obBrandMark = () => `
+  <svg viewBox="0 0 36 36" class="w-8 h-8 shrink-0" aria-hidden="true">
+    <rect width="36" height="36" rx="9" fill="#3F6E5E"/>
+    <circle cx="18" cy="18" r="11" fill="#EDF1EE"/>
+    <circle cx="18" cy="18" r="7.8" fill="#FFFFFF" stroke="#B3D2C4" stroke-width="1.2"/>
+    <circle cx="18" cy="18" r="2.1" fill="#3F6E5E"/>
+  </svg>`;
+
+const OB_STEP_VIEWS = {
+  welcome: () => `
+    <div class="space-y-2.5 pt-1">
+      <div class="flex items-center gap-2.5">
+        ${obBrandMark()}
+        <span translate="no" class="text-sm font-bold text-emerald-700 dark:text-emerald-400">NutriLens AI</span>
+      </div>
+      <h2 id="obTitle" tabindex="-1" data-ob-focus
+        class="text-2xl font-bold tracking-tight text-balance focus:outline-none">${t('obWelcomeTitle')}</h2>
+      <p class="text-sm text-slate-600 dark:text-slate-300 text-pretty">${t('obWelcomeSub')}</p>
+    </div>
+    <ol class="space-y-2">${[['camera', 'obFeat1'], ['sliders', 'obFeat2'], ['chart-line', 'obFeat3']].map(([ic, key]) =>
+      `<li class="panel flex items-center gap-3 p-3 text-sm"><span
+        class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400
+               flex items-center justify-center shrink-0">${icon(ic)}</span>${t(key)}</li>`).join('')}</ol>
+    <p class="text-xs text-slate-500 dark:text-slate-400 flex gap-1.5 text-pretty">${icon('key', 'mt-0.5 text-slate-500 dark:text-night-muted')}<span>${t('obPrivacy')}</span></p>
+    <div class="space-y-2">
+      <button type="button" data-action="ob-start" class="btn btn-primary w-full py-3 text-base">${t('obStart')}</button>
+      <button type="button" data-action="ob-explore" class="btn btn-outline w-full py-3">${t('obExplore')}</button>
+      <label
+        class="relative block text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline
+               cursor-pointer py-2 min-h-[36px] rounded-lg focus-within:ring-2 focus-within:ring-emerald-600/40
+               dark:focus-within:ring-emerald-400/50">${t('obImport')}
+        <input type="file" id="obImportFile" accept=".json,application/json" class="sr-only" /></label>
+    </div>`,
+
+  1: () => {
+    if (IS_CLAUDE) {
+      return `${obHeading('claudeKeyTitle', 'claudeKeySub')}
+    <div class="space-y-2 pt-1">
+      <button type="button" data-action="ob-next" data-next="2" class="btn btn-primary w-full py-2.5">${t('obNext')}</button>
+    </div>`;
+    }
+    const saved = db.apiKey(), st = onboarding.form.keyStatus;
+    return `${obHeading('obKeyTitle', 'obKeySub')}
+    <div class="space-y-2">
+      <label for="obKey" class="text-xs font-bold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
+      <div class="flex gap-2">
+        <div class="relative flex-1 flex items-center">
+          <input type="password" id="obKey" autocomplete="off" spellcheck="false" value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
+          <button type="button" data-action="toggle-password" data-target="obKey" aria-pressed="false"
+            aria-label="${esc(t('showKey'))}" title="${esc(t('showKey'))}"
+            class="absolute right-1 w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500
+                   hover:text-slate-700 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2
+                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">${icon('eye')}</button>
+        </div>
+        <button type="button" data-action="ob-paste" class="btn btn-soft text-xs shrink-0">${t('obPaste')}</button>
+      </div>
+      <button type="button" data-action="ob-verify" id="obVerifyBtn"
+        class="btn btn-primary w-full py-2.5">${icon('refresh', '')}<span>${t('obVerify')}</span></button>
+      <div id="obKeyStatus" class="text-xs min-h-[1.25rem]" aria-live="polite">
+        ${st === 'ok' || (saved && st === null) ? `
+          <span class="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+            ${icon('circle-check')}${t(st === 'ok' ? 'obKeyOk' : 'obKeySaved')}
+          </span>` : ''}
+      </div>
+    </div>
+    <button type="button" data-action="open-guide" class="panel w-full flex items-center justify-between p-3 text-sm hover:border-emerald-400">
+      <span class="flex items-center gap-2">${icon('circle-alert', 'text-slate-500 dark:text-night-muted')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
+    <div class="space-y-2 pt-1">
+      <button type="button" data-action="ob-next" data-next="2" id="obKeyNext"
+        class="btn btn-primary w-full py-2.5" ${saved || st === 'ok' ? '' : 'disabled'}>${t('obNext')}</button>
+      <button type="button" data-action="ob-next" data-next="2" data-skip-key="1"
+        class="btn w-full text-xs text-slate-500 hover:underline">${t('obSkipKey')}</button>
+    </div>`;
+  },
+
+  2: () => {
+    const f = onboarding.form, numField = (id, key, unit, s) => `
+      <label class="flex flex-col gap-1 text-xs font-bold">${t(key)}
+        <span class="relative"><input type="text" id="${id}" inputmode="decimal" data-numeric value="${esc(f[id.slice(2).toLowerCase()])}"
+          class="field w-full pr-10 mono" />
+        <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-normal">${unit}</span></span></label>`;
+    const slider = k => CALC_SLIDERS.body.find(s => s.key === k);
+    return `${obHeading('obGoalTitle', 'obGoalSub')}
+    <div class="space-y-1.5">
+      <div class="text-xs font-bold">${t('obGender')}</div>
+      <div class="grid grid-cols-2 gap-2">
+        ${['male', 'female'].map(g => choiceCard('obGender', g, f.gender === g, t(g === 'male' ? 'genderMale' : 'genderFemale'), '')).join('')}
+      </div>
+    </div>
+    <div class="grid grid-cols-3 gap-2">
+      ${numField('obAge', 'obAge', t('unitYrs'), slider('age'))}
+      ${numField('obHeight', 'obHeight', 'cm', slider('height'))}
+      ${numField('obWeight', 'obWeight', 'kg', slider('weight'))}
+    </div>
+    <div class="space-y-1.5">
+      <div class="text-xs font-bold">${t('obActivity')}</div>
+      <div class="space-y-1.5">
+        ${ACTIVITY_LEVELS.map(a => choiceCard('obActivity', a.factor, Number(f.activity) === a.factor, t(a.label), '')).join('')}
+      </div>
+    </div>
+    <div class="space-y-1.5">
+      <div class="text-xs font-bold">${t('obGoal')}</div>
+      <div class="grid grid-cols-3 gap-2">
+        ${GOAL_PRESETS.map(g => choiceCard('obGoal', g.key, f.goal === g.key, t(g.label), t(g.desc))).join('')}
+      </div>
+    </div>
+    <div id="obGoalResult" class="panel p-3 text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
+    <p id="obGoalError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300" role="alert"></p>
+
+    <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${t('obWeightNote')}</p>
+    <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${t('calcDisclaimer')}</p>
+    <button type="button" data-action="ob-goals-next" class="btn btn-primary w-full py-2.5">${t('obNext')}</button>`;
+  },
+
+  3: () => `${obHeading('obMealTitle', 'obMealSub')}
+    <div class="grid grid-cols-3 gap-2">${PHOTO_TIPS.map(p => `
+      <div class="panel p-3 text-center space-y-1.5">
+        <div class="w-9 h-9 mx-auto rounded-full ${TONE_CLASSES[p.tone]} flex items-center justify-center">${icon(p.icon)}</div>
+        <div class="text-xs font-bold">${t(p.title)}</div><div class="text-xs text-slate-500 dark:text-slate-400">${t(p.desc)}</div>
+      </div>`).join('')}</div>
+    <p class="panel p-3 text-xs text-slate-600 dark:text-slate-300 text-pretty">${t('obNoteTip')}</p>
+    ${hasDemoData() ? `
+      <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
+        <input type="checkbox" id="obClearDemo" checked class="accent-emerald-600" />
+        ${t('obClearDemo')}
+      </label>` : ''}
+    <div class="space-y-2">
+      <button type="button" data-action="ob-finish" data-shoot="1"
+        class="btn btn-primary w-full py-3 text-base">${icon('camera')}<span>${t('obShoot')}</span></button>
+      <button type="button" data-action="ob-finish" class="btn btn-outline w-full py-2.5">${t('obShootLater')}</button>
+    </div>`
+};
+
+/** Reads the goal form; returns a calculator profile, or null if something is missing or out of range. */
+function readGoalForm() {
+  const f = onboarding.form, val = id => num($('#' + id)?.value, NaN);
+  Object.assign(f, {
+    gender: $('input[name="obGender"]:checked')?.value ?? null,
+    age: $('#obAge').value, height: $('#obHeight').value, weight: $('#obWeight').value,
+    activity: num($('input[name="obActivity"]:checked')?.value, 1.375), goal: $('input[name="obGoal"]:checked')?.value || 'lose'
+  });
+  const inRange = (v, k) => { const s = CALC_SLIDERS.body.find(x => x.key === k); return Number.isFinite(v) && v >= s.min && v <= s.max; };
+  const age = val('obAge'), height = val('obHeight'), weight = val('obWeight');
+  if (!f.gender || !inRange(age, 'age') || !inRange(height, 'height') || !inRange(weight, 'weight')) return null;
+  const deficit = GOAL_PRESETS.find(g => g.key === f.goal)?.deficit ?? 20;
+  return { ...DEFAULT_CALC, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight), activity: f.activity, deficit };
+}
+function renderGoalPreview() {
+  const profile = readGoalForm(), el = $('#obGoalResult'); if (!el) return;
+  if (!profile) { el.textContent = t('obResultEmpty'); el.classList.add('text-slate-400'); return; }
+  const r = computeMacros(profile);
+  el.classList.remove('text-slate-400');
+  const tooLow = r.target < lowTargetFloor(profile, r);
+  const warn = tooLow ? '\n' + t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[profile.gender]) }) : '';
+  el.textContent = t('obResult', { cal: fmtNum(r.target), p: r.p.g, c: r.c.g, f: r.f.g }) + warn;
+  el.classList.add('whitespace-pre-line');
+}
+const OB_STEP_AFTER = { 2: renderGoalPreview };
+
+async function onboardingVerifyKey() {
+  const key = $('#obKey').value.trim(), status = $('#obKeyStatus'), btn = $('#obVerifyBtn');
+  if (!key) { status.innerHTML = `<span class="text-rose-600 dark:text-rose-300">${t('needKey')}</span>`; return; }
+  btn.disabled = true;
+  status.innerHTML = `<span class="text-slate-500 flex items-center gap-1.5">${icon('loader', 'animate-spin')}${t('verifying')}</span>`;
+  try {
+    const models = await gemini.listModels(key);
+    store.setStr(STORAGE_KEYS.apiKey, key);
+    if (!store.has(STORAGE_KEYS.model)) store.setStr(STORAGE_KEYS.model, AUTO_MODEL);
+    await ensureKeyTier(key, { models, force: true });
+    onboarding.form.keyStatus = 'ok'; updateApiDot();
+    status.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">${icon('circle-check')}${t('obKeyOk')}</span>`;
+    $('#obKeyNext').disabled = false; $('#obKeyNext').focus();
+  } catch (err) {
+    onboarding.form.keyStatus = 'error';
+    status.innerHTML = `<span
+      class="text-rose-600 dark:text-rose-300 flex items-start gap-1.5">${icon('circle-alert', 'mt-0.5')}<span>${esc(keyErrorMessage(err))}</span></span>`;
+  } finally { btn.disabled = false; }
+}
+async function onboardingPaste() {
+  try { $('#obKey').value = (await navigator.clipboard.readText()).trim(); onboarding.form.keyStatus = null; $('#obKey').focus(); }
+  catch { toast(t('obPasteFail'), 'error'); $('#obKey').focus(); }
+}
+function onboardingSaveGoals() {
+  const profile = readGoalForm(), errEl = $('#obGoalError');
+  const inRange = (v, k) => { const s = CALC_SLIDERS.body.find(x => x.key === k); return Number.isFinite(v) && v >= s.min && v <= s.max; };
+  const checks = [
+    { el: $('input[name="obGender"]'), ok: !!onboarding.form.gender },
+    { el: $('#obAge'), ok: inRange(num($('#obAge')?.value, NaN), 'age') },
+    { el: $('#obHeight'), ok: inRange(num($('#obHeight')?.value, NaN), 'height') },
+    { el: $('#obWeight'), ok: inRange(num($('#obWeight')?.value, NaN), 'weight') }
+  ];
+  if (!profile) {
+    const msg = t('obInvalid');
+    checks.forEach(c => setFieldError(c.el, errEl, c.ok ? '' : msg));
+    if (errEl) { errEl.textContent = msg; errEl.classList?.remove('hidden'); }
+    toast(msg, 'error');
+    checks.find(c => !c.ok)?.el?.focus?.();
+    return;
+  }
+  checks.forEach(c => setFieldError(c.el, errEl, ''));
+  db.saveCalcProfile(profile);
+  db.saveGoals(goalsFromMacros(computeMacros(profile)));
+  db.upsertWeight(todayStr(), profile.weight);
+  showOnboardingStep(3);
+}
+function finishOnboarding(shoot) {
+  if ($('#obClearDemo')?.checked) clearDemoData();
+  onboarding.save({ status: 'done', step: 0 });
+  closeOnboarding();
+  toast(t('obDone'));
+  if (shoot) {
+    $('#uploadSlots').scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+    $('[data-upload="0"]').click();                      // opens the camera / photo picker
+  }
+}
+/** "Look at the demo": new users already have demo data; on a replay it is added next to the real
+ *  records (flagged, removable from the banner) so there is actually something to look at. */
+function exploreDemo() {
+  if (onboarding.status() !== 'done') onboarding.save({ status: 'exploring' });
+  if (!hasDemoData()) seedDemo();
+  closeOnboarding();
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
+}
+function onboardingLater() { if (onboarding.status() !== 'done') onboarding.save({ status: 'exploring' }); closeOnboarding(); }
+function onboardingBack() {
+  const step = $('#obBack').dataset.step;
+  showOnboardingStep(step === '1' ? 'welcome' : Number(step) - 1);
+}
+
+/* Key guide sheet (reachable from the onboarding key step and the API settings modal) */
+function openKeyGuide() {
+  const shots = GUIDE_IMAGE_FILES;
+  $('#guideSteps').innerHTML = KEY_GUIDE_STEPS.map((s, i) => `
+    <li class="flex gap-3"><span
+      class="w-7 h-7 rounded-full bg-emerald-600 text-white text-sm font-bold flex
+             items-center justify-center shrink-0">${i + 1}</span>
+      <div class="min-w-0 flex-1 space-y-2">
+        <div class="text-base font-bold">${t(s.title)}</div>
+        <div class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">${t(s.desc)}</div>
+        ${s.link ? `<a href="${AI_STUDIO_KEY_URL}" target="_blank" rel="noopener noreferrer"
+          class="btn btn-primary w-full py-2.5"><span>${t('guideOpen')}</span>${icon('chevron-right')}</a>` : ''}
+        ${(s.images || []).filter(([id]) => shots[id]).map(([id, alt]) => {
+          const [w, h] = GUIDE_IMAGE_DIMS[id] || [];
+          const dims = w && h ? ` width="${w}" height="${h}"` : '';
+          return `<img src="${shots[id]}" alt="${esc(t(alt))}"${dims} loading="lazy"
+          class="w-full h-auto rounded-xl border border-slate-200 dark:border-night-border" />`;
+        }).join('')}
+      </div></li>`).join('');
+  const el = $('#keyGuide');
+  if (!keyGuideOpen()) scrollLock.lock();
+  el.classList.remove('hidden');
+  dialogA11y.activate(el, { initialFocus: $('#guideTitle') });
+}
+function closeKeyGuide() {
+  const el = $('#keyGuide');
+  if (keyGuideOpen()) scrollLock.unlock();
+  el.classList.add('hidden');
+  if (!dialogA11y.deactivate(el)) {
+    ($('#onboarding')?.classList.contains('hidden') ? $('#apiKeyInput') : $('#obKey'))?.focus?.();
+  }
+}
+const keyGuideOpen = () => !!$('#keyGuide') && !$('#keyGuide').classList.contains('hidden');

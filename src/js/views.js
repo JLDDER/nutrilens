@@ -1,0 +1,910 @@
+'use strict';
+/* =====================================================================
+ * NutriLens AI — view renderers (dashboard, plates, timeline, history, banners)
+ * ===================================================================== */
+
+/* ── 9. Views ───────────────────────────────────────────────────────── */
+const selectedDate = () => $('#selectedDate')?.value || todayStr();
+
+function applyI18n() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-TW' : 'en';
+  $('#langBtnText').textContent = lang === 'zh' ? 'English' : '繁體中文';
+  if ($('#apiStatusText')) updateApiDot();
+  $$('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+  $$('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
+  $$('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
+  $$('[data-i18n-aria-label]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel)));
+  $$('[data-i18n-step-label]').forEach(el => {
+    const key = el.dataset.i18nStepDir === 'inc' ? 'stepInc' : 'stepDec';
+    el.setAttribute('aria-label', t(key, { name: t(el.dataset.i18nStepLabel) }));
+  });
+}
+
+/* Static templates: generated once at boot from the UI tables in section 1. */
+const macroBarTemplate = m => `
+  <div>
+    <div class="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-sm mb-1.5">
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full ${m.dot}" aria-hidden="true"></span><span id="macroLabel${m.id}" data-i18n="${m.label}"></span></span>
+      <span class="text-slate-600 dark:text-slate-400 mono text-right"><strong id="total${m.id}" class="text-slate-900 dark:text-white">0</strong>
+        / <span id="goal${m.id}">0</span> g
+        (<span id="pct${m.id}">0%</span>)<span id="over${m.id}"
+        class="hidden ml-1.5 text-xs font-bold px-1.5 py-0.5 rounded-full
+               bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"></span></span>
+    </div>
+    <div class="w-full bg-slate-100 dark:bg-night-track h-2.5 rounded-full overflow-hidden"
+         role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="macroLabel${m.id}" id="prog${m.id}">
+      <div id="bar${m.id}" class="${m.bar} w-full h-full rounded-full origin-left transition-[transform,background-color] duration-500" style="transform:scaleX(0)"></div>
+    </div>
+  </div>`;
+
+const uploadSlotTemplate = (s, i) => `
+  <div class="relative ${s.main ? 'col-span-2' : 'hidden'}" data-slot="${i}">
+    <label
+      class="border-2 border-dashed
+             ${s.main ? 'border-emerald-400 dark:border-emerald-700 h-36 sm:h-40' : 'border-slate-300 dark:border-night-border h-24'}
+             hover:border-emerald-500 rounded-xl p-3 flex flex-col items-center
+             justify-center cursor-pointer transition bg-slate-50/60
+             dark:bg-night-panel/50 overflow-hidden relative
+             focus-within:border-emerald-600 dark:focus-within:border-emerald-400
+             focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
+      <input type="file" accept="image/*" class="sr-only" data-upload="${i}" />
+      <img id="preview${i}" class="absolute inset-0 w-full h-full object-cover hidden" alt="" />
+      <div id="placeholder${i}" class="text-center">
+        <div
+          class="${s.main ? 'w-12 h-12 text-xl' : 'w-8 h-8'} mx-auto rounded-full
+                 ${TONE_CLASSES[s.tone]} flex items-center justify-center mb-1.5">${icon(s.icon)}</div>
+        <div class="${s.main ? 'text-base' : 'text-sm'} font-bold" data-i18n="${s.title}"></div>
+        ${s.desc ? `<div class="text-sm text-slate-500 mt-0.5" data-i18n="${s.desc}"></div>` : ''}
+      </div>
+    </label>
+    <button type="button" id="clearBtn${i}" data-action="clear-image" data-idx="${i}" data-i18n-aria-label="removePhoto"
+      class="hidden absolute top-2 right-2 w-11 h-11 sm:w-9 sm:h-9 bg-slate-900/70
+             hover:bg-rose-600 text-white rounded-full items-center justify-center
+             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
+  </div>`;
+/** Optional slots (side view, reference) and the nutrition-label hint are offered once there is a photo. */
+function renderUploadSlots() {
+  const anyPhoto = state.images.some(Boolean);
+  UPLOAD_SLOTS.forEach((s, i) => { if (!s.main) $(`[data-slot="${i}"]`).classList.toggle('hidden', !anyPhoto); });
+  const labelRow = $('#labelHintRow');
+  if (labelRow) labelRow.classList.toggle('hidden', !anyPhoto);
+  if (!anyPhoto) { const cb = $('#hasNutritionLabel'); if (cb) cb.checked = false; }
+  renderRefRow();
+}
+
+/** Slider + typed value + −/+ steppers (fine adjustment without dragging; also how phones enter negatives). */
+const stepButton = (s, dir) => `<button type="button" data-action="calc-step" data-key="${s.key}" data-dir="${dir}"
+  data-i18n-step-dir="${dir > 0 ? 'inc' : 'dec'}" data-i18n-step-label="${s.label}"
+  class="w-10 h-10 rounded-lg border border-slate-200 dark:border-night-border
+         bg-white dark:bg-night-panel hover:bg-slate-100 dark:hover:bg-night-hover
+         text-base font-bold leading-none focus-visible:outline-none focus-visible:ring-2
+         focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+  aria-label="${esc(t(dir > 0 ? 'stepInc' : 'stepDec', { name: t(s.label) }))}">${dir > 0 ? '+' : '−'}</button>`;
+const calcSliderTemplate = s => `
+  <div class="flex flex-col gap-1 ${s.wide ? 'sm:col-span-2' : ''}">
+    <div class="flex justify-between items-center gap-2 text-xs">
+      <label for="calc-num-${s.key}" class="font-bold" data-i18n="${s.label}"></label>
+      <div class="flex items-center gap-1 shrink-0">
+        ${stepButton(s, -1)}
+        <input type="text" inputmode="decimal" data-numeric ${s.min < 0 ? 'data-allow-negative' : ''}
+          id="calc-num-${s.key}" data-calc="${s.key}" autocomplete="off"
+          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 text-center mono font-bold"
+          aria-describedby="calc-range-hint-${s.key}" />
+        ${stepButton(s, 1)}
+        ${s.unit === 'unitYrs' ? '<span class="mono text-slate-500 w-8" data-i18n="unitYrs"></span>' : `<span class="mono text-slate-500 w-8">${s.unit}</span>`}
+      </div>
+    </div>
+    <input type="range" id="calc-range-${s.key}" data-calc="${s.key}" class="slider"
+      min="${s.min}" max="${s.max}" step="${s.step}" data-i18n-aria-label="${s.label}" />
+    ${s.key === 'deficit'
+      ? '<p id="calc-live-deficit" class="text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></p>'
+      : ''}
+    <p id="calc-range-hint-${s.key}" class="text-xs text-slate-500 dark:text-slate-400 -mt-1 text-pretty">
+      ${s.hint ? `<span data-i18n="${s.hint}"></span> ` : ''}<span class="mono">(${s.min}–${s.max})</span>
+    </p>
+  </div>`;
+
+const activitySelectTemplate = () => `
+  <div class="flex flex-col gap-1.5 justify-center">
+    <label for="calc-activity" class="text-xs font-bold" data-i18n="calcActivity"></label>
+    <select id="calc-activity" data-calc="activity" class="select-themed bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
+      ${ACTIVITY_LEVELS.map(a => `<option value="${a.factor}" data-i18n="${a.label}"></option>`).join('')}
+    </select>
+  </div>`;
+
+function renderStaticTemplates() {
+  $('#macroBars').innerHTML = MACROS.map(macroBarTemplate).join('');
+  $('#uploadSlots').innerHTML = UPLOAD_SLOTS.map(uploadSlotTemplate).join('');
+  $('#calcBody').innerHTML = CALC_SLIDERS.body.map(calcSliderTemplate).join('') + activitySelectTemplate();
+  $('#calcStrategy').innerHTML = CALC_SLIDERS.strategy.map(calcSliderTemplate).join('');
+}
+
+function renderDateChrome(date = selectedDate()) {
+  const isToday = date === todayStr();
+  $('#todayJumpBtn')?.classList.toggle('hidden', isToday);
+  const note = $('#timelineDateNote');
+  if (note) {
+    note.classList.toggle('hidden', isToday);
+    const txt = $('#timelineDateText');
+    if (txt) txt.textContent = isToday ? '' : t('viewingDateNote', { d: date.slice(5).replace('-', '/') });
+  }
+}
+
+function renderAll() {
+  const meals = db.meals(), date = selectedDate();
+  const dayMeals = meals.filter(m => m.date === date);
+  renderDateChrome(date);
+  renderDashboard(dayMeals, db.goalsFor(date), date);
+  renderTimeline(dayMeals);
+  if (state.tab === 'history') renderHistory(meals);
+  renderWeight();
+  renderFavorites();
+  renderBanner();
+}
+
+function renderDashboard(dayMeals, goals, date) {
+  const total = sumNutrients(dayMeals);
+  $('#dashboardTitle').textContent = date === todayStr() ? t('dashToday') : t('dashDate', { d: date.slice(5).replace('-', '/') });
+  $('#totalCalDisplay').textContent = fmtNum(total.cal);
+  $('#goalCalDisplay').textContent = fmtNum(goals.cal);
+  $('#mealCountDisplay').textContent = t('mealsLogged', { n: dayMeals.length });
+  $('#suggestBtn').classList.toggle('hidden', date !== todayStr());      // suggestions are for what is left of today
+
+  // Same rule as the history table (dayStatus): within ±tolerance counts as "near target".
+  const remain = goals.cal - total.cal;
+  const status = dayStatus(total.cal, goals.cal, dayMeals.length);
+  const isOver = status === 'over';
+  const remainEl = $('#remainCalDisplay'), badge = $('#calorieStatusBadge');
+  remainEl.innerHTML = `${fmtNum(Math.abs(remain))}<span class="text-xl ml-1.5">kcal</span>`;   // the label above says remaining or over
+  const label = $('#remainCalLabel');                          // "remaining" vs "over target"
+  label.dataset.i18n = remain >= 0 ? 'remainCalLabel' : 'overCalLabel'; label.textContent = t(label.dataset.i18n);
+  remainEl.className = `text-5xl sm:text-6xl font-bold leading-none mt-1 mono ${isOver
+    ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`;
+  const badgeKey = { weightOnly: 'statusNotStarted', onTarget: 'nearBadge', over: 'statusOverTarget', under: 'statusOnTrack' }[status];
+  badge.textContent = t(badgeKey);
+  const badgeTone = status === 'weightOnly'
+    ? 'bg-slate-100 dark:bg-night-panel text-slate-600 dark:text-slate-300 border-slate-200 dark:border-night-border'
+    : isOver
+      ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50'
+      : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50';
+  badge.className = `text-xs font-bold px-2.5 py-1 rounded-full border ${badgeTone}`;
+
+  const ratio = goals.cal > 0 ? Math.min(1, Math.max(0, total.cal / goals.cal)) : 0;
+  const bar = $('#calBar');
+  bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+  bar.className = `w-full h-full rounded-full origin-left transition-[transform,background-color] duration-500 ${
+    isOver ? 'bg-amber-500' : 'bg-slate-900 dark:bg-slate-100'}`;
+  renderPlates(dayMeals, date);
+
+  // Percentages are not capped (e.g. 132%). Going over a macro is marked with an amber pill and
+  // outline (warning, not error): each bar keeps its own color, and extra protein is often intended.
+  MACROS.forEach(m => {
+    const val = total[m.field], goal = goals[m.field];
+    const pct = goal > 0 ? Math.round((val / goal) * 100) : 0, macroOver = pct > 100;
+    const fill = goal > 0 ? Math.min(1, Math.max(0, val / goal)) : 0;
+    const pctEl = $('#pct' + m.id), overEl = $('#over' + m.id), prog = $('#prog' + m.id);
+    $('#total' + m.id).textContent = fmtNum(val); $('#goal' + m.id).textContent = fmtNum(goal); pctEl.textContent = pct + '%';
+    pctEl.className = macroOver ? 'font-bold text-amber-700 dark:text-amber-400' : '';
+    overEl.textContent = macroOver ? t('overBy', { n: fmtNum(val - goal) }) : '';
+    overEl.classList.toggle('hidden', !macroOver);
+    $('#bar' + m.id).style.transform = `scaleX(${fill.toFixed(4)})`;
+    prog.classList.toggle('ring-2', macroOver); prog.classList.toggle('ring-amber-400', macroOver); prog.classList.toggle('dark:ring-amber-500', macroOver);
+    prog.setAttribute('aria-valuenow', Math.min(100, pct));
+    prog.setAttribute('aria-valuetext', `${pct}%`);
+  });
+}
+
+/** Minimalist celadon rimmed-plate well shown on photo-less plates and while thumbnails load. */
+const emptyPlateFace = initial => `
+  <span class="absolute inset-2 rounded-full border border-slate-200 dark:border-night-border pointer-events-none" aria-hidden="true"></span>
+  <span class="relative text-lg font-bold text-emerald-700 dark:text-emerald-300" aria-hidden="true">${esc(initial)}</span>`;
+
+/** One plate in the day strip: the meal's photo on a round rimmed plate, its time and kcal. Tapping a photo opens it. */
+const plateTemplate = m => {
+  const kcal = Math.round(num(m.cal)), initial = [...m.name][0] || '', label = `${m.time} ${m.name} ${fmtNum(kcal)} kcal`;
+  const rimCls = 'relative w-[84px] h-[84px] rounded-full border-4 border-white dark:border-night-border '
+    + 'ring-1 ring-slate-200 dark:ring-night-border bg-slate-50 dark:bg-night-panel '
+    + 'flex items-center justify-center overflow-hidden';
+  const face = m.photoId
+    ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
+         class="${rimCls} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+         ${emptyPlateFace(initial)}
+         <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img class="w-full h-full object-cover" alt="" /></span>
+       </button>`
+    : `<div class="${rimCls}" role="img" aria-label="${esc(label)}">${emptyPlateFace(initial)}</div>`;
+  return `<div class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start">${face}
+    <div class="text-sm text-slate-500 dark:text-slate-400 mt-1">${esc(m.time)}</div>
+    <div class="text-lg font-bold leading-tight mono">${fmtNum(kcal)}</div></div>`;
+};
+const nextPlateTemplate = () => `
+  <button type="button" data-action="shoot-meal"
+    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start rounded-xl
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+    <span class="w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600/80 dark:border-emerald-400/80
+                 bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300
+                 flex flex-col items-center justify-center gap-0.5">${icon('camera')}
+      <span class="text-sm font-bold">${t('plateNext')}</span></span>
+  </button>`;
+/** The day strip above the totals: meals in time order, plus an empty plate for the next one (today only). */
+function renderPlates(dayMeals, date) {
+  const el = $('#plateStrip');
+  const plates = [...dayMeals].sort((a, b) => String(a.time).localeCompare(String(b.time))).map(plateTemplate).join('');
+  el.innerHTML = plates + (date === todayStr() ? nextPlateTemplate() : '');
+  el.classList.toggle('hidden', !el.innerHTML.trim());
+  // A plate whose photo is gone (expired, or not in the backup) looks and acts like a plate without one.
+  photoHooks.decorate(el).then(() => $$('[data-plate-photo]', el).forEach(b => {
+    if (!$('[data-photo-thumb]', b).classList.contains('hidden')) return;
+    b.removeAttribute('data-action'); b.disabled = true; b.classList.add('cursor-default');
+  }));
+}
+
+const periodBadge = time => {
+  const p = mealPeriod(time);
+  return `<span class="${PERIOD_CLASSES[p.tone]} px-2 py-0.5 rounded text-xs font-bold">${t(p.label)}</span>`;
+};
+
+const fmtMacro = v => round1(num(v));
+/** One food item inside an expanded meal card: name, weight, kcal and P / C / F. */
+const mealItemTemplate = it => `
+  <div class="bg-slate-50/80 dark:bg-night-panel/60 px-3 py-2 rounded-lg">
+    <div class="flex items-center justify-between gap-2">
+      <span>${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono">(${fmtNum(Math.round(it.weight))} g)</span></span>
+      <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
+    </div>
+    <div class="mono text-xs mt-0.5 flex gap-2.5">
+      <span class="text-rose-600 dark:text-rose-300">P ${fmtMacro(it.p)} g</span><span
+        class="text-amber-700 dark:text-amber-400">C ${fmtMacro(it.c)} g</span><span class="text-sky-600 dark:text-sky-400">F ${fmtMacro(it.f)} g</span>
+    </div>
+  </div>`;
+
+/** Thumbnail of a meal's first photo; rendered hidden and shown by photoHooks.decorate() once loaded. */
+const mealThumbTemplate = m => !m.photoId ? '' : `
+  <button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-photo-thumb="${esc(m.photoId)}"
+    class="hidden w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel
+           border border-slate-200 dark:border-night-border"
+    aria-label="${t('photoView')}"><img alt="" class="w-full h-full object-cover" /></button>`;
+
+const CHIP_CLASSES = {
+  photo: 'text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border '
+    + 'border-emerald-100 dark:border-emerald-800/50',
+  quick: 'text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/70 px-1.5 py-0.5 rounded border '
+    + 'border-amber-100 dark:border-amber-800/50',
+  demo: 'text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+};
+/** How the meal was logged: "2 angles" (a button that opens the photos when they were kept), "Description" or "Quick log". */
+function mealSourceChip(m) {
+  if (m.source === 'text') return `<span class="${CHIP_CLASSES.photo}">${icon('pencil', 'mr-0.5')}${t('textBadge')}</span>`;
+  if (m.angleCount === 0) return `<span class="${CHIP_CLASSES.quick}">${icon('star', 'mr-0.5')}${t('quickBadge')}</span>`;
+  const label = `${icon('camera', 'mr-0.5')}${m.angleCount === 1 ? t('angle1') : t('angles', { n: m.angleCount })}`;
+  return m.photoId
+    ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" title="${t('photoView')}"
+         class="${CHIP_CLASSES.photo} min-h-[36px] inline-flex items-center px-2">${label}</button>`
+    : `<span class="${CHIP_CLASSES.photo}">${label}</span>`;
+}
+
+function mealCardTemplate(m, isFavorite) {
+  return `
+  <article class="py-4 first:pt-1 last:pb-1" data-meal-id="${esc(m.id)}">
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+      <div class="flex items-center gap-3 min-w-0">
+        ${mealThumbTemplate(m)}
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
+          <span class="mono text-sm font-bold">${esc(m.time)}</span>${periodBadge(m.time)}
+          <h3 class="font-bold">${esc(m.name)}</h3>
+          ${mealSourceChip(m)}
+          ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
+        </div>
+      </div>
+      <div class="flex items-center gap-1 ml-auto">
+        <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
+        <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
+          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+                 hover:bg-slate-100 dark:hover:bg-night-hover
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
+                 ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
+          aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
+          <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
+        </button>
+        <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
+          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                 hover:text-emerald-600 dark:hover:text-emerald-400
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+          title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
+        <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
+          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                 hover:text-emerald-600 dark:hover:text-emerald-400
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+          title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
+      </div>
+    </div>
+    ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty">${esc(m.reasoning)}</p>` : ''}
+    <details class="pt-1">
+      <summary class="flex flex-wrap items-center justify-between gap-2">
+        <span class="flex flex-wrap gap-2 text-xs mono">
+          <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold">P ${m.p} g</span>
+          <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-bold">C ${m.c} g</span>
+          <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-bold">F ${m.f} g</span>
+        </span>
+        ${m.items.length ? `<span class="text-xs text-slate-500 flex items-center gap-1">
+          ${t('ingredients', { n: m.items.length })}
+          ${icon('chevron-down', 'text-xs chev transition')}
+        </span>` : ''}
+      </summary>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
+        ${m.items.map(mealItemTemplate).join('')}
+      </div>
+      <div class="flex justify-end gap-2 mt-2">
+        <button type="button" data-action="log-again" data-id="${esc(m.id)}"
+          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
+      </div>
+    </details>
+  </article>`;
+}
+
+const emptyPlateIllustration = () => `
+  <svg viewBox="0 0 80 80" class="w-16 h-16 mx-auto mb-3 text-slate-300 dark:text-night-border" fill="none" aria-hidden="true">
+    <circle cx="40" cy="40" r="34" class="fill-slate-50 dark:fill-night-panel" stroke="currentColor" stroke-width="2"/>
+    <circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <path d="M27 32a15 15 0 0 1 13-7" class="stroke-emerald-600/60 dark:stroke-emerald-400/60" stroke-width="1.75" stroke-linecap="round"/>
+  </svg>`;
+
+function renderTimeline(dayMeals) {
+  const el = $('#timeline');
+  if (!dayMeals.length) {
+    el.innerHTML = `<div class="text-center py-10 text-slate-500 dark:text-night-muted">${emptyPlateIllustration()}
+      <div class="text-base font-bold text-slate-700 dark:text-slate-200">${t('noMeals')}</div>
+      <p class="text-sm mt-1 text-pretty">${t('noMealsHint')}</p></div>`;
+    return;
+  }
+  const favIds = new Set(db.favs().map(f => f.id));               // ★ = the meal is linked to an existing favorite
+  const expanded = new Set($$('#timeline details[open]').map(d => d.closest('article').dataset.mealId));   // keep expanded cards expanded
+  el.innerHTML = [...dayMeals].sort((a, b) => a.time.localeCompare(b.time)).map(m => mealCardTemplate(m, !!m.favId && favIds.has(m.favId))).join('');
+  photoHooks.decorate(el);
+  $$('#timeline article').forEach(a => { if (expanded.has(a.dataset.mealId)) $('details', a).open = true; });
+}
+
+/** One row per day, each measured against the goals in force that day. */
+function renderHistory(meals) {
+  const history = db.goalHistory(), current = db.goals();
+  const days = {}, weightByDate = {};
+  const blank = () => ({ n: 0, cal: 0, p: 0, c: 0, f: 0 });
+  db.weights().forEach(w => { weightByDate[w.date] = w.weight; days[w.date] ??= blank(); });
+  meals.forEach(m => { const d = (days[m.date] ??= blank()); d.n++; d.cal += m.cal; d.p += m.p; d.c += m.c; d.f += m.f; });
+
+  const dates = Object.keys(days).sort().reverse(), body = $('#historyBody');
+  if (!body) return;
+  if (!dates.length) { body.innerHTML = `<div class="py-6 text-center text-slate-500 text-sm">${t('noHistory')}</div>`; return; }
+  body.innerHTML = dates.map(date => {
+    const goals = goalsOn(history, date) || current;
+    const d = days[date], diff = d.cal - goals.cal, status = dayStatus(d.cal, goals.cal, d.n);
+    const label = { weightOnly: t('weightOnly'), onTarget: t('onTarget'),
+      over: `+${fmtNum(diff)} kcal`, under: `−${fmtNum(Math.abs(diff))} kcal` }[status];
+    const w = weightByDate[date];
+    return `<button type="button" data-action="jump-date" data-date="${date}"
+      class="history-row w-full text-left py-3 px-1 flex items-center gap-3 rounded-lg
+             hover:bg-slate-50 dark:hover:bg-night-panel/50 transition-colors focus-visible:outline-none
+             focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+      <div class="w-14 shrink-0">
+        <div class="font-bold mono">${date.slice(5).replace('-', '/')}</div>
+        <div class="text-xs text-slate-500">${t('mealsN', { n: d.n })}</div>
+      </div>
+      <div class="flex-1 min-w-0">
+        <div class="mono font-bold whitespace-nowrap">
+          ${d.n ? `${fmtNum(d.cal)} <span class="text-xs text-slate-500 font-normal">/ ${fmtNum(goals.cal)} kcal</span>` : '--'}
+        </div>
+        <div class="text-xs text-slate-500 mono">${[...(d.n ? [`P ${d.p} g`, `C ${d.c} g`, `F ${d.f} g`] : []), ...(w ? [`${w.toFixed(1)} kg`] : [])]
+          .map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</div>
+      </div>
+      <span class="${DAY_STATUS_CLASSES[status]} shrink-0">${label}</span>
+      ${icon('chevron-right', 'text-slate-400')}
+    </button>`;
+  }).join('');
+}
+
+function renderFavorites() {
+  const favs = db.favs();
+  $('#favoritesList').innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
+    <button type="button" data-action="quick-log" data-idx="${i}"
+      class="btn btn-soft px-3 py-2">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
+      <span>${esc(f.name)}</span><span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1">${fmtNum(Math.round(f.cal))} kcal</span></button>`).join('');
+}
+
+function renderFavManage() {
+  const favs = db.favs();
+  $('#favManageList').innerHTML = favs.length ? favs.map((f, i) => `
+    <div class="flex items-center justify-between bg-white dark:bg-night-card px-3 py-2 rounded-lg border border-slate-200 dark:border-night-border text-xs">
+      <div><div class="font-bold text-sm">${esc(f.name)}</div><div
+        class="text-xs text-slate-500 dark:text-night-muted mono">${fmtNum(Math.round(f.cal))} kcal · P ${f.p} g · C ${f.c} g · F ${f.f} g</div></div>
+      <span class="flex shrink-0">
+        <button type="button" data-action="edit-fav" data-idx="${i}"
+          class="w-10 h-10 inline-flex items-center justify-center text-slate-400
+                 hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg"
+          aria-label="${t('mealEdit')}">${icon('pencil')}</button>
+        <button type="button" data-action="remove-fav" data-idx="${i}"
+          class="w-10 h-10 inline-flex items-center justify-center text-slate-400
+                 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg"
+          aria-label="${t('delete')}">${icon('trash')}</button>
+      </span>
+    </div>`).join('') : `<div class="text-xs text-slate-500 text-center py-2">${t('noFav')}</div>`;
+}
+
+const statTile = (label, val, sub, cls = '') => `<div class="first:pr-4 last:pl-4"><div class="text-sm text-slate-500 dark:text-night-muted">${label}</div>
+  <div class="text-2xl font-bold mono mt-0.5 ${cls}">${val}</div>${sub ? `<div class="text-xs text-slate-500 dark:text-night-muted mt-0.5 mono">${sub}</div>` : ''}</div>`;
+const kgHtml = v => `${v} <span class="text-sm font-normal text-slate-500">kg</span>`;
+
+function renderWeight() {
+  const date = selectedDate(), list = db.weights();
+  // A past date is spelled out in an amber pill, so nobody logs today's weight onto yesterday by accident
+  const isToday = date === todayStr(), dateLabel = $('#weightDateLabel');
+  dateLabel.textContent = isToday ? t('today') : t('weightForDate', { d: date.slice(5).replace('-', '/') });
+  dateLabel.className = isToday ? 'font-bold'
+    : 'font-bold text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300';
+  $('#weightDeleteBtn').classList.toggle('hidden', !list.some(w => w.date === date));
+  const input = $('#dailyWeightInput');
+  if (document.activeElement !== input) {                    // never overwrite what the user is typing
+    // Only a real record for this date fills the field; the latest weight is a placeholder hint.
+    const entry = list.find(w => w.date === date);
+    input.value = entry ? entry.weight : '';
+    input.placeholder = list.length ? String(list.at(-1).weight) : '';
+  }
+  if (list.length) {
+    const latest = list.at(-1), change = weightChange(list, 7);
+    $('#weightStats').innerHTML =
+      statTile(t('statLatestW'), kgHtml(latest.weight.toFixed(1)), latest.date.slice(5).replace('-', '/')) +
+      statTile(t('statChangeW'),
+        change === null ? '--' : kgHtml((change > 0 ? '+' : '') + change.toFixed(1)),
+        change === null ? t('statChangeNone') : '',
+        'text-slate-900 dark:text-white');
+  } else {
+    $('#weightStats').innerHTML = statTile(t('statLatestW'), '--', t('noData')) + statTile(t('statChangeW'), '--');
+  }
+  $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.range) === state.weightRange)));
+  renderWeightChart(list);
+}
+
+/** Explains the numbers: kcal per gram, then protein → fat → carbs, each as grams ↔ kcal. */
+function renderCalcExplain(cs, r) {
+  const v = { w: cs.weight, pk: cs.protein_g_kg, fp: cs.fat_pct, cal: fmtNum(r.target),
+    p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal) };
+  const line = (cls, key) => `<div class="flex gap-1.5"><span class="${cls} font-bold shrink-0">●</span><span class="mono">${esc(t(key, v))}</span></div>`;
+  $('#calcExplain').innerHTML = `<div class="font-bold">${esc(t('calcExplainHead'))}</div>`
+    + line('text-rose-600 dark:text-rose-300', 'calcExplainP') + line('text-sky-600 dark:text-sky-300', 'calcExplainF')
+    + line('text-amber-700 dark:text-amber-400', macrosExceedTarget(cs) ? 'calcExplainCZero' : 'calcExplainC');
+}
+
+/* Number grid for one food item. Phones: grams + kcal on the first row, P / C / F on the second,
+ * so every field fits values such as "18.2" at the 16px size iOS needs to avoid zooming in.
+ * From sm up: one row of five. */
+const NUM_GRID = 'grid grid-cols-6 sm:grid-cols-5 gap-1.5';
+const numSpan = field => (field === 'weight' || field === 'cal' ? 'col-span-3 sm:col-span-1' : 'col-span-2 sm:col-span-1');
+/** One food item: name, then grams / kcal / P / C / F — the same layout as the saved-meal
+ *  editor, so a result can be corrected before it is saved. */
+const itemNum = (field, value, labelKey) => `<label class="${numSpan(field)} flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}</span>
+  <input type="text" inputmode="decimal" data-numeric data-item="${field}" value="${esc(value)}"
+    class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
+           dark:text-slate-100 w-full" /></label>`;
+function analysisItemTemplate(it, i) {
+  const n = itemNutrients(it, state.portion);
+  return `<div data-idx="${i}" class="py-3 first:pt-0 last:pb-0 space-y-2">
+    <div class="flex items-center gap-2">
+      <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
+        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
+      <button type="button" data-action="remove-item" data-idx="${i}"
+        class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
+               text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
+               dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
+    </div>
+    ${it.src ? `<p class="text-xs text-slate-500 dark:text-slate-400">${esc(itemSourceText(it.src))}</p>` : ''}
+    <div class="${NUM_GRID}">
+      ${itemNum('weight', Math.round(effectiveWeight(it, state.portion)), 'unitGram')}
+      ${itemNum('cal', n.cal, 'unitKcal')}
+      ${itemNum('p', n.p, 'shortP')}
+      ${itemNum('c', n.c, 'shortC')}
+      ${itemNum('f', n.f, 'shortF')}
+    </div>
+  </div>`;
+}
+
+/** "查表：白飯（衛福部…）· 炒，含油約 6 g · 1.5 碗" — where each number came from (precise mode). */
+function itemSourceText(src) {
+  if (src.kind === 'convention') return [t('srcConvention', { name: src.key, src: src.srcName }), t('srcConventionRemove')].join(' · ');
+  const origin = { label: 'srcLabel', published: 'srcPublished', table: 'srcTable' }[src.kind] || 'srcModel';
+  const parts = [t(origin, { name: src.key, src: src.srcName })];
+  if (src.packageKcal) parts.push(t('srcPackage', { k: src.packageKcal }));
+  if (src.cut) parts.push(t('srcCut', { cut: src.cut }));
+  if (src.wholeDish || src.oilIncluded) parts.push(t('srcOilIn'));
+  else if (src.oilG > 0) {
+    const how = src.methodFromNote ? t('srcByNote') : t('srcByPhoto');
+    parts.push(src.methodSplit ? t('srcOilSplit', { g: src.oilG }) : t('srcOil', { method: t('method_' + src.method), how, g: src.oilG }));
+  }
+  if (src.drizzleG > 0) parts.push(t('srcDrizzle', { g: src.drizzleG }));
+  if (src.sauceOilG > 0) parts.push(t('srcSauceOil', { g: src.sauceOilG }));
+  if (src.soupOilG > 0) parts.push(t('srcSoupOil', { g: src.soupOilG }));
+  if (src.conventionRangeOnly) parts.push(t('srcConventionRange', { name: t(src.conventionRangeOnly) }));
+  if (src.uncertain) parts.push(t('srcUncertain'));
+  if (src.portionText) parts.push(src.portionText);
+  if (src.estimates?.length > 1) parts.push(t('srcWeights', { list: src.estimates.join(' / ') }));
+  return parts.join(' · ');
+}
+const analysisBadgeText = a => (a.isDemo ? t('badgeDemo') : t('badgeAi'));
+/** Technical details (model, time, tokens) for the curious; shown inside "How the AI estimated". */
+function analysisMetaText(a) {
+  if (a.isDemo || !a.meta) return '';
+  const parts = [a.angleCount ? t('badge', { n: a.angleCount }) : t('badgeText'), a.refCount ? t('badgeRefs', { n: a.refCount }) : '', a.modelUsed,
+    a.meta.claude ? t('badgeSeconds', { s: Math.round((a.totalMs || a.meta.ms) / 1000) })   // Claude reports no token counts
+      : t('badgeMeta', { s: (a.meta.ms / 1000).toFixed(1), th: a.meta.thoughts, in: a.meta.prompt })];
+  if (a.meta.attempts > 1) parts.push(t('badgeRetries', { n: a.meta.attempts - 1 }));
+  return parts.filter(Boolean).join(' · ');
+}
+
+function renderAnalysis() {
+  const a = state.analysis;
+  $('#analysisResultBox').classList.toggle('hidden', !a);
+  if (!a) return;
+  $('#resMealName').value = a.name;
+  $('#resBadge').textContent = analysisBadgeText(a);
+  $('#resReasoning').textContent = a.reasoning;
+  $('#resMeta').textContent = analysisMetaText(a);
+  $('#resTableBody').innerHTML = a.items.map(analysisItemTemplate).join('');
+  $('#firstResultHint').classList.toggle('hidden', store.has(STORAGE_KEYS.hintResult));
+  renderAnalysisTotals();
+}
+
+/** Updates numbers only (no table rebuild) so the focused input keeps focus while typing. */
+function renderAnalysisTotals() {
+  const a = state.analysis; if (!a) return;
+  const rows = a.items.map(it => itemNutrients(it, state.portion));   // already rounded per item
+  rows.forEach((n, i) => {
+    const tr = $(`#resTableBody > [data-idx="${i}"]`); if (!tr) return;
+    for (const f of ['cal', 'p', 'c', 'f']) {
+      const input = $(`[data-item="${f}"]`, tr);
+      if (input && input !== document.activeElement) input.value = n[f];   // never overwrite what is being typed
+    }
+  });
+  const total = roundedTotals(rows);
+  // Precise mode: the plausible range, shown until the user edits (then the numbers are theirs)
+  const ranged = !a.dirty && a.items.length && a.items.every(it => it.range);
+  const lo = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.lowCal, 0) * state.portion) : 0;
+  const hi = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.highCal, 0) * state.portion) : 0;
+  $('#resRange').textContent = ranged ? t('rangeText', { lo: fmtNum(lo), hi: fmtNum(hi) }) : '';
+  $('#resRange').classList.toggle('hidden', !ranged);
+  // Fat ledger (precise mode): where the fat comes from and its plausible range, until the user edits.
+  const ledger = !a.dirty && a.items.length ? fatLedger(a.items, state.portion) : null;
+  const box = $('#resFatLedger');
+  if (box) {
+    box.classList.toggle('hidden', !ledger);
+    if (ledger) {
+      const parts = [['A', 'ledgerA'], ['B', 'ledgerB'], ['C', 'ledgerC'], ['D', 'ledgerD']].filter(([k]) => ledger[k] >= 0.5)
+        .map(([k, key]) => t(key, { g: Math.round(ledger[k]) }));
+      $('#resFatLedgerLine').textContent = t('ledgerLine', { g: total.f, parts: parts.join(' · ') || t('ledgerNone') });
+      $('#resFatRange').textContent = t('ledgerRange', { lo: ledger.lo, hi: ledger.hi }) + (ledger.from ? ' · ' + t('ledgerFrom', { name: ledger.from }) : '');
+    }
+  }
+  $('#resTotalCal').textContent = fmtNum(total.cal); $('#resTotalP').textContent = total.p;
+  $('#resTotalC').textContent = total.c; $('#resTotalF').textContent = total.f;
+}
+
+function renderCalc() {
+  const cs = state.calcDraft, r = computeMacros(cs);
+  ALL_CALC_SLIDERS.forEach(s => {
+    const range = $('#calc-range-' + s.key), numEl = $('#calc-num-' + s.key);
+    if (range.value !== String(cs[s.key])) range.value = cs[s.key];
+    if (document.activeElement !== numEl) { numEl.value = cs[s.key]; numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid'); }
+    range.style.setProperty('--progress', ((cs[s.key] - s.min) / (s.max - s.min)) * 100 + '%');
+  });
+  $('#calc-activity').value = String(cs.activity);
+  $$('[data-action="calc-gender"]').forEach(b => {
+    const on = b.dataset.gender === cs.gender;
+    b.className = `px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full transition
+      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+      dark:focus-visible:ring-emerald-400 ${on
+      ? 'font-bold bg-emerald-600 text-white'
+      : 'font-normal text-slate-500 hover:text-slate-900 dark:hover:text-white'}`;
+    b.setAttribute('aria-pressed', String(on));
+  });
+  $('#calc-bmr').textContent = fmtNum(r.bmr); $('#calc-tdee').textContent = fmtNum(r.tdee);
+  $('#calc-target').textContent = fmtNum(r.target);
+  ['p', 'c', 'f'].forEach(k => { $(`#calc-${k}-g`).textContent = r[k].g + ' g'; });
+  $('#calcWarn').classList.toggle('hidden', !macrosExceedTarget(cs));
+  $('#calc-live-deficit').textContent = deficitText(cs.deficit);
+  const floor = lowTargetFloor(cs, r), tooLow = r.target < floor, bmrWarn = $('#calcBmrWarn');
+  bmrWarn.textContent = tooLow ? t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[cs.gender] ?? KCAL_FLOOR.female) }) : '';
+  bmrWarn.classList.toggle('hidden', !tooLow);
+  // The warning sits mid-form; the sticky total turns amber too so it is seen without scrolling
+  $('#calc-target').classList.toggle('text-amber-700', tooLow);
+  $('#calc-target').classList.toggle('dark:text-amber-400', tooLow);
+  $('#calc-bmr-flag').classList.toggle('hidden', !tooLow);
+  // Low-carb note only when carbs are above 0 (0 g already has its own, stronger warning)
+  $('#calcLowCarbWarn').classList.toggle('hidden', !(r.c.g > 0 && r.c.g < CARB_MIN_G));
+  renderCalcExplain(cs, r);
+}
+
+/* Job cards: one renderer per status keeps adding a new status a local change. */
+const jobButton = (action, id, labelKey, cls = 'btn-soft') => `<button type="button" data-action="${action}" data-id="${esc(id)}"
+  class="btn ${cls} text-xs px-2.5 py-1.5"><span data-i18n="${labelKey}">${t(labelKey)}</span></button>`;
+const elapsedSeconds = job => Math.round((Date.now() - job.startedAt) / 1000);
+const jobFailedView = j => ({
+  body: `
+    <div class="text-sm font-bold text-rose-600 dark:text-rose-300">${esc(j.error || '')}</div>
+    <div class="text-xs text-slate-500 mono">${esc(j.date)} ${esc(j.time)}</div>`,
+  actions: jobButton('job-retry', j.id, 'jobRetry', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
+});
+/** Claude build, precise mode: which of the two steps is running. */
+const jobStageKey = j => (IS_CLAUDE && j.mode === 'precise' ? (j.stage === 2 ? 'claudeStage2' : 'claudeStage1') : 'jobRunning');
+const JOB_VIEWS = {
+  running: j => ({
+    body: `
+      <div class="flex items-center gap-1.5 text-sm font-bold">
+        ${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
+        <span>${t(jobStageKey(j))}</span>
+        <span class="mono text-slate-500 font-normal" data-elapsed="${esc(j.id)}">${elapsedSeconds(j)}s</span>
+      </div>
+      <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${IS_CLAUDE
+        ? t('claudeKeepOpen', { range: t(/opus/.test(j.model || '') ? 'claudeTimeOpus' : 'claudeTimeDefault') }) : t('jobKeepOpen')}</div>
+      <div class="${elapsedSeconds(j) > CONFIG.claude.slowSeconds && IS_CLAUDE ? '' : 'hidden'} text-xs text-amber-700 dark:text-amber-400 mt-0.5"
+        data-slow="${esc(j.id)}">${t('claudeSlow')}</div>`,
+    actions: jobButton('job-cancel', j.id, 'jobCancel')
+  }),
+  done: j => ({
+    body: `
+      <div class="text-sm font-bold">${esc(j.result.name)}</div>
+      <div class="text-xs text-slate-500">
+        ${fmtNum(roundedTotals(j.result.items).cal)} kcal · ${esc(j.time)}${j.result.isDemo ? ` · ${t('demoBadge')}` : ''}
+      </div>${IS_CLAUDE ? `<div class="text-xs text-amber-700 dark:text-amber-400">${t('claudeUnsaved')}</div>` : ''}`,
+    actions: jobButton('job-open', j.id, 'jobOpen', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
+  }),
+  error: jobFailedView,
+  cancelled: jobFailedView,
+  interrupted: jobFailedView
+};
+
+function renderJobs() {
+  $('#jobsPanel').innerHTML = state.jobs.map(j => {
+    const { body, actions } = (JOB_VIEWS[j.status] || jobFailedView)(j);
+    const src = j.images?.[0] || j.thumb;
+    const thumb = src
+      ? `<img src="${esc(src)}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
+      : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-night-track shrink-0"></div>';
+    return `
+      <div class="bg-slate-50 dark:bg-night-panel rounded-xl p-3 flex flex-wrap items-center gap-3">
+        ${thumb}
+        <div class="min-w-0 flex-1 basis-40">${body}</div>
+        <div class="flex gap-2 ml-auto">${actions}</div>
+      </div>`;
+  }).join('');
+}
+/** Cheap per-second refresh of the "elapsed" counters; avoids re-rendering the cards. */
+function tickJobTimers() {
+  $$('[data-elapsed]').forEach(el => {
+    const job = state.jobs.find(j => j.id === el.dataset.elapsed);
+    if (job) el.textContent = elapsedSeconds(job) + 's';
+  });
+  if (IS_CLAUDE) {
+    $$('[data-slow]').forEach(el => {
+      const job = state.jobs.find(j => j.id === el.dataset.slow);
+      if (job) el.classList.toggle('hidden', elapsedSeconds(job) <= CONFIG.claude.slowSeconds);
+    });
+  }
+}
+
+/** Key status: an amber dot on the ⋯ button when no key is set, plus a word in the menu. */
+const updateApiDot = () => {
+  const hasKey = db.apiKey().length > 5;
+  $('#apiStatusDot').className = `absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${hasKey ? 'hidden' : 'bg-amber-500'}`;
+  $('#apiStatusText').textContent = t(hasKey ? 'keySet' : 'keyNotSet');
+  $('#apiStatusText').className = `ml-auto text-xs ${hasKey ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`;
+};
+const appMenu = {
+  isOpen: () => !!$('#appMenu') && !$('#appMenu').classList.contains('hidden'),
+  items: () => {
+    const menu = $('#appMenu');
+    return menu ? $$('[role="menuitem"]', menu).filter(el => !el.disabled && !el.classList?.contains('hidden')) : [];
+  },
+  set(open, { focus = null, restoreFocus = false } = {}) {
+    const menu = $('#appMenu'), btn = $('#menuBtn');
+    if (!menu) return;
+    menu.classList.toggle('hidden', !open);
+    btn?.setAttribute('aria-expanded', String(open));
+    if (open && focus) {
+      const list = appMenu.items();
+      (focus === 'last' ? list.at(-1) : list[0])?.focus?.();
+    } else if (!open && restoreFocus) {
+      btn?.focus?.();
+    }
+  },
+  handleKeydown(e) {
+    const menu = $('#appMenu'), btn = $('#menuBtn');
+    if (!menu) return false;
+    if (!appMenu.isOpen()) {
+      if (e.target === btn && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        appMenu.set(true, { focus: e.key === 'ArrowUp' ? 'last' : 'first' });
+        return true;
+      }
+      return false;
+    }
+    const list = appMenu.items();
+    if (!list.length) return false;
+    const idx = list.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); list[(idx + 1 + list.length) % list.length].focus?.(); return true; }
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prevIdx = idx < 0 ? list.length - 1 : (idx - 1 + list.length) % list.length;
+      list[prevIdx].focus?.();
+      return true;
+    }
+    if (e.key === 'Home') { e.preventDefault(); list[0].focus?.(); return true; }
+    if (e.key === 'End') { e.preventDefault(); list.at(-1).focus?.(); return true; }
+    if (e.key === 'Tab') { appMenu.set(false); return false; }
+    return false;
+  }
+};
+function renderThemeIcon() {
+  const el = $('#themeIcon'), dark = state.theme === 'dark';
+  $('use', el).setAttribute('href', dark ? '#i-sun' : '#i-moon');
+  el.setAttribute('class', 'icon text-slate-500 dark:text-night-muted');
+  const lbl = $('#themeLabel');
+  if (lbl) {
+    lbl.dataset.i18n = dark ? 'themeSwitchLight' : 'themeSwitch';
+    lbl.textContent = t(lbl.dataset.i18n);
+  }
+}
+
+/* ── Scale reference, meal editor, status & banner views ────────────── */
+/** One-tap references with standard sizes (i18n keys for the name and size). */
+const SCALE_REF_PRESETS = [{ name: 'refPresetCoin', size: 'refPresetCoinSize' }, { name: 'refPresetCard', size: 'refPresetCardSize' }];
+
+const REF_CHIP_CLASS = {
+  on: 'bg-emerald-600 border-emerald-600 text-white',
+  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
+};
+const REF_LINK_CLASS = 'text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[36px]';
+const refChipTemplate = (r, on) => `
+  <button type="button" data-action="toggle-ref" data-id="${esc(r.id)}" aria-pressed="${on}"
+    class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 min-h-[36px] rounded-full border
+           text-xs font-normal ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
+    ${on ? icon('check') : ''}${esc(r.name)}
+    <span class="${on ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}">${esc(r.size)}</span>
+  </button>`;
+const refManageRowTemplate = r => `
+  <div class="flex items-center justify-between gap-2 bg-white dark:bg-night-card pl-3 pr-1 rounded-lg
+              border border-slate-200 dark:border-night-border text-sm">
+    <span class="min-w-0 py-2 break-words">
+      <span class="font-bold">${esc(r.name)}</span> <span class="text-slate-500 dark:text-slate-400">${esc(r.size)}</span>
+    </span>
+    <button type="button" data-action="remove-ref" data-id="${esc(r.id)}" aria-label="${t('delete')}"
+      class="w-10 h-10 shrink-0 inline-flex items-center justify-center text-slate-400
+             hover:text-rose-600 dark:hover:text-rose-400 rounded-lg">${icon('trash')}</button>
+  </div>`;
+
+/** Chips under the photos: shown once there is a photo, as the references only go with photos. */
+function renderRefRow() {
+  const row = $('#refRow'); if (!row) return;
+  row.classList.toggle('hidden', !state.images.some(Boolean));
+  const refs = db.scaleRefs(), on = new Set(db.scaleRefsOn());
+  row.innerHTML = refs.length
+    ? `<div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">${icon('ruler')}${t('refRowLabel')}</span>
+        ${refs.map(r => refChipTemplate(r, on.has(r.id))).join('')}
+        <button type="button" data-action="manage-refs" class="${REF_LINK_CLASS} px-2">${t('refManage')}</button>
+      </div>`
+    : `<button type="button" data-action="manage-refs" class="${REF_LINK_CLASS}">${icon('ruler')}${t('refAddFirst')}</button>`;
+}
+/** The list in the data modal, plus the presets not added yet; the form hides when the list is full. */
+function renderRefManage() {
+  const refs = db.scaleRefs(), full = refs.length >= CONFIG.scaleRefs.max, names = new Set(refs.map(r => r.name));
+  $('#refList').innerHTML = refs.length ? refs.map(refManageRowTemplate).join('')
+    : `<div class="text-xs text-slate-400 text-center py-2">${t('refNone')}</div>`;
+  $('#refPresets').innerHTML = full ? '' : SCALE_REF_PRESETS.map((p, i) => (names.has(t(p.name)) ? '' : `
+    <button type="button" data-action="add-ref-preset" data-idx="${i}" class="btn btn-soft text-xs px-3 py-2">
+      ${icon('plus')}${t(p.name)} <span class="text-slate-600 dark:text-slate-400">${t(p.size)}</span></button>`)).join('');
+  $('#refForm').classList.toggle('hidden', full);
+}
+
+/** Labelled number field inside an editor card. */
+const editNum = (field, value, labelKey) => `<label class="${numSpan(field)} flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}</span>
+  <input type="text" inputmode="decimal" data-numeric data-edit="${field}" value="${esc(value)}"
+    class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
+           dark:text-slate-100 w-full" /></label>`;
+function editRowTemplate(it, i) {
+  return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">
+    <div class="flex items-center gap-2">
+      <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="${esc(t('foodNameLabel'))}"
+        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
+      <button type="button" data-action="edit-remove-item" data-idx="${i}"
+        class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
+               text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
+               dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
+    </div>
+    <div class="${NUM_GRID}">
+      ${editNum('weight', Math.round(it.weight), 'unitGram')}
+      ${editNum('cal', Math.round(it.cal), 'unitKcal')}
+      ${editNum('p', round1(it.p), 'shortP')}
+      ${editNum('c', round1(it.c), 'shortC')}
+      ${editNum('f', round1(it.f), 'shortF')}
+    </div>
+  </div>`;
+}
+function renderMealEditor() {
+  $('#editItemsBody').innerHTML = state.editing.items.map(editRowTemplate).join('');
+  renderMealEditorTotals();
+}
+function renderMealEditorTotals() {
+  const tot = roundedTotals(state.editing.items);
+  $('#editTotals').textContent = `${fmtNum(tot.cal)} kcal · P ${tot.p} g · C ${tot.c} g · F ${tot.f} g`;
+}
+
+function renderCloudStatus() {
+  const el = $('#cloudStatus'); if (!el || !IS_CLAUDE) return;
+  el.classList.remove('hidden');
+  const why = { 'no-db': 'cloudWhyNoDb', 'no-user': 'cloudWhyNoDb', 'no-id': 'cloudWhyNoDb', timeout: 'cloudWhyTimeout',
+    'no-runtime': 'cloudWhyNoRuntime' }[cloud.why];
+  el.textContent = cloud.col && !cloud.failed ? t('cloudOn') : t('cloudOff', { why: why ? t(why) : t('cloudWhyOther', { code: cloud.why || '?' }) });
+}
+/** "Last backup: 10/20" under the backup buttons. */
+function renderBackupStatus() {
+  renderCloudStatus();
+  const el = $('#backupStatus'); if (!el) return;
+  const last = store.str(STORAGE_KEYS.lastBackup);
+  if (!DATE_RE.test(last)) { el.textContent = t('backupNever'); return; }
+  const n = daysBetween(last, todayStr());
+  el.textContent = n === 0 ? t('backupToday') : t('backupLast', { d: last.slice(5).replace('-', '/'), n });
+}
+
+/** Banner states, highest priority first. Each returns null when it does not apply. */
+const BANNER_STATES = [
+  // Exploring (or just arrived) and demo data still shown.
+  () => onboarding.status() !== 'done' && hasDemoData() && {
+    text: 'bannerDemo', actions: [['ob-start', 'bannerSetup', 'btn-primary'], ['clear-demo', 'bannerClearDemo', 'btn-soft']] },
+  // Exploring, demo cleared, setup not finished.
+  () => onboarding.status() !== 'done' && {
+    text: 'bannerNotSetup', actions: [['ob-start', 'bannerSetup', 'btn-primary'], ['ob-dismiss', 'bannerDismiss', 'btn-soft']] },
+  // Setup finished but the user chose to keep the demo records.
+  () => hasDemoData() && { text: 'bannerDemoLeft', actions: [['clear-demo', 'bannerClearDemo', 'btn-soft']] },
+  // No key: analysis results are only the demo engine's.
+  () => !db.apiKey() && { text: 'bannerNoKey', actions: [['open-modal', 'bannerSetKey', 'btn-primary', 'apiModal']] },
+  // Real records exist but have not been backed up for a while (they live only on this device).
+  () => { const r = !(IS_CLAUDE && cloud.col) && backupReminder(); return r && { text: r.never ? 'bannerBackupNever' : 'bannerBackup', vars: r,
+    actions: [['export-json', 'bannerBackupNow', 'btn-primary'], ['snooze-backup', 'bannerLater', 'btn-soft']] }; },
+  // The weight moved enough since the goals were calculated that they no longer fit.
+  () => { const r = recalcReminder(); return r && { text: 'bannerRecalc', vars: r,
+    actions: [['open-modal', 'bannerRecalcNow', 'btn-primary', 'goalModal'], ['snooze-recalc', 'bannerLater', 'btn-soft']] }; }
+];
+/** Days since the last backup (or since the first real record when there was none), when a reminder is due. */
+function backupReminder() {
+  const real = db.meals().filter(m => !m.demo);
+  if (!real.length) return null;
+  const today = todayStr(), last = store.str(STORAGE_KEYS.lastBackup);
+  if ((store.get(STORAGE_KEYS.reminders, {}).backupSnoozedUntil || '') > today) return null;
+  const since = DATE_RE.test(last) ? last : real.map(m => m.date).sort()[0];
+  const n = daysBetween(since, today);
+  return n >= CONFIG.reminders.backupDays ? { n, never: !DATE_RE.test(last) } : null;
+}
+/** The weight the goals were calculated with vs the latest real weight, when they differ by enough. */
+function recalcReminder() {
+  const latest = db.weights().filter(w => !w.demo).at(-1); if (!latest) return null;
+  const from = num(db.calcProfile().weight), snoozedAt = store.get(STORAGE_KEYS.reminders, {}).recalcSnoozedAt;
+  const far = (a, b) => Math.abs(a - b) >= CONFIG.reminders.recalcKg;
+  if (!far(latest.weight, from) || (Number.isFinite(snoozedAt) && !far(latest.weight, snoozedAt))) return null;
+  return { from: round1(from), to: round1(latest.weight) };
+}
+function snoozeReminder(patch) {
+  store.set(STORAGE_KEYS.reminders, { ...store.get(STORAGE_KEYS.reminders, {}), ...patch });
+  renderBanner();
+}
+function renderBanner() {
+  const banner = BANNER_STATES.map(s => s()).find(Boolean), el = $('#appBanner');
+  el.classList.toggle('hidden', !banner);
+  if (!banner) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div
+    class="panel bg-amber-50 dark:bg-amber-950/40 border-amber-200
+           dark:border-amber-800/60 px-4 py-3 flex flex-wrap items-center
+           justify-between gap-2 text-sm">
+    <span class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold">${icon('circle-alert')}${t(banner.text, banner.vars)}</span>
+    <span class="flex flex-wrap gap-2">${banner.actions.map(([action, label, cls, modalId]) =>
+      `<button type="button" data-action="${action}" ${modalId ? `data-modal="${modalId}"` : ''}
+        class="btn ${cls} text-xs px-3 py-1.5">${t(label)}</button>`).join('')}</span>
+  </div>`;
+}

@@ -1,0 +1,18 @@
+[
+  "js/i18n.js",
+  "js/foods.js",
+  "js/fat.js",
+  "js/config.js",
+  "js/storage.js",
+  "js/domain.js",
+  "js/precise.js",
+  "js/ai.js",
+  "js/chart.js",
+  "js/ui.js",
+  "js/views.js",
+  "js/onboarding.js",
+  "js/validation.js",
+  "js/suggest.js",
+  "js/app.js",
+  "js/photos.js"
+]

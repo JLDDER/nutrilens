@@ -12,7 +12,7 @@ import { loadApp } from './load.mjs';
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = f => readFileSync(path.join(SRC, f), 'utf8');
 const html = read('index.html');
-const JS_FILES = ['js/app.js', 'js/chart.js', 'js/photos.js', 'js/i18n.js', 'js/foods.js', 'js/fat.js'];
+const JS_FILES = JSON.parse(read('scripts.json'));
 const js = Object.fromEntries(JS_FILES.map(f => [f, read(f)]));
 const allJs = Object.values(js).join('\n');
 /** The scripts without comments, so examples written in comments (data-action="name") are not taken as uses. */
@@ -23,6 +23,26 @@ const MAX_LINE = 160;
 const matches = (text, re) => [...text.matchAll(re)].map(m => m[1]);
 /** Literal values only: anything built with ${…} is checked where it is used, not here. */
 const literal = v => !v.includes('${');
+
+test('index.html <script src="js/..."> order matches scripts.json 100%', () => {
+  const htmlScripts = matches(html, /<script\s+src="(js\/[^"]+)"><\/script>/g);
+  assert.deepEqual(htmlScripts, JS_FILES);
+  assert.equal(new Set(JS_FILES).size, JS_FILES.length, 'scripts.json must not contain duplicates');
+  assert.equal(JS_FILES.length, 16, 'scripts.json should define the 16 ordered modules');
+});
+
+test('non-photos modules never directly reference photos.* or photoStore.* (use photoHooks)', () => {
+  const stripComments = s => s.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  const violations = [];
+  for (const [file, text] of Object.entries(js)) {
+    if (file === 'js/photos.js' || file === 'js/i18n.js' || file === 'js/foods.js') continue;
+    const stripped = stripComments(text);
+    for (const m of stripped.matchAll(/(?<!\.)\b(photos|photoStore)\.[A-Za-z_$][\w$]*/g)) {
+      violations.push(`${file}: ${m[0]}`);
+    }
+  }
+  assert.deepEqual(violations, [], 'non-photos modules must communicate via photoHooks / registerPhotoHooks');
+});
 
 test('element ids in index.html are unique', () => {
   const ids = matches(html, /\sid="([^"]+)"/g).filter(literal);
@@ -69,9 +89,9 @@ test('every literal #id the scripts look up exists', () => {
 
 test('backup import inputs use sr-only instead of class="hidden" for keyboard accessibility', () => {
   const importInput = html.match(/<input\b[^>]*id="importFile"[^>]*>/)?.[0] || '';
-  const obImportInput = js['js/app.js'].match(/<input\b[^>]*id="obImportFile"[^>]*>/)?.[0] || '';
+  const obImportInput = allJs.match(/<input\b[^>]*id="obImportFile"[^>]*>/)?.[0] || '';
   assert.ok(importInput, '#importFile input must exist in index.html');
-  assert.ok(obImportInput, '#obImportFile input must exist in app.js');
+  assert.ok(obImportInput, '#obImportFile input must exist in scripts');
   assert.doesNotMatch(importInput, /class="[^"]*\bhidden\b/, '#importFile must not use class="hidden"');
   assert.match(importInput, /class="[^"]*\bsr-only\b/, '#importFile must use class="sr-only"');
   assert.doesNotMatch(obImportInput, /class="[^"]*\bhidden\b/, '#obImportFile must not use class="hidden"');
@@ -96,13 +116,13 @@ test('semantic landmarks: skip-link, sr-only h1 with translate="no", heading hie
   assert.doesNotMatch(h1Block, /\bhidden\s+min-\[440px\]:block\b/, '<h1> must not use display:none hidden');
   assert.match(h1Block, /<span\s+translate="no">NutriLens AI<\/span>/, 'brand name must be wrapped in <span translate="no">');
   assert.match(html, /<h2\b[^>]*class="[^"]*\bsr-only\b/, 'meal log section must provide an sr-only <h2>');
-  assert.doesNotMatch(js['js/app.js'], /<h4 class="font-bold">\$\{esc\(m\.name\)\}<\/h4>/, 'meal cards must use <h3> instead of <h4>');
-  assert.match(js['js/app.js'], /<h3 class="font-bold">\$\{esc\(m\.name\)\}<\/h3>/, 'meal cards must use <h3>');
-  assert.match(js['js/app.js'], /role="progressbar"[^>]*aria-valuemax="100"/, 'progressbar must declare aria-valuemax="100"');
-  assert.match(js['js/app.js'], /role="progressbar"[^>]*aria-labelledby=/, 'progressbar must declare aria-labelledby');
+  assert.doesNotMatch(allJs, /<h4 class="font-bold">\$\{esc\(m\.name\)\}<\/h4>/, 'meal cards must use <h3> instead of <h4>');
+  assert.match(allJs, /<h3 class="font-bold">\$\{esc\(m\.name\)\}<\/h3>/, 'meal cards must use <h3>');
+  assert.match(allJs, /role="progressbar"[^>]*aria-valuemax="100"/, 'progressbar must declare aria-valuemax="100"');
+  assert.match(allJs, /role="progressbar"[^>]*aria-labelledby=/, 'progressbar must declare aria-labelledby');
   assert.match(html, /<button\b[^>]*data-action="photo-zoom"/, '#photoModal toolbar must have a keyboard-accessible photo-zoom button');
   assert.match(html, /<button\b[^>]*data-action="toggle-password"[^>]*data-target="apiKeyInput"/, '#apiKeyInput must have show/hide toggle');
-  assert.match(js['js/app.js'], /data-action="toggle-password"[^>]*data-target="obKey"/, '#obKey must have show/hide toggle');
+  assert.match(allJs, /data-action="toggle-password"[^>]*data-target="obKey"/, '#obKey must have show/hide toggle');
 });
 
 test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, and 16px mobile form controls', () => {
@@ -142,9 +162,9 @@ test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, an
     assert.ok(tag, `#${id} must exist`);
     assert.doesNotMatch(tag, /\btext-xs\b/, `#${id} must not force text-xs on mobile`);
   }
-  const calcNum = js['js/app.js'].match(/id="calc-num-\$\{s\.key\}"[\s\S]*?aria-describedby/)?.[0] || '';
+  const calcNum = allJs.match(/id="calc-num-\$\{s\.key\}"[\s\S]*?aria-describedby/)?.[0] || '';
   assert.doesNotMatch(calcNum, /\btext-sm\b/, 'calc-num-* must inherit .field text-base sm:text-sm on mobile');
-  const valRuns = js['js/app.js'].match(/<select\s+id="valRuns"[^>]*>/)?.[0] || '';
+  const valRuns = allJs.match(/<select\s+id="valRuns"[^>]*>/)?.[0] || '';
   assert.doesNotMatch(valRuns, /\btext-sm\b/, '#valRuns must inherit .field text-base sm:text-sm on mobile');
 });
 
@@ -164,7 +184,7 @@ test('app.css: low-specificity dark muted-text rule, celadon .field.invalid, dar
 test('semantic dark surface tokens in theme.js replace scattered arbitrary dark hex classes and dark ring-offset', () => {
   const themeSrc = read('theme.js');
   assert.match(themeSrc, /\bnight\s*:\s*\{[\s\S]*?base:\s*'#121A17'[\s\S]*?card:\s*'#1A2420'[\s\S]*?panel:\s*'#212D28'/, 'theme.js must define colors.night tokens');
-  const rawDarkHexes = [html, js['js/app.js']].flatMap(s => [...s.matchAll(/dark:[a-z0-9:/_-]*\[#[0-9A-Fa-f]+\]/g)].map(m => m[0]));
+  const rawDarkHexes = [html, ...Object.values(js)].flatMap(s => [...s.matchAll(/dark:[a-z0-9:/_-]*\[#[0-9A-Fa-f]+\]/g)].map(m => m[0]));
   assert.deepEqual(rawDarkHexes, [], 'replace arbitrary dark:*[#...] classes with semantic night-* tokens');
   const ringOffsetRules = [...html.matchAll(/focus-visible:ring-offset-1[^;]*/g)].map(m => m[0]);
   assert.ok(ringOffsetRules.length >= 5);
@@ -183,18 +203,17 @@ test('WCAG AA contrast: audited light/dark text color pairs and SHARE.faint >= 4
   assert.doesNotMatch(clearKey, /\btext-rose-500\b/, 'clear-key must not use un-paired text-rose-500');
   assert.match(clearKey, /text-rose-600\s+dark:text-rose-[34]00/, 'clear-key must pair light/dark AA colors');
 
-  const appSrc = js['js/app.js'];
-  assert.match(appSrc, /#apiStatusText'\)\.className\s*=.*text-emerald-600 dark:text-emerald-400.*text-amber-700 dark:text-amber-400/,
+  assert.match(allJs, /#apiStatusText'\)\.className\s*=.*text-emerald-600 dark:text-emerald-400.*text-amber-700 dark:text-amber-400/,
     '#apiStatusText must pair AA light and dark colors');
-  assert.match(appSrc, /setStatus\(status,\s*'text-rose-600 dark:text-rose-[34]00'/, 'verifyKey error must pair AA light and dark rose');
-  assert.match(appSrc, /if \(!key\)\s*\{\s*status\.innerHTML = `<span class="text-rose-600 dark:text-rose-[34]00">/,
+  assert.match(allJs, /setStatus\(status,\s*'text-rose-600 dark:text-rose-[34]00'/, 'verifyKey error must pair AA light and dark rose');
+  assert.match(allJs, /if \(!key\)\s*\{\s*status\.innerHTML = `<span class="text-rose-600 dark:text-rose-[34]00">/,
     'onboarding empty-key error must pair AA light and dark rose');
-  assert.match(appSrc, /errClass\s*=[\s\S]*?text-emerald-600 dark:text-emerald-400[\s\S]*?text-amber-700 dark:text-amber-400/,
+  assert.match(allJs, /errClass\s*=[\s\S]*?text-emerald-600 dark:text-emerald-400[\s\S]*?text-amber-700 dark:text-amber-400/,
     'validation error badge must pair AA light and dark colors');
-  assert.match(appSrc, /data-action="val-clear"[^>]*text-rose-600 dark:text-rose-[34]00/,
+  assert.match(allJs, /data-action="val-clear"[^>]*text-rose-600 dark:text-rose-[34]00/,
     'val-clear button must pair AA light and dark rose');
-  assert.match(appSrc, /#calc-target'\)\.classList\.toggle\('text-amber-700',\s*tooLow\)/, '#calc-target warning must use text-amber-700');
-  assert.match(appSrc, /#calc-target'\)\.classList\.toggle\('dark:text-amber-400',\s*tooLow\)/, '#calc-target warning must toggle dark:text-amber-400');
+  assert.match(allJs, /#calc-target'\)\.classList\.toggle\('text-amber-700',\s*tooLow\)/, '#calc-target warning must use text-amber-700');
+  assert.match(allJs, /#calc-target'\)\.classList\.toggle\('dark:text-amber-400',\s*tooLow\)/, '#calc-target warning must toggle dark:text-amber-400');
 
   const SHARE = app.get('SHARE');
   const lum = hex => {
@@ -254,9 +273,7 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   const uiSources = [
     ['index.html', html],
     ['css/app.css', css],
-    ['js/app.js', js['js/app.js']],
-    ['js/photos.js', js['js/photos.js']],
-    ['js/chart.js', js['js/chart.js']],
+    ...Object.entries(js),
     ['icons/icon.svg', iconSvg]
   ];
 
@@ -268,16 +285,12 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   const badMotion = uiSources.flatMap(([f, s]) => [...s.matchAll(/\b(?:animate-pulse|transition-all)\b/g)].map(m => `${f}:${m[0]}`));
   assert.deepEqual(badMotion, [], 'must not use animate-pulse or transition-all');
 
-  // 3. Zero UI emojis and zero sparkles icon usages
+  // 3. Zero UI emojis and zero sparkles icon usages across HTML and all scripts in scripts.json
   const emojiRe = /[🌅☀️☕🌙🦉✍️⭐⚠✅✨]/gu;
-  const badEmojis = [
-    ['index.html', html],
-    ['js/i18n.js', js['js/i18n.js']],
-    ['js/app.js', js['js/app.js']],
-    ['js/photos.js', js['js/photos.js']]
-  ].flatMap(([f, s]) => [...s.matchAll(emojiRe)].map(m => `${f}:${m[0]}`));
+  const badEmojis = [['index.html', html], ...Object.entries(js)]
+    .flatMap(([f, s]) => [...s.matchAll(emojiRe)].map(m => `${f}:${m[0]}`));
   assert.deepEqual(badEmojis, [], 'must not contain decorative UI emojis');
-  assert.doesNotMatch(html + js['js/app.js'] + js['js/photos.js'], /#i-sparkles|'sparkles'|"sparkles"/, 'must not reference sparkles icon');
+  assert.doesNotMatch(html + allJs, /#i-sparkles|'sparkles'|"sparkles"/, 'must not reference sparkles icon');
 
   // 4. Zero exclamation marks in I18N UI strings & unified zh/en terminology
   const I18N = app.get('I18N');
@@ -301,7 +314,7 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   assert.equal('overBadge' in I18N.zh, false, 'unused overBadge key must be removed');
 
   // 5. Zero faux-bold weights (font-extrabold / Canvas 800), complete Noto Sans TC mono fallback, zero dead symbols/CSS/actions
-  assert.doesNotMatch(html + js['js/app.js'] + js['js/photos.js'], /\bfont-extrabold\b/, 'must not use font-extrabold (800 faux-bold)');
+  assert.doesNotMatch(html + allJs, /\bfont-extrabold\b/, 'must not use font-extrabold (800 faux-bold)');
   assert.doesNotMatch(js['js/photos.js'], /(?:setFont\([^)]*,\s*800\)|,\s*800\s*,\s*['"#A-Za-z])/, 'photos.js canvas must not use weight 800');
   assert.match(themeSrc, /mono:\s*\[[^\]]*Noto Sans TC/, 'theme.js fontFamily.mono must include Noto Sans TC fallback');
   for (const sym of ['i-brain', 'i-database', 'i-chart-pie', 'i-bolt', 'i-sparkles']) {
@@ -319,12 +332,12 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   assert.match(html + css, /text-pretty|text-wrap:\s*pretty/, 'captions/descriptions must use text-wrap: pretty');
   assert.doesNotMatch(css, /\.select-themed\s*\{[^}]*border-radius:\s*999px/i, '.select-themed must not be pill 999px');
   assert.match(css, /\.select-themed\s*\{[^}]*border-radius:\s*0\.5rem/i, '.select-themed must match .field 0.5rem radius');
-  assert.doesNotMatch(js['js/app.js'], /border-\[5px\]/, 'plate rim must use 4px-grid border-4 instead of border-[5px]');
+  assert.doesNotMatch(allJs, /border-\[5px\]/, 'plate rim must use 4px-grid border-4 instead of border-[5px]');
   assert.match(html, /id="calBar"[^>]*origin-left[^>]*transition-\[transform,background-color\]/, '#calBar must animate via scaleX transform');
-  assert.match(js['js/app.js'], /style\.transform\s*=\s*`scaleX\(/, 'progress bars must update via transform: scaleX(...)');
-  assert.match(js['js/app.js'], /new Intl\.NumberFormat\(/, 'fmtNum must use Intl.NumberFormat');
-  assert.match(js['js/app.js'], /prefers-reduced-motion:\s*reduce/, 'scroll helpers must respect prefers-reduced-motion');
-  assert.doesNotMatch(js['js/app.js'], /scrollIntoView\(\{\s*behavior:\s*'smooth'/, 'scrollIntoView must use reduced-motion aware behavior helper');
+  assert.match(allJs, /style\.transform\s*=\s*`scaleX\(/, 'progress bars must update via transform: scaleX(...)');
+  assert.match(allJs, /new Intl\.NumberFormat\(/, 'fmtNum must use Intl.NumberFormat');
+  assert.match(allJs, /prefers-reduced-motion:\s*reduce/, 'scroll helpers must respect prefers-reduced-motion');
+  assert.doesNotMatch(allJs, /scrollIntoView\(\{\s*behavior:\s*'smooth'/, 'scrollIntoView must use reduced-motion aware behavior helper');
 
   // 7. Flat celadon icon.svg (no emerald/teal gradient)
   assert.doesNotMatch(iconSvg, /<linearGradient|#059669|#14b8a6/i, 'icon.svg must be flat celadon with no old emerald/teal gradient');
