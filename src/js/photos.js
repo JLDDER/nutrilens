@@ -18,6 +18,8 @@
  * ===================================================================== */
 
 /* ── P1. Photo storage ──────────────────────────────────────────────── */
+const PHOTO_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,/i;
+const PHOTO_CACHE_MAX = 40;
 const photoStore = {
   dbPromise: null,
   open() {
@@ -25,7 +27,12 @@ const photoStore = {
       if (typeof indexedDB === 'undefined') return reject(new Error('IndexedDB unavailable'));
       const req = indexedDB.open(CONFIG.photos.dbName, 1);
       req.onupgradeneeded = () => req.result.createObjectStore('photos', { keyPath: 'id' }).createIndex('date', 'date');
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const idb = req.result;
+        idb.onclose = () => { this.dbPromise = null; };
+        idb.onversionchange = () => { idb.close?.(); this.dbPromise = null; };
+        resolve(idb);
+      };
       req.onerror = () => reject(req.error);
     }).catch(err => { this.dbPromise = null; throw err; });     // allow a later retry
     return this.dbPromise;
@@ -34,7 +41,9 @@ const photoStore = {
   async run(mode, fn) {
     const idb = await this.open();
     return new Promise((resolve, reject) => {
-      const tx = idb.transaction('photos', mode), req = fn(tx.objectStore('photos'));
+      let tx, req;
+      try { tx = idb.transaction('photos', mode); req = fn(tx.objectStore('photos')); }
+      catch (err) { this.dbPromise = null; return reject(err); }
       tx.oncomplete = () => resolve(req?.result);
       tx.onerror = tx.onabort = () => reject(tx.error);
     });
@@ -79,15 +88,16 @@ const cloudPhotos = {
     };
     img.onerror = reject; img.src = src;
   }),
+  /** Resolves [src] when found, [] when confirmed missing/invalid, or null on network/unavailable error (do not cache). */
   async fetch(id) {
-    const col = this.col(); if (!col) return [];
+    const col = this.col(); if (!col) return null;
     try {
       const snap = await col.doc(id).get();
       const src = snap.exists ? snap.data()?.src : '';
-      if (typeof src !== 'string' || !src.startsWith('data:image/')) return [];
+      if (typeof src !== 'string' || !PHOTO_DATA_URL_RE.test(src)) return [];
       photoStore.put({ id, date: snap.data().date || todayStr(), savedAt: Date.now(), images: [src] }).catch(() => {});
       return [src];
-    } catch { return []; }
+    } catch { return null; }
   },
   /** Uploads the photos of logged meals not yet in the cloud and deletes those no longer wanted. One write at a time. */
   async sync() {
@@ -100,7 +110,7 @@ const cloudPhotos = {
       const have = new Set(this.ids());
       for (const [id, date] of wanted) {
         this.goneSince.delete(id);
-        if (have.has(id)) continue;
+        if (have.has(id)) { cloudPhotos.pending.delete(id); continue; }
         try {                                                          // one bad photo must not stop the others
           const stored = await photoStore.get(id).then(r => r?.images || []).catch(() => []);
           const images = stored.length ? stored : cloudPhotos.pending.get(id) || [];
@@ -108,9 +118,9 @@ const cloudPhotos = {
           let src = await this.shrink(images[0], CONFIG.photos.cloudPx, 0.7);
           if (src.length > 200_000) src = await this.shrink(images[0], CONFIG.photos.cloudPx, 0.45);
           await col.doc(id).set({ date, src });
+          cloudPhotos.pending.delete(id);
           have.add(id); this.mark(id, true);
         } catch (err) { console.warn('[NutriLens] cloud photo skipped', id, err); }
-        cloudPhotos.pending.delete(id);
       }
       // A meal just deleted may come back with "Undo": its photo is deleted only once the undo time is over.
       const wait = CONFIG.ui.undoToastMs + 3000, now = Date.now();
@@ -133,20 +143,40 @@ const cloudPhotos = {
   }
 };
 
-/** Loaded photos by id ([] = known to be missing), so re-renders never hit IndexedDB again. */
+/** Loaded photos by id ([] = known to be missing), LRU-capped so re-renders stay fast without unbounded RAM growth. */
 const photoCache = new Map();
+const inFlight = new Map();
+let cacheGen = 0;
+function cachePhoto(id, images) {
+  photoCache.delete(id);
+  photoCache.set(id, images);
+  while (photoCache.size > PHOTO_CACHE_MAX) photoCache.delete(photoCache.keys().next().value);
+}
 async function loadPhotos(id) {
   if (!id) return [];
-  if (!photoCache.has(id)) {
-    let images = [];
-    try { images = (await photoStore.get(id))?.images || []; } catch { if (!IS_CLAUDE) return []; }
+  if (photoCache.has(id)) {
+    const hit = photoCache.get(id);
+    cachePhoto(id, hit);
+    return hit;
+  }
+  if (inFlight.has(id)) return inFlight.get(id);
+  const gen = cacheGen;
+  const p = (async () => {
+    let images = [], idbFailed = false;
+    try { images = (await photoStore.get(id))?.images || []; } catch { idbFailed = true; }
     if (!images.length && IS_CLAUDE) {
       if (!cloud.photoCol) return [];                                  // not connected yet: try again on the next render
-      images = await cloudPhotos.fetch(id);
+      const fetched = await cloudPhotos.fetch(id);
+      if (fetched === null) return [];                                 // fetch error: never cache []
+      images = fetched;
+    } else if (idbFailed) {
+      return [];                                                       // IndexedDB error: never cache []
     }
-    photoCache.set(id, images);
-  }
-  return photoCache.get(id);
+    if (gen === cacheGen) cachePhoto(id, images);
+    return images;
+  })().finally(() => { if (inFlight.get(id) === p) inFlight.delete(id); });
+  inFlight.set(id, p);
+  return p;
 }
 const photoRetention = () => (store.str(STORAGE_KEYS.photoRetention) === 'forever' ? 'forever' : 'days');
 
@@ -157,7 +187,7 @@ const photos = {
   async saveForJob(job, images = job.images) {
     if (!images.length) return;
     try {
-      photoCache.set(job.id, [...images]);
+      cachePhoto(job.id, [...images]);
       if (IS_CLAUDE) cloudPhotos.pending.set(job.id, [...images]);   // the cloud copy does not depend on IndexedDB
       await photoStore.put({ id: job.id, date: job.date, savedAt: Date.now(), images: [...images] });
       navigator.storage?.persist?.().catch(() => {});              // ask the browser not to evict the data
@@ -177,10 +207,22 @@ const photos = {
   /** Startup housekeeping: deletes photos past the retention period and photos no meal or job uses. */
   async prune() {
     try {
-      const used = new Set([...db.meals().map(m => m.photoId), ...state.jobs.map(j => j.id)].filter(Boolean));
+      const latestMealDate = new Map();
+      for (const m of db.meals()) {
+        if (!m.photoId) continue;
+        const prev = latestMealDate.get(m.photoId);
+        if (!prev || m.date > prev) latestMealDate.set(m.photoId, m.date);
+      }
+      const jobIds = new Set(state.jobs.map(j => j.id).filter(Boolean));
+      const used = new Set([...latestMealDate.keys(), ...jobIds]);
       const orphans = (await photoStore.keys()).filter(id => !used.has(id));
-      const expired = photoRetention() === 'days'
-        ? await photoStore.keysBefore(shiftDate(todayStr(), -CONFIG.photos.retentionDays)) : [];
+      const cutoff = photoRetention() === 'days' ? shiftDate(todayStr(), -CONFIG.photos.retentionDays) : '';
+      const expired = cutoff
+        ? (await photoStore.keysBefore(cutoff)).filter(id => {
+          if (jobIds.has(id)) return false;
+          const latest = latestMealDate.get(id);
+          return !latest || latest < cutoff;                           // keep shared photoId if any referencing meal is recent
+        }) : [];
       const ids = [...new Set([...orphans, ...expired])];
       if (!ids.length) return;
       await photoStore.remove(ids);
@@ -198,7 +240,7 @@ const photos = {
       const rec = await photoStore.get(id).catch(() => null);
       if (rec?.images?.length) out.push({ id, date: rec.date, images: rec.images });
       else {
-        const fromCloud = IS_CLAUDE ? await cloudPhotos.fetch(id) : [];   // the Claude build: also the photos only in the cloud
+        const fromCloud = IS_CLAUDE ? (await cloudPhotos.fetch(id)) || [] : [];   // the Claude build: also the photos only in the cloud
         if (fromCloud.length) out.push({ id, date: db.meals().find(m => m.photoId === id)?.date || todayStr(), images: fromCloud });
       }
       if (++done % 5 === 0 || done === list.length) onProgress?.(done, list.length);
@@ -211,10 +253,10 @@ const photos = {
    *  the cloud, from the file itself when this browser cannot store it. Anything malformed is skipped. */
   async importList(list) {
     const ok = p => typeof p?.id === 'string' && /^[\w-]{1,40}$/.test(p.id) && Array.isArray(p.images)
-      && p.images.length && p.images.every(src => typeof src === 'string' && src.startsWith('data:image/') && src.length < 4_000_000);
+      && p.images.length && p.images.every(src => typeof src === 'string' && PHOTO_DATA_URL_RE.test(src) && src.length < 4_000_000);
     for (const p of list.filter(ok)) {
       const rec = { id: p.id, date: DATE_RE.test(p.date) ? p.date : todayStr(), savedAt: Date.now(), images: p.images.slice(0, 3) };
-      photoCache.set(rec.id, rec.images);
+      cachePhoto(rec.id, rec.images);
       if (IS_CLAUDE) cloudPhotos.pending.set(rec.id, rec.images);
       await photoStore.put(rec).catch(() => {});
     }
@@ -229,7 +271,7 @@ const photos = {
 
   /** "Delete all data" (not undoable: the cloud photos go at once). */
   clear() {
-    photoCache.clear();
+    cacheGen++; photoCache.clear();
     if (IS_CLAUDE) { cloudPhotos.ids().forEach(id => cloudPhotos.goneSince.set(id, 0)); photos.scheduleCloudSync(); }
     return photoStore.clear().catch(() => {});
   },
@@ -256,10 +298,13 @@ const photos = {
 const ANGLE_LABELS = ['photoAngle1', 'photoAngle2', 'photoAngle3'];
 const SWIPE_MIN_PX = 50;
 const viewer = { mealId: null, images: [], idx: 0, touchStart: null };
+let viewSeq = 0;
 
 async function openPhotoViewer(mealId) {
   const meal = db.meals().find(m => m.id === mealId); if (!meal) return;
+  const seq = ++viewSeq, modalSeq = modal.seq;
   const images = await loadPhotos(meal.photoId);
+  if (seq !== viewSeq || modal.seq !== modalSeq) return;
   if (!images.length) return toast(t(meal.photoId ? 'photoGone' : 'photoNone'), 'error');
   Object.assign(viewer, { mealId, images, idx: 0 });
   $('#photoTitle').textContent = meal.name;
@@ -336,10 +381,10 @@ const periodText = time => { const p = mealPeriod(time); return `${p.icon} ${t(p
 async function paintCanvas(paint) {
   // Canvas text does not wait for web fonts: load the handwritten face first (falls back if it cannot load).
   try { await Promise.all([400, 700].map(w => document.fonts?.load(`${w} 40px "LXGW WenKai TC"`, '今日 0123'))); } catch { /* fallback face */ }
-  const height = Math.ceil(await paint(document.createElement('canvas').getContext('2d')));
-  const scale = Math.min(1, CONFIG.share.maxPixels / (SHARE.w * height));
+  const height = Math.max(1, Math.ceil(await paint(document.createElement('canvas').getContext('2d'))));
+  const scale = Math.min(1, Math.sqrt(CONFIG.share.maxPixels / (SHARE.w * height)));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(SHARE.w * scale); canvas.height = Math.round(height * scale);
+  canvas.width = Math.max(1, Math.floor(SHARE.w * scale)); canvas.height = Math.max(1, Math.floor(height * scale));
   const ctx = canvas.getContext('2d');
   ctx.scale(scale, scale);
   ctx.fillStyle = SHARE.bg; ctx.fillRect(0, 0, SHARE.w, height);
@@ -487,7 +532,8 @@ async function buildShareImage() {
     if (share.kind === 'meal' && !meal) return modal.close();
     const canvas = meal ? await renderMealShare(meal) : await renderDayShare(share.id, $('#shareGoals').checked);
     const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', CONFIG.share.jpegQuality));
-    if (seq !== share.seq || !blob) return;
+    if (seq !== share.seq) return;
+    if (!blob) throw new Error('toBlob returned null');
     if (share.url) URL.revokeObjectURL(share.url);
     Object.assign(share, { blob, url: URL.createObjectURL(blob) });
     const preview = $('#sharePreview');
@@ -531,6 +577,15 @@ Object.assign(ACTIONS, {
 Object.assign(CHANGE_HANDLERS, {
   photoRetention: el => photos.onRetentionChange(el),
   shareGoals: () => buildShareImage()
+});
+Object.assign(modal.onClose, {
+  shareModal: () => {
+    share.seq++;
+    if (share.url) { URL.revokeObjectURL(share.url); share.url = null; }
+    share.blob = null;
+    const preview = $('#sharePreview');
+    if (preview) preview.removeAttribute('src');
+  }
 });
 
 document.addEventListener('keydown', e => {

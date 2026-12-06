@@ -1,0 +1,342 @@
+/**
+ * Unit tests for src/js/photos.js: IndexedDB handle recovery, loadPhotos caching/dedup/LRU,
+ * cloudPhotos.sync pending retention on failure, shared photoId pruning, viewer race guard,
+ * share canvas Math.sqrt cap, toBlob null handling, ObjectURL cleanup, and MIME whitelist.
+ */
+import { test, describe } from 'node:test';
+import assert from 'node:assert/strict';
+import { loadApp, plain } from './load.mjs';
+
+const JPEG = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg').toString('base64');
+const PNG = 'data:image/png;base64,' + Buffer.from('fake-png').toString('base64');
+const WEBP = 'data:image/webp;base64,' + Buffer.from('fake-webp').toString('base64');
+
+/** Minimal in-memory IndexedDB fake supporting open/close/versionchange and 'photos' object store. */
+function makeFakeIDB(initial = []) {
+  const records = new Map(initial.map(r => [r.id, r]));
+  let openCount = 0;
+  const conns = [];
+  const makeTx = () => {
+    const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
+    const finish = () => queueMicrotask(() => tx.oncomplete?.());
+    const storeApi = {
+      put(rec) { records.set(rec.id, rec); finish(); return { result: rec.id }; },
+      get(id) { const r = { result: records.get(id) }; finish(); return r; },
+      count() { const r = { result: records.size }; finish(); return r; },
+      getAllKeys() { const r = { result: [...records.keys()] }; finish(); return r; },
+      delete(id) { records.delete(id); finish(); return { result: undefined }; },
+      clear() { records.clear(); finish(); return { result: undefined }; },
+      index(name) {
+        assert.equal(name, 'date');
+        return {
+          getAllKeys(range) {
+            const keys = [...records.values()].filter(r => r.date < range.upper).map(r => r.id);
+            finish();
+            return { result: keys };
+          }
+        };
+      }
+    };
+    tx.objectStore = () => storeApi;
+    return tx;
+  };
+  const indexedDB = {
+    open() {
+      openCount++;
+      const conn = {
+        id: openCount, closed: false, onclose: null, onversionchange: null,
+        close() { this.closed = true; },
+        transaction() {
+          if (this.closed) throw new Error('InvalidStateError: connection closed');
+          return makeTx();
+        },
+        createObjectStore() { return { createIndex() {} }; }
+      };
+      conns.push(conn);
+      const req = { result: conn, error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      queueMicrotask(() => req.onsuccess?.());
+      return req;
+    }
+  };
+  const IDBKeyRange = { upperBound: (upper, open) => ({ upper, open }) };
+  return { indexedDB, IDBKeyRange, records, conns, get openCount() { return openCount; } };
+}
+
+describe('photos.js robustness', () => {
+  test('photoStore.open recovers cleanly after IDB onclose and onversionchange', async () => {
+    const idb = makeFakeIDB([{ id: 'p1', date: '2026-10-01', images: [JPEG] }]);
+    const app = loadApp({ globals: { indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    const store = app.get('photoStore');
+
+    const db1 = await store.open();
+    assert.equal(idb.openCount, 1);
+    assert.equal(await store.open(), db1);
+    assert.equal(idb.openCount, 1);
+    assert.equal(typeof db1.onclose, 'function', 'photoStore.open must attach db.onclose');
+    assert.equal(typeof db1.onversionchange, 'function', 'photoStore.open must attach db.onversionchange');
+
+    // Simulate Safari evicting the IDB handle.
+    db1.closed = true;
+    db1.onclose();
+    const db2 = await store.open();
+    assert.equal(idb.openCount, 2);
+    assert.notEqual(db2, db1);
+
+    // Simulate another tab triggering versionchange.
+    db2.onversionchange();
+    const db3 = await store.open();
+    assert.equal(idb.openCount, 3);
+    assert.notEqual(db3, db2);
+    assert.equal((await store.get('p1')).id, 'p1');
+  });
+
+  test('loadPhotos deduplicates concurrent requests, does not cache [] on cloud fetch error, and caps photoCache at 40 (LRU)', async () => {
+    const idb = makeFakeIDB();
+    const app = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude', indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    const loadPhotos = app.get('loadPhotos');
+    const photoCache = app.get('photoCache');
+    const cloud = app.get('cloud');
+
+    // 1. Network error must NOT poison photoCache with [].
+    let failNet = true;
+    let calls = 0;
+    const docs = new Map([['p1', { src: JPEG, date: '2026-10-01' }]]);
+    let deferredGet = null;
+    cloud.photoCol = {
+      doc: id => ({
+        get: async () => {
+          calls++;
+          if (id === 'p1' && failNet) throw new Error('network down');
+          if (id === 'conc1') {
+            return new Promise(res => { deferredGet = () => res({ exists: true, data: () => ({ src: JPEG, date: '2026-10-01' }) }); });
+          }
+          return { exists: docs.has(id), data: () => docs.get(id) };
+        }
+      })
+    };
+
+    assert.deepEqual(plain(await loadPhotos('p1')), []);
+    assert.equal(photoCache.has('p1'), false, 'network error must NOT write [] into photoCache');
+
+    // Recovery on retry once network returns.
+    failNet = false;
+    assert.deepEqual(plain(await loadPhotos('p1')), [JPEG]);
+    assert.equal(photoCache.has('p1'), true);
+
+    // 2. Confirmed missing photo IS cached as [].
+    const beforeMissing = calls;
+    assert.deepEqual(plain(await loadPhotos('missing1')), []);
+    assert.equal(photoCache.has('missing1'), true, 'confirmed not-found should be cached as []');
+    assert.deepEqual(plain(await loadPhotos('missing1')), []);
+    assert.equal(calls, beforeMissing + 1, 'cached [] avoids second cloud read');
+
+    // 3. Concurrent in-flight deduplication.
+    const beforeConc = calls;
+    const pA = loadPhotos('conc1');
+    const pB = loadPhotos('conc1');
+    const pC = loadPhotos('conc1');
+    await new Promise(r => setTimeout(r, 10));
+    assert.equal(calls, beforeConc + 1, 'concurrent loadPhotos must share one in-flight request');
+    deferredGet();
+    const [rA, rB, rC] = await Promise.all([pA, pB, pC]);
+    assert.deepEqual(plain(rA), [JPEG]);
+    assert.deepEqual(plain(rB), [JPEG]);
+    assert.deepEqual(plain(rC), [JPEG]);
+
+    // 4. LRU cap at 40 entries.
+    photoCache.clear();
+    for (let i = 0; i < 40; i++) {
+      docs.set(`lru-${i}`, { src: JPEG, date: '2026-10-01' });
+      await loadPhotos(`lru-${i}`);
+    }
+    assert.equal(photoCache.size, 40);
+    // Touch lru-0 so lru-1 becomes the least recently used.
+    await loadPhotos('lru-0');
+    for (let i = 40; i < 45; i++) {
+      docs.set(`lru-${i}`, { src: JPEG, date: '2026-10-01' });
+      await loadPhotos(`lru-${i}`);
+    }
+    assert.equal(photoCache.size, 40, 'photoCache must be capped at 40 entries');
+    assert.equal(photoCache.has('lru-0'), true, 'recently accessed lru-0 must survive LRU eviction');
+    assert.equal(photoCache.has('lru-1'), false, 'oldest untouched lru-1 must be evicted');
+  });
+
+  test('cloudPhotos.sync keeps pending photo on set() failure and deletes only after set() succeeds', async () => {
+    const app = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude' } });
+    const cloud = app.get('cloud');
+    const cloudPhotos = app.get('cloudPhotos');
+    const today = app.get('todayStr')();
+
+    app.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '便當', cal: 500, p: 30, c: 50, f: 15, items: [], photoId: 'p1' }]);
+    cloudPhotos.pending.set('p1', [JPEG]);
+    cloudPhotos.shrink = async src => src;
+
+    let failSet = true;
+    const written = new Map();
+    cloud.photoCol = {
+      doc: id => ({
+        set: async body => {
+          if (failSet) throw new Error('offline');
+          written.set(id, body);
+        },
+        delete: async () => { written.delete(id); }
+      })
+    };
+
+    await cloudPhotos.sync();
+    assert.equal(cloudPhotos.pending.has('p1'), true, 'pending entry must stay when set() fails');
+    assert.equal(written.has('p1'), false);
+
+    failSet = false;
+    await cloudPhotos.sync();
+    assert.equal(cloudPhotos.pending.has('p1'), false, 'pending entry must be deleted after set() succeeds');
+    assert.equal(written.has('p1'), true);
+    assert.ok(plain(cloudPhotos.ids()).includes('p1'));
+    clearTimeout(cloudPhotos.timer);
+  });
+
+  test('photos.prune protects shared photoId referenced by a recent meal despite old IDB record date', async () => {
+    const tmpApp = loadApp();
+    const today = tmpApp.get('todayStr')();
+    const oldDate = tmpApp.get('shiftDate')(today, -120);
+
+    const idb = makeFakeIDB([
+      { id: 'shared1', date: oldDate, images: [JPEG] },
+      { id: 'expired1', date: oldDate, images: [JPEG] },
+      { id: 'orphan1', date: today, images: [JPEG] }
+    ]);
+    const app = loadApp({ globals: { indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    app.run('renderAll = () => {};');
+    app.get('db').saveMeals([
+      { id: 'm-old-shared', date: oldDate, time: '12:00', name: '舊餐', cal: 500, p: 30, c: 50, f: 15, items: [], photoId: 'shared1' },
+      { id: 'm-new-shared', date: today, time: '12:00', name: '今天再記', cal: 500, p: 30, c: 50, f: 15, items: [], photoId: 'shared1' },
+      { id: 'm-expired', date: oldDate, time: '18:00', name: '過期餐', cal: 500, p: 30, c: 50, f: 15, items: [], photoId: 'expired1' }
+    ]);
+
+    await app.get('photos').prune();
+    assert.equal(idb.records.has('shared1'), true, 'shared photoId with a recent meal must NOT be pruned');
+    assert.equal(idb.records.has('expired1'), false, 'photoId whose meals are all older than retention must be pruned');
+    assert.equal(idb.records.has('orphan1'), false, 'unreferenced orphan photoId must be pruned');
+  });
+
+  test('openPhotoViewer viewSeq guard blocks slow fetch from overwriting newer selection or opened modal', async () => {
+    const titleEl = { textContent: '' };
+    const imgEl = { src: '', classList: { remove() {}, toggle() {}, contains: () => false } };
+    const scrollerEl = { scrollTo() {} };
+    const counterEl = { textContent: '' };
+    const modalEls = {
+      photoModal: { id: 'photoModal', classList: new Set(), querySelector: () => null },
+      goalModal: { id: 'goalModal', classList: new Set(), querySelector: () => null }
+    };
+    const wrapClassList = set => ({
+      add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c),
+      toggle: (c, f) => (f === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : f ? set.add(c) : set.delete(c))
+    });
+    for (const m of Object.values(modalEls)) m.classList = wrapClassList(m.classList);
+    const els = { '#photoTitle': titleEl, '#photoImg': imgEl, '#photoScroller': scrollerEl, '#photoCounter': counterEl,
+      '#photoModal': modalEls.photoModal, '#goalModal': modalEls.goalModal };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      body: { style: {} },
+      documentElement: { classList: wrapClassList(new Set()), lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null,
+      querySelectorAll: sel => (sel === '.modal.open' ? Object.values(modalEls).filter(m => m.classList.contains('open')) : []),
+      getElementById: id => els['#' + id] || null,
+      createElement: () => ({}), hidden: false, title: ''
+    };
+    const win = { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {} };
+    const app = loadApp({ globals: { document: doc, window: win } });
+    const today = app.get('todayStr')();
+    app.get('db').saveMeals([
+      { id: 'mealA', date: today, time: '12:00', name: '餐點A', cal: 500, p: 30, c: 50, f: 15, items: [], photoId: 'slowA' },
+      { id: 'mealB', date: today, time: '18:00', name: '餐點B', cal: 600, p: 35, c: 60, f: 18, items: [], photoId: 'fastB' }
+    ]);
+
+    let resolveSlowA;
+    app.run(`loadPhotos = id => {
+      if (id === 'slowA') return new Promise(r => { globalThis.__resolveSlowA = r; });
+      return Promise.resolve([${JSON.stringify(JPEG)}]);
+    };`);
+
+    // 1. User taps A (slow), then taps B (fast) -> A resolving later must NOT overwrite B.
+    const pA = app.get('openPhotoViewer')('mealA');
+    resolveSlowA = app.get('globalThis.__resolveSlowA');
+    await app.get('openPhotoViewer')('mealB');
+    assert.equal(app.get('viewer').mealId, 'mealB');
+    assert.equal(titleEl.textContent, '餐點B');
+    resolveSlowA([PNG]);
+    await pA;
+    assert.equal(app.get('viewer').mealId, 'mealB', 'stale slow fetch must not overwrite viewer');
+    assert.equal(titleEl.textContent, '餐點B');
+
+    // 2. User taps A (slow), then opens goalModal -> A resolving later must NOT hijack goalModal.
+    app.get('modal').close();
+    const pA2 = app.get('openPhotoViewer')('mealA');
+    resolveSlowA = app.get('globalThis.__resolveSlowA');
+    app.get('modal').open('goalModal');
+    assert.equal(modalEls.goalModal.classList.contains('open'), true);
+    resolveSlowA([PNG]);
+    await pA2;
+    assert.equal(modalEls.goalModal.classList.contains('open'), true, 'stale photo fetch must not close goalModal');
+    assert.equal(modalEls.photoModal.classList.contains('open'), false, 'stale photo fetch must not open photoModal');
+  });
+
+  test('paintCanvas uses Math.sqrt cap, toBlob null shows error toast, shareModal close revokes URL, importList enforces MIME whitelist', async () => {
+    const revoked = [];
+    const fakeURL = { createObjectURL: () => 'blob:share-1', revokeObjectURL: u => revoked.push(u) };
+    const mkCtx = () => ({ scale() {}, fillRect() {}, fillText() {}, beginPath() {}, moveTo() {}, arcTo() {}, closePath() {},
+      fill() {}, save() {}, clip() {}, drawImage() {}, restore() {}, measureText: () => ({ width: 10 }) });
+    const makeCanvas = () => ({ width: 0, height: 0, getContext: () => mkCtx(), toBlob: cb => cb(null) });
+    const wrapClassList = set => ({
+      add: c => set.add(c), remove: c => set.delete(c), contains: c => set.has(c),
+      toggle: (c, f) => (f === undefined ? (set.has(c) ? set.delete(c) : set.add(c)) : f ? set.add(c) : set.delete(c))
+    });
+    const shareModalEl = { id: 'shareModal', classList: wrapClassList(new Set(['open'])), querySelector: () => null };
+    const sharePreviewEl = { src: 'blob:share-1', classList: wrapClassList(new Set()), removeAttribute(k) { if (k === 'src') this.src = ''; } };
+    const shareBusyEl = { classList: wrapClassList(new Set()) };
+    const shareGoalsEl = { checked: false };
+    const els = { '#shareModal': shareModalEl, '#sharePreview': sharePreviewEl, '#shareBusy': shareBusyEl, '#shareGoals': shareGoalsEl };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      body: { style: {} },
+      documentElement: { classList: wrapClassList(new Set()), lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null,
+      querySelectorAll: sel => (sel === '.modal.open' ? (shareModalEl.classList.contains('open') ? [shareModalEl] : []) : []),
+      getElementById: id => els['#' + id] || null,
+      createElement: tag => (tag === 'canvas' ? makeCanvas() : { classList: wrapClassList(new Set()), style: {}, append() {}, addEventListener() {} }),
+      hidden: false, title: ''
+    };
+    const win = { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {} };
+    const idb = makeFakeIDB();
+    const app = loadApp({ globals: { document: doc, window: win, URL: fakeURL, indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    app.run('renderAll = () => {}; globalThis.__toasts = []; toast = (msg, type = "success") => { globalThis.__toasts.push({ msg, type }); };');
+
+    // 1. Math.sqrt scale cap on a tall canvas (1080 × 30000 = 32.4M px, budget 16M px -> scale ≈ 0.7027 -> width ≈ 759, NOT linear 533).
+    const canvas = await app.get('paintCanvas')(() => 30000);
+    assert.ok(canvas.width >= 750 && canvas.width <= 765, `expected Math.sqrt-scaled width ~759, got ${canvas.width}`);
+    assert.ok(canvas.width * canvas.height <= 16_000_000, `canvas pixels ${canvas.width * canvas.height} must stay <= 16M`);
+
+    // 2. toBlob returning null must trigger error toast.
+    app.run(`share.kind = 'day'; share.id = '2026-10-01'; renderDayShare = async () => document.createElement('canvas');`);
+    await app.get('buildShareImage')();
+    const toasts = plain(app.get('globalThis.__toasts'));
+    assert.ok(toasts.some(x => x.type === 'error' && x.msg === app.get('t')('shareFailed')), 'toBlob null must show shareFailed error toast');
+
+    // 3. Closing #shareModal revokes share.url ObjectURL.
+    app.run(`share.url = 'blob:share-1';`);
+    app.get('modal').close();
+    assert.deepEqual(revoked, ['blob:share-1']);
+    assert.equal(app.get('share').url, null);
+
+    // 4. importList only accepts jpeg/png/webp base64 data URLs.
+    await app.get('photos').importList([
+      { id: 'ok-jpg', date: '2026-10-01', images: [JPEG] },
+      { id: 'ok-png', date: '2026-10-01', images: [PNG] },
+      { id: 'ok-webp', date: '2026-10-01', images: [WEBP] },
+      { id: 'bad-svg', date: '2026-10-01', images: ['data:image/svg+xml;base64,PHN2Zz48L3N2Zz4='] },
+      { id: 'bad-gif', date: '2026-10-01', images: ['data:image/gif;base64,R0lGODlhAQABAAAAACw='] },
+      { id: 'bad-nob64', date: '2026-10-01', images: ['data:image/jpeg,notbase64'] }
+    ]);
+    assert.deepEqual([...idb.records.keys()].sort(), ['ok-jpg', 'ok-png', 'ok-webp']);
+  });
+});

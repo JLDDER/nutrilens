@@ -86,6 +86,8 @@ const CONFIG = {
     modelTimeoutMs: 30_000,
     /** Safety net for the whole job: 4 models × 30 s plus a small margin. */
     timeoutMs: 125_000,
+    /** Timeout for verifying the API key and listing available models. */
+    listModelsTimeoutMs: 15_000,
     /** A fetch that fails after this long is a dropped connection rather than a
      *  CORS/CSP block, so retrying with ?key= would only waste more time. */
     stallMs: 5_000,
@@ -296,7 +298,13 @@ const shiftDate = (s, days) => { const d = parseDate(s); d.setDate(d.getDate() +
 const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
 const todayStr = () => fmtDate(new Date());
 const nowTime = () => { const d = new Date(); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`; };
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()));
+const uid = () => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    return [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+  return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+};
 const icon = (name, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 /** Offers a file to the viewer. Resolves true when it was handed over (always on the plain site), false otherwise. */
 function download(blob, filename) {
@@ -773,7 +781,8 @@ const sanitizeMeal = m => ({
   name: String(m?.name ?? '').slice(0, 120),
   angleCount: clamp(Math.round(num(m?.angleCount, 1)), 0, 3),        // 0 = quick-logged from a favorite (no photo)
   reasoning: String(m?.reasoning ?? '').slice(0, 1000),
-  cal: Math.round(num(m?.cal)), p: Math.round(num(m?.p)), c: Math.round(num(m?.c)), f: Math.round(num(m?.f)),
+  cal: Math.max(0, Math.round(num(m?.cal))), p: Math.max(0, Math.round(num(m?.p))),
+  c: Math.max(0, Math.round(num(m?.c))), f: Math.max(0, Math.round(num(m?.f))),
   items: Array.isArray(m?.items) ? m.items.map(sanitizeItem) : [],
   favId: typeof m?.favId === 'string' && m.favId ? m.favId : undefined,
   photoId: typeof m?.photoId === 'string' && /^[\w-]{1,40}$/.test(m.photoId) ? m.photoId : undefined,   // key in photoStore
@@ -782,11 +791,33 @@ const sanitizeMeal = m => ({
 });
 const sanitizeFavorite = f => ({
   id: typeof f?.id === 'string' && f.id ? f.id : uid(),
-  name: String(f?.name || '').slice(0, 60), cal: num(f?.cal), p: num(f?.p), c: num(f?.c), f: num(f?.f),
+  name: String(f?.name || '').slice(0, 60),
+  cal: Math.max(0, num(f?.cal)), p: Math.max(0, num(f?.p)), c: Math.max(0, num(f?.c)), f: Math.max(0, num(f?.f)),
   reasoning: String(f?.reasoning || '').slice(0, 200), items: Array.isArray(f?.items) ? f.items.map(sanitizeItem) : undefined
 });
 const sanitizeGoalEntry = g => (DATE_RE.test(g?.from) && num(g?.cal) > 0
-  ? { from: g.from, cal: Math.round(num(g.cal)), p: Math.round(num(g.p)), c: Math.round(num(g.c)), f: Math.round(num(g.f)) } : null);
+  ? { from: g.from, cal: Math.round(num(g.cal)), p: Math.max(0, Math.round(num(g.p))),
+    c: Math.max(0, Math.round(num(g.c))), f: Math.max(0, Math.round(num(g.f))) } : null);
+const sanitizeGoals = (g, fallback = DEMO_GOALS) => {
+  const src = g && typeof g === 'object' && !Array.isArray(g) ? g : {};
+  const rawCal = num(src.cal, NaN);
+  return {
+    cal: rawCal > 0 ? Math.round(rawCal) : fallback.cal,
+    p: Math.max(0, Math.round(num(src.p, fallback.p))),
+    c: Math.max(0, Math.round(num(src.c, fallback.c))),
+    f: Math.max(0, Math.round(num(src.f, fallback.f)))
+  };
+};
+function sanitizeCalcProfile(p) {
+  const src = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
+  const act = num(src.activity, NaN);
+  const out = {
+    gender: src.gender === 'female' ? 'female' : 'male',
+    activity: ACTIVITY_LEVELS.some(a => a.factor === act) ? act : DEFAULT_CALC.activity
+  };
+  for (const sl of ALL_CALC_SLIDERS) out[sl.key] = clamp(num(src[sl.key], DEFAULT_CALC[sl.key]), sl.min, sl.max);
+  return out;
+}
 /** A reference needs a name and a size containing a number; anything else is dropped. */
 const sanitizeScaleRef = r => {
   const name = String(r?.name ?? '').trim().slice(0, CONFIG.scaleRefs.nameMax);
@@ -802,7 +833,7 @@ const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.
 
 /** Repository: the only place that knows how each collection is stored. */
 const db = {
-  meals: () => store.get(STORAGE_KEYS.meals, []).map(sanitizeMeal),
+  meals: () => { const v = store.get(STORAGE_KEYS.meals, []); return Array.isArray(v) ? v.map(sanitizeMeal) : []; },
   saveMeals(list) {
     const ok = store.set(STORAGE_KEYS.meals, list);
     if (IS_CLAUDE && typeof photos !== 'undefined') photos.scheduleCloudSync();   // the cloud keeps the photos of logged meals
@@ -812,8 +843,12 @@ const db = {
   updateMeal: meal => db.saveMeals(db.meals().map(m => (m.id === meal.id ? meal : m))),
   deleteMeal: id => db.saveMeals(db.meals().filter(m => m.id !== id)),
 
-  weights: () => store.get(STORAGE_KEYS.weights, []).filter(isValidWeightEntry)
-    .map(w => ({ date: w.date, weight: num(w.weight), ...(w.demo === true ? { demo: true } : {}) })).sort((a, b) => a.date.localeCompare(b.date)),
+  weights: () => {
+    const v = store.get(STORAGE_KEYS.weights, []);
+    return (Array.isArray(v) ? v : []).filter(isValidWeightEntry)
+      .map(w => ({ date: w.date, weight: num(w.weight), ...(w.demo === true ? { demo: true } : {}) }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  },
   saveWeights: list => store.set(STORAGE_KEYS.weights, list),
   upsertWeight(date, weight) {
     const list = db.weights(), entry = list.find(w => w.date === date);
@@ -822,8 +857,11 @@ const db = {
   },
 
   /** Current goals: what the calculator shows and today is measured against. */
-  goals: () => ({ ...DEMO_GOALS, ...store.get(STORAGE_KEYS.goals, {}) }),
-  goalHistory: () => { const v = store.get(STORAGE_KEYS.goalHistory, []); return Array.isArray(v) ? v.map(sanitizeGoalEntry).filter(Boolean) : []; },
+  goals: () => sanitizeGoals(store.get(STORAGE_KEYS.goals, {})),
+  goalHistory: () => {
+    const v = store.get(STORAGE_KEYS.goalHistory, []);
+    return Array.isArray(v) ? v.map(sanitizeGoalEntry).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)) : [];
+  },
   /** The goals that applied on `date`, so a later change never rewrites how past days look. */
   goalsFor: date => goalsOn(db.goalHistory(), date) || db.goals(),
   /** Sets new goals, in force from `from` (default today) until the next change. */
@@ -836,10 +874,10 @@ const db = {
   resetGoals(goals, from = todayStr()) { db.saveGoalHistory([{ from, ...goals }]); return store.set(STORAGE_KEYS.goals, goals); },
   /** Earliest date with a meal or weight, or today: goals of unknown age are taken to apply from there. */
   firstRecordedDate: () => [...db.meals(), ...db.weights()].map(r => r.date).sort()[0] || todayStr(),
-  calcProfile: () => ({ ...DEFAULT_CALC, ...store.get(STORAGE_KEYS.calc, {}) }),
+  calcProfile: () => sanitizeCalcProfile(store.get(STORAGE_KEYS.calc, {})),
   saveCalcProfile: profile => store.set(STORAGE_KEYS.calc, profile),
 
-  favs: () => { const v = store.get(STORAGE_KEYS.favs, null); return Array.isArray(v) ? v : [...DEFAULT_FAVORITES]; },
+  favs: () => { const v = store.get(STORAGE_KEYS.favs, null); return Array.isArray(v) ? v.map(sanitizeFavorite).filter(f => f.name) : [...DEFAULT_FAVORITES]; },
   saveFavs: list => store.set(STORAGE_KEYS.favs, list),
 
   scaleRefs: () => { const v = store.get(STORAGE_KEYS.scaleRefs, []); return Array.isArray(v) ? v.map(sanitizeScaleRef).filter(Boolean) : []; },
@@ -860,7 +898,7 @@ const db = {
 
 /** Local-only diagnostics, one record per analysis. Never contains the API key, photos or note text. */
 const perfLog = {
-  all: () => store.get(STORAGE_KEYS.perfLog, []),
+  all: () => { const v = store.get(STORAGE_KEYS.perfLog, []); return Array.isArray(v) ? v : []; },
   push(record) { store.set(STORAGE_KEYS.perfLog, [...perfLog.all(), record].slice(-CONFIG.perfLog.maxRecords)); },
   clear: () => store.del(STORAGE_KEYS.perfLog)
 };
@@ -890,7 +928,8 @@ const MIGRATIONS = [
   () => {
     const goals = store.get(STORAGE_KEYS.goals, null);
     if (!goals || store.has(STORAGE_KEYS.goalHistory)) return null;
-    const dates = [...store.get(STORAGE_KEYS.meals, []), ...store.get(STORAGE_KEYS.weights, [])].map(r => r?.date).filter(d => DATE_RE.test(d));
+    const rawM = store.get(STORAGE_KEYS.meals, []), rawW = store.get(STORAGE_KEYS.weights, []);
+    const dates = [...(Array.isArray(rawM) ? rawM : []), ...(Array.isArray(rawW) ? rawW : [])].map(r => r?.date).filter(d => DATE_RE.test(d));
     const from = dates.length ? dates.sort()[0] : todayStr();
     store.set(STORAGE_KEYS.goalHistory, [{ from, ...goals }]);
     return null;
@@ -1346,13 +1385,9 @@ async function apiError(res) {
 
 /** Parses a generateContent response into { name, reasoning, items: FoodItem[] }. Pure; throws on unusable output. */
 function parseNutritionResponse(data) {
-  const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-  if (!text) throw new Error(data.promptFeedback?.blockReason ? `Blocked: ${data.promptFeedback.blockReason}` : t('emptyResult'));
-  let parsed;
-  try { parsed = JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')); }
-  catch { throw new Error(t('emptyResult')); }        // e.g. output cut off by MAX_TOKENS
+  const { parsed, chars } = parseJsonText(data);
   if (!Array.isArray(parsed?.items) || parsed.items.length === 0) throw new Error(t('emptyResult'));
-  return { name: parsed.name, reasoning: parsed.reasoning, rawItems: parsed.items, items: parsed.items.map(per100gToAbsolute), responseChars: text.length };
+  return { name: parsed.name, reasoning: parsed.reasoning, rawItems: parsed.items, items: parsed.items.map(per100gToAbsolute), responseChars: chars };
 }
 
 /** What one generateContent call asks for and how its answer is read. */
@@ -1475,31 +1510,43 @@ const gemini = {
    * retries once with ?key=. Returns { res, transport } for diagnostics.
    */
   async request(url, key, init = {}) {
+    if (init.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     const startedAt = Date.now();
     try {
       const res = await fetch(url, { ...init, headers: { ...(init.headers || {}), 'x-goog-api-key': key } });
       return { res, transport: 'header' };
     } catch (headerErr) {
-      if (headerErr.name === 'AbortError') throw headerErr;
+      if (init.signal?.aborted || headerErr?.name === 'AbortError') {
+        throw headerErr?.name === 'AbortError' ? headerErr : new DOMException('Aborted', 'AbortError');
+      }
       if (Date.now() - startedAt > CONFIG.gemini.stallMs) throw new Error(t('netStall'));
       try {
         const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}key=${encodeURIComponent(key)}`, init);
         return { res, transport: 'query(fallback)' };
       } catch (queryErr) {
-        if (queryErr.name === 'AbortError') throw queryErr;
+        if (init.signal?.aborted || queryErr?.name === 'AbortError') {
+          throw queryErr?.name === 'AbortError' ? queryErr : new DOMException('Aborted', 'AbortError');
+        }
         throw new Error(t('netBlocked'));
       }
     }
   },
 
   async listModels(key) {
-    const { res } = await this.request(`${CONFIG.gemini.apiBase}/models?pageSize=200`, key);
-    if (!res.ok) throw await apiError(res);
-    const data = await res.json();
-    return (data.models || [])
-      .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
-      .map(m => ({ id: normalizeModel(m.name), displayName: m.displayName }))
-      .filter(m => m.id.startsWith('gemini') && !/embedding|aqa/.test(m.id));
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), CONFIG.gemini.listModelsTimeoutMs);
+    try {
+      const { res } = await this.request(`${CONFIG.gemini.apiBase}/models?pageSize=200`, key, { signal: ctrl.signal });
+      if (!res.ok) throw await apiError(res);
+      const data = await res.json();
+      return (data.models || [])
+        .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
+        .map(m => ({ id: normalizeModel(m.name), displayName: m.displayName }))
+        .filter(m => m.id.startsWith('gemini') && !/embedding|aqa/.test(m.id));
+    } catch (err) {
+      if (ctrl.signal.aborted) throw new DOMException(t('netStall'), 'AbortError');
+      throw err;
+    } finally { clearTimeout(timer); }
   },
 
   /** One model, one logical request. Only a 400 that names the thinking setting triggers a re-send. */
@@ -1589,7 +1636,8 @@ const gemini = {
       // or by its own timer. Only one request is ever in flight, so at most one result arrives.
       const modelCtrl = new AbortController();
       const forwardAbort = () => modelCtrl.abort(signal.reason);
-      signal.addEventListener('abort', forwardAbort, { once: true });
+      if (signal.aborted) forwardAbort();
+      else signal.addEventListener('abort', forwardAbort, { once: true });
       const timer = setTimeout(() => modelCtrl.abort('MODEL_TIMEOUT'), CONFIG.gemini.modelTimeoutMs);
       try {
         const result = await this.generate({ key, model: m, parts, system, signal: modelCtrl.signal, run, task });
@@ -1719,12 +1767,12 @@ ${PORTION_GUIDE}
   return { system, user: promptUserText(imageCount, note, refs) };
 }
 
-const parseJsonText = data => {
+function parseJsonText(data) {
   const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
   if (!text) throw new Error(data.promptFeedback?.blockReason ? `Blocked: ${data.promptFeedback.blockReason}` : t('emptyResult'));
-  try { return { parsed: JSON.parse(text.replace(/^```(?:json)?\s*|\s*```$/g, '')), chars: text.length }; }
-  catch { throw new Error(t('emptyResult')); }
-};
+  try { return { parsed: JSON.parse(extractJsonText(text)), chars: text.length }; }
+  catch { throw new Error(t('emptyResult')); }        // e.g. output cut off by MAX_TOKENS
+}
 
 const PRECISE_TASK = {
   get schema() { return PRECISE_SCHEMA; },
@@ -2197,7 +2245,8 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage }
     const started = Date.now();
     const settled = await Promise.allSettled(weightModels.map(async m => {
       const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
-      signal.addEventListener('abort', forward, { once: true });
+      if (signal.aborted) forward();
+      else signal.addEventListener('abort', forward, { once: true });
       const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), CONFIG.precise.weightTimeoutMs);
       const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
       rec?.runs.push(run);
@@ -2407,6 +2456,7 @@ Apply these rules every time:
 const state = {
   images: [null, null, null],        // compressed data URLs as sent to the model, one per upload slot
   keptImages: [null, null, null],    // the copies kept on the device (smaller for the label slot, see CONFIG.image)
+  thumbs: [null, null, null],        // tiny 96 px previews for the persisted job card
   imageInfo: [null, null, null],     // size info for diagnostics
   /** The analysis result currently open in the editor, or null. `dirty` = edited since opening. */
   analysis: null,
@@ -2474,6 +2524,7 @@ const scrollLock = {
 
 const modal = {
   lastFocus: null,
+  seq: 0,
   /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
   onClose: {
     mealModal: () => {
@@ -2484,6 +2535,7 @@ const modal = {
   },
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
   open(id, { keepToast = false } = {}) {
+    modal.seq++;
     if (!keepToast) $('#toastContainer')?.replaceChildren();       // a stale toast must not cover the dialog
     modal.lastFocus = document.activeElement;
     const el = $('#' + id);
@@ -2491,6 +2543,7 @@ const modal = {
     el.querySelector('button,input,select')?.focus();
   },
   close() {
+    modal.seq++;
     confirmTwice.reset();
     $$('.modal.open').forEach(m => { m.classList.remove('open'); scrollLock.unlock(); modal.onClose[m.id]?.(); });
     modal.lastFocus?.focus?.();
@@ -3231,8 +3284,9 @@ const JOB_VIEWS = {
 function renderJobs() {
   $('#jobsPanel').innerHTML = state.jobs.map(j => {
     const { body, actions } = (JOB_VIEWS[j.status] || jobFailedView)(j);
-    const thumb = j.images?.[0]
-      ? `<img src="${esc(j.images[0])}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
+    const src = j.images?.[0] || j.thumb;
+    const thumb = src
+      ? `<img src="${esc(src)}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
       : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-[#26332D] shrink-0"></div>';
     return `
       <div class="panel p-3 flex flex-wrap items-center gap-3">
@@ -3322,34 +3376,48 @@ function applyLanguage(next) {
 /* 10.2 Photos: downscale and re-encode on the device to keep requests small */
 /** The image drawn at most maxDim on its long side, as a JPEG data URL. */
 function encodeImage(img, maxDim, quality) {
-  const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const scale = Math.min(1, maxDim / Math.max(iw, ih));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale);
+  canvas.width = Math.max(1, Math.round(iw * scale)); canvas.height = Math.max(1, Math.round(ih * scale));
   canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
   return { data: canvas.toDataURL('image/jpeg', quality), w: canvas.width, h: canvas.height };
 }
-/** Resolves { data, kept, info }: `data` is sent to the model, `kept` is stored with the meal (the same image except for
- *  the label slot, which is sent larger); null if unreadable. */
+/** Resolves { data, kept, thumb, info }: `data` is sent to the model, `kept` is stored with the meal (the same image
+ *  except for the label slot, which is sent larger), `thumb` is a tiny preview; null if unreadable or unsupported. */
 function downscaleImage(file, slot) {
   return new Promise(resolve => {
-    if (!file || !file.type.startsWith('image/')) return resolve(null);
+    const type = String(file?.type || '').toLowerCase();
+    if (!file || !type.startsWith('image/') || /^image\/svg/.test(type)) return resolve(null);
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
-      const { maxDim, jpegQuality, labelSlot, labelMaxDim, labelJpegQuality } = CONFIG.image;
-      const kept = encodeImage(img, maxDim, jpegQuality);
-      const sent = slot === labelSlot ? encodeImage(img, labelMaxDim, labelJpegQuality) : kept;
-      URL.revokeObjectURL(url);
-      resolve({ data: sent.data, kept: kept.data, info: { w: sent.w, h: sent.h, origW: img.width, origH: img.height,
-        fileKB: Math.round(file.size / 1024), sentKB: Math.round(sent.data.length * 0.75 / 1024) } });
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      if (!(iw > 0 && ih > 0)) { URL.revokeObjectURL(url); return resolve(null); }
+      try {
+        const { maxDim, jpegQuality, labelSlot, labelMaxDim, labelJpegQuality } = CONFIG.image;
+        const kept = encodeImage(img, maxDim, jpegQuality);
+        const sent = slot === labelSlot ? encodeImage(img, labelMaxDim, labelJpegQuality) : kept;
+        const thumb = encodeImage(img, 96, 0.55).data;
+        URL.revokeObjectURL(url);
+        resolve({ data: sent.data, kept: kept.data, thumb, info: { w: sent.w, h: sent.h, origW: iw, origH: ih,
+          fileKB: Math.round(file.size / 1024), sentKB: Math.round(sent.data.length * 0.75 / 1024) } });
+      } catch { URL.revokeObjectURL(url); resolve(null); }
     };
     img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
     img.src = url;
   });
 }
-async function handleImage(file, idx) {
-  const out = await downscaleImage(file, idx); if (!out) return;
+async function handleImage(file, idx, inputEl = null) {
+  if (!file) return;
+  const out = await downscaleImage(file, idx);
+  if (!out) {
+    const input = inputEl || $(`[data-upload="${idx}"]`); if (input) input.value = '';
+    toast(t('photoInvalid'), 'error');
+    return;
+  }
   state.images[idx] = out.data;
   state.keptImages[idx] = out.kept;
+  state.thumbs[idx] = out.thumb || null;
   state.imageInfo[idx] = out.info;
   const preview = $('#preview' + idx);
   preview.src = out.data; preview.alt = t(UPLOAD_SLOTS[idx].title);
@@ -3358,7 +3426,7 @@ async function handleImage(file, idx) {
   renderUploadSlots();
 }
 function clearImage(idx) {
-  state.images[idx] = null; state.keptImages[idx] = null; state.imageInfo[idx] = null;
+  state.images[idx] = null; state.keptImages[idx] = null; state.thumbs[idx] = null; state.imageInfo[idx] = null;
   const preview = $('#preview' + idx);
   preview.removeAttribute('src'); preview.classList.add('hidden');
   $('#placeholder' + idx).classList.remove('hidden');
@@ -3373,13 +3441,19 @@ const clearAllImages = () => UPLOAD_SLOTS.forEach((_, i) => clearImage(i));
  * user can keep logging while the request runs. Jobs are persisted; a reload
  * cannot resume a request, so running jobs come back as "interrupted". */
 function persistJobs() {
-  for (const j of state.jobs) if (j.status === 'done' && j.images.length > 1) j.images = j.images.slice(0, 1);   // keep one thumbnail only
+  for (const j of state.jobs) if (j.status === 'done' && j.images.length > 1) j.images = j.images.slice(0, 1);   // keep one preview in memory
   while (state.jobs.length > CONFIG.jobs.maxStored) {                     // drop the oldest finished job, never a running one
     const i = state.jobs.findIndex(j => j.status !== 'running');
     if (i < 0) break;
     state.jobs.splice(i, 1);
   }
-  db.saveJobs(state.jobs);
+  // Keep full-size Base64 images out of localStorage (originals live in IndexedDB photoStore) to prevent quota deadlocks.
+  const slim = state.jobs.map(({ images, thumb, ...meta }) => ({
+    ...meta,
+    images: [],
+    ...(typeof thumb === 'string' && thumb.length <= 12_000 ? { thumb } : {})
+  }));
+  db.saveJobs(slim);
 }
 function restoreJobs() {
   state.jobs = db.jobs().map(j => ({ ...j, images: Array.isArray(j.images) ? j.images : [] }))
@@ -3393,7 +3467,7 @@ function submitAnalysis() {
   if (db.apiKey() && images.length === 0 && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
   /** @type {AnalysisJob} */
   const job = { id: uid().slice(0, 8), at: Date.now(), date: selectedDate(), time: mealTime.current(),
-    note, images, imageInfo: state.imageInfo.filter(Boolean), lang, status: 'running', startedAt: Date.now(),
+    note, images, thumb: state.thumbs.find(Boolean) || '', imageInfo: state.imageInfo.filter(Boolean), lang, status: 'running', startedAt: Date.now(),
     refs: images.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [] };   // references only make sense with a photo
   state.jobs.push(job);
   photos.saveForJob(job, state.keptImages.filter(Boolean));
@@ -3429,8 +3503,10 @@ function sanitizeNumericText(text, allowNegative = false) {
 
 /** Resolves after `ms`, or rejects with AbortError when `signal` aborts first. */
 const abortableDelay = (ms, signal) => new Promise((resolve, reject) => {
-  const id = setTimeout(resolve, ms);
-  signal.addEventListener('abort', () => { clearTimeout(id); reject(new DOMException('Aborted', 'AbortError')); }, { once: true });
+  if (signal?.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+  const onAbort = () => { clearTimeout(id); reject(new DOMException('Aborted', 'AbortError')); };
+  const id = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+  signal?.addEventListener('abort', onAbort, { once: true });
 });
 
 async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', backups, onStage }) {
@@ -3488,7 +3564,17 @@ async function runJob(job) {
   }
 }
 const cancelJob = id => liveJobs.get(id)?.abort('USER');
-const retryJob = id => { const job = findJob(id); if (job) runJob(job); };
+async function retryJob(id) {
+  const job = findJob(id); if (!job || job.status === 'running') return;
+  if (!job.images?.length && typeof photoStore !== 'undefined') {
+    try {
+      const rec = await photoStore.get(job.id);
+      if (Array.isArray(rec?.images) && rec.images.length) job.images = [...rec.images];
+    } catch { /* photoStore unavailable: continue with whatever metadata/note remains */ }
+  }
+  if (job.imageInfo?.length && !job.images?.length && !job.note) return toast(t('photoGone'), 'error');
+  return runJob(job);
+}
 function dismissJob(id) { state.jobs = state.jobs.filter(j => j.id !== id); persistJobs(); renderJobs(); }
 
 /** Loads a finished job into the editor; saving uses the job's own date and time.
@@ -3562,9 +3648,16 @@ function saveAnalysisAsMeal() {
     time: a.time || mealTime.current(),
     reasoning: a.isDemo ? t('demoReasoning') : a.reasoning
   });
-  if (!db.addMeal(meal)) return;
+  if (!db.addMeal(meal)) {
+    // Storage may be full (e.g. legacy jobs): free nutrilens_jobs_v1 by pruning non-running jobs and retry once.
+    state.jobs = state.jobs.filter(j => j.status === 'running');
+    store.del(STORAGE_KEYS.jobs);
+    if (state.jobs.length) persistJobs();
+    renderJobs();
+    if (!db.addMeal(meal)) return;
+  }
   store.setStr(STORAGE_KEYS.hintResult, '1');
-  if (a.jobId) dismissJob(a.jobId);
+  if (a.jobId && findJob(a.jobId)) dismissJob(a.jobId);
   state.analysis = null; renderAnalysis();
   toast(t('mealSaved')); renderAll();
 }
@@ -3927,7 +4020,8 @@ function resetCalc() { state.calcDraft = { ...DEFAULT_CALC }; renderCalc(); toas
  */
 function seedDemo({ withProfile = false } = {}) {
   const today = todayStr();
-  const realWeights = store.get(STORAGE_KEYS.weights, []).filter(w => isValidWeightEntry(w) && !w.demo);
+  const rawW = store.get(STORAGE_KEYS.weights, []);
+  const realWeights = (Array.isArray(rawW) ? rawW : []).filter(w => isValidWeightEntry(w) && !w.demo);
   const taken = new Set(realWeights.map(w => w.date));
   const demoWeights = [[10, 73.5], [8, 73.1], [6, 72.8], [4, 72.5], [2, 72.2], [0, 72.0]]
     .map(([daysAgo, weight]) => ({ date: shiftDate(today, -daysAgo), weight, demo: true })).filter(w => !taken.has(w.date));
@@ -4036,6 +4130,7 @@ async function exportJSON() {
     else toast(t('backupReady'), 'success', { label: t('backupSave'), run: save, sticky: true });
   } finally { exportJSON.busy = false; }
 }
+const IMPORT_KEYS = ['goals', 'goalHistory', 'calcProfile', 'weights', 'meals', 'favorites', 'scaleRefs', 'suggestPrefs', 'photos'];
 /** Restores a backup made by exportJSON. Each section is optional and sanitized. */
 function importJSON(file, onDone = null) {
   if (!file) return;
@@ -4043,19 +4138,35 @@ function importJSON(file, onDone = null) {
   reader.onload = e => {
     try {
       const d = JSON.parse(e.target.result);
-      if (typeof d !== 'object' || d === null) throw new Error('not an object');
-      let pendingGoals = null;
-      if (d.goals && typeof d.goals === 'object') {
-        const goals = { cal: num(d.goals.cal, DEMO_GOALS.cal), p: num(d.goals.p), c: num(d.goals.c), f: num(d.goals.f) };
-        const history = Array.isArray(d.goalHistory) ? d.goalHistory.map(sanitizeGoalEntry).filter(Boolean) : [];
-        if (history.length) { store.set(STORAGE_KEYS.goals, goals); db.saveGoalHistory(history); }
-        else pendingGoals = goals;                                    // backup made before goal history: set after the meals
+      if (typeof d !== 'object' || d === null || Array.isArray(d) || !IMPORT_KEYS.some(k => Object.hasOwn(d, k))) {
+        throw new Error('invalid backup');
       }
-      if (d.calcProfile && typeof d.calcProfile === 'object') db.saveCalcProfile({ ...DEFAULT_CALC, ...d.calcProfile });
-      if (Array.isArray(d.weights)) db.saveWeights(d.weights.map(w => ({ date: w.date, weight: num(w.weight) }))
+      let pendingGoals = null;
+      const history = Array.isArray(d.goalHistory)
+        ? d.goalHistory.map(sanitizeGoalEntry).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)) : [];
+      if (d.goals && typeof d.goals === 'object' && !Array.isArray(d.goals)) {
+        const rawCal = num(d.goals.cal, NaN);
+        if (rawCal > 0) {
+          const goals = {
+            cal: Math.round(rawCal), p: Math.max(0, Math.round(num(d.goals.p))),
+            c: Math.max(0, Math.round(num(d.goals.c))), f: Math.max(0, Math.round(num(d.goals.f)))
+          };
+          if (history.length) { store.set(STORAGE_KEYS.goals, goals); db.saveGoalHistory(history); }
+          else pendingGoals = goals;                                    // backup made before goal history: set after the meals
+        }
+      } else if (history.length) {
+        db.saveGoalHistory(history);
+        const latest = history.at(-1);
+        store.set(STORAGE_KEYS.goals, { cal: latest.cal, p: latest.p, c: latest.c, f: latest.f });
+      }
+      if (d.calcProfile && typeof d.calcProfile === 'object' && !Array.isArray(d.calcProfile)) {
+        db.saveCalcProfile(sanitizeCalcProfile(d.calcProfile));
+      }
+      if (Array.isArray(d.weights)) db.saveWeights(d.weights.filter(w => w && typeof w === 'object')
+        .map(w => ({ date: w.date, weight: num(w.weight) }))
         .filter(w => DATE_RE.test(w.date) && w.weight >= CONFIG.weight.min && w.weight <= CONFIG.weight.max));
       if (Array.isArray(d.favorites)) db.saveFavs(d.favorites.map(sanitizeFavorite).filter(f => f.name));
-      if (d.suggestPrefs && typeof d.suggestPrefs === 'object') {
+      if (d.suggestPrefs && typeof d.suggestPrefs === 'object' && !Array.isArray(d.suggestPrefs)) {
         store.set(STORAGE_KEYS.suggestPrefs, sanitizeSuggestPrefs(d.suggestPrefs));
       }
       if (Array.isArray(d.scaleRefs)) {
@@ -4176,10 +4287,10 @@ function jumpToDate(date) { switchTab('today'); setSelectedDate(date); }
  * the user logged while exploring. Meals the user quick-logged from a demo favorite stay
  * (they are real records); only their link to the removed favorite is dropped. */
 const DEMO_FAV_IDS = new Set(DEFAULT_FAVORITES.map(f => f.id));
-const hasDemoData = () => db.meals().some(m => m.demo) || store.get(STORAGE_KEYS.weights, []).some(w => w?.demo);
+const hasDemoData = () => db.meals().some(m => m.demo) || db.weights().some(w => w.demo);
 function clearDemoData() {
   db.saveMeals(db.meals().filter(m => !m.demo).map(m => DEMO_FAV_IDS.has(m.favId) ? { ...m, favId: undefined } : m));
-  db.saveWeights(store.get(STORAGE_KEYS.weights, []).filter(w => !w?.demo));
+  db.saveWeights(db.weights().filter(w => !w.demo));
   db.saveFavs(db.favs().filter(f => !DEMO_FAV_IDS.has(f.id)));
 }
 
@@ -4680,8 +4791,9 @@ function updateValidationCost() {
 }
 function openValidation() { modal.close(); renderValidation(); modal.open('validateModal'); }
 async function onValidationPhoto(el) {
-  const i = Number(el.dataset.valPhoto), out = await downscaleImage(el.files[0], i); el.value = '';   // same sizes as a real analysis
-  if (!out) return;
+  const file = el.files[0]; if (!file) return;
+  const i = Number(el.dataset.valPhoto), out = await downscaleImage(file, i); el.value = '';   // same sizes as a real analysis
+  if (!out) return toast(t('photoInvalid'), 'error');
   validation.images[i] = out.data; validation.infos[i] = out.info;
   const keep = { label: $('#valLabel').value, note: $('#valNote').value,
     cal: $('#valCal').value, p: $('#valP').value, c: $('#valC').value, f: $('#valF').value };
@@ -4711,7 +4823,8 @@ async function runValidation() {
         const job = { id: uid().slice(0, 8), images, imageInfo: infos, note, lang, refs };
         const rec = createDiagnosticRecord(job, model, 'api', mode);
         const ctrl = new AbortController(), forward = () => ctrl.abort('USER');
-        validation.ctrl.signal.addEventListener('abort', forward, { once: true });
+        if (validation.ctrl.signal.aborted) forward();
+        else validation.ctrl.signal.addEventListener('abort', forward, { once: true });
         const timer = armTimeout(() => ctrl.abort('TIMEOUT'), jobTimeoutMs(mode)), t0 = Date.now();
         try {
           const res = await analyzeJob(job, { apiKey, model, signal: ctrl.signal, rec, mode, backups: [] });   // model fixed
@@ -5129,7 +5242,7 @@ function bindEvents() {
   document.addEventListener('click', e => { if (justFocused && e.target === justFocused) justFocused.select(); justFocused = null; }, true);
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset.upload !== undefined) handleImage(el.files[0], Number(el.dataset.upload));
+    if (el.dataset.upload !== undefined) handleImage(el.files[0], Number(el.dataset.upload), el);
     else if (el.dataset.valPhoto !== undefined) onValidationPhoto(el);
     else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre') updateValidationCost();
     else if (el.dataset.calc && el.type === 'text') onCalcCommit(el);

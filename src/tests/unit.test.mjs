@@ -798,3 +798,241 @@ describe('security', () => {
     }
   });
 });
+
+describe('storage, uid, import validation & abort robustness', () => {
+  test('uid().slice(0, 8) produces unique IDs without crypto.randomUUID', () => {
+    const a1 = loadApp({ globals: { crypto: { getRandomValues: buf => globalThis.crypto.getRandomValues(buf) } } });
+    const ids1 = Array.from({ length: 50 }, () => a1.get('uid')());
+    assert.ok(ids1.every(id => /^[0-9a-f]{16}$/.test(id)), `expected 16-char hex, got ${ids1[0]}`);
+    assert.equal(new Set(ids1.map(id => id.slice(0, 8))).size, 50);
+
+    const a2 = loadApp({ globals: { crypto: {} } });
+    const ids2 = Array.from({ length: 50 }, () => a2.get('uid')());
+    assert.equal(new Set(ids2.map(id => id.slice(0, 8))).size, 50);
+  });
+
+  test('persistJobs strips full Base64 images from localStorage payload; retryJob reloads from photoStore; saveAnalysisAsMeal recovers from QuotaExceeded by pruning finished jobs', async () => {
+    const bigImg = 'data:image/jpeg;base64,' + 'A'.repeat(120_000);
+    const a = loadApp();
+    a.run(`state.jobs = [{ id: 'j1', at: 1, date: '2026-10-01', time: '12:00', note: '便當',
+      images: [${JSON.stringify(bigImg)}], imageInfo: [{ w: 1024, h: 768 }], lang: 'zh', status: 'error' }]`);
+    a.get('persistJobs')();
+    const rawStored = a.localStorage.getItem('nutrilens_jobs_v1');
+    assert.ok(rawStored.length < 5000, `localStorage job payload too large: ${rawStored.length} bytes`);
+    const parsedJobs = JSON.parse(rawStored);
+    assert.equal(parsedJobs.length, 1);
+    assert.equal(parsedJobs[0].id, 'j1');
+    assert.deepEqual(parsedJobs[0].images, []);
+    assert.equal(a.get('state').jobs[0].images[0], bigImg, 'in-memory job.images stays available for same-session retry');
+
+    // retryJob reloads images from photoStore when in-memory job.images is empty (post-reload).
+    const recoveredImg = 'data:image/jpeg;base64,RECOVERED';
+    let seenImages = null;
+    a.run(`state.jobs = [{ id: 'j2', at: 2, date: '2026-10-01', time: '12:30', note: '',
+      images: [], imageInfo: [{ w: 1024, h: 768 }], lang: 'zh', status: 'interrupted' }];
+      photoStore.get = async id => (id === 'j2' ? { id, images: [${JSON.stringify(recoveredImg)}] } : undefined);
+      runJob = async job => { globalThis.__retriedImages = [...job.images]; };`);
+    await a.get('retryJob')('j2');
+    seenImages = plain(a.get('globalThis.__retriedImages'));
+    assert.deepEqual(seenImages, [recoveredImg]);
+
+    // saveAnalysisAsMeal recovers from QuotaExceeded by pruning non-running jobs and retrying once.
+    const mkEl = () => ({ value: '雞胸便當', textContent: '', innerHTML: '', className: '',
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      replaceChildren() {}, append() {}, querySelector: () => null, querySelectorAll: () => [] });
+    const els = { '#resMealName': mkEl(), '#jobsPanel': mkEl(), '#toastContainer': mkEl() };
+    const doc = { addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [],
+      getElementById: id => els['#' + id] || null, createElement: mkEl, hidden: false, title: '' };
+    const quotaBytes = 4000;
+    const data = new Map([['nutrilens_jobs_v1', JSON.stringify([{ id: 'done1', status: 'done', blob: 'X'.repeat(3200) }])]]);
+    const totalLen = () => [...data.values()].reduce((s, v) => s + v.length, 0);
+    const quotaStorage = {
+      getItem: k => (data.has(k) ? data.get(k) : null),
+      setItem(k, v) {
+        const s = String(v), next = totalLen() - (data.get(k)?.length || 0) + s.length;
+        if (next > quotaBytes) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        data.set(k, s);
+      },
+      removeItem: k => { data.delete(k); },
+      clear: () => data.clear(),
+      key: i => [...data.keys()][i] ?? null,
+      get length() { return data.size; }
+    };
+    const b = loadApp({ globals: { document: doc, localStorage: quotaStorage } });
+    b.run(`renderAnalysis = () => {}; renderAll = () => {};
+      globalThis.__toasts = []; toast = (msg, type = 'success') => { globalThis.__toasts.push({ msg, type }); };
+      state.jobs = [
+        { id: 'done1', status: 'done', date: '2026-10-01', time: '12:00', images: [], note: '' },
+        { id: 'run1', status: 'running', date: '2026-10-01', time: '12:10', images: [], note: '' }
+      ];
+      state.analysis = { name: '雞胸便當', reasoning: 'r', angleCount: 1, jobId: 'done1', date: '2026-10-01', time: '12:00',
+        items: [{ name: '雞胸', weight: 150, d: { cal: 1.5, p: 0.25, c: 0, f: 0.03 } }] };
+      state.portion = 1;`);
+    b.get('saveAnalysisAsMeal')();
+    const savedMeals = plain(b.get('db').meals());
+    assert.equal(savedMeals.length, 1);
+    assert.equal(savedMeals[0].name, '雞胸便當');
+    assert.deepEqual(plain(b.get('state').jobs.map(j => j.id)), ['run1']);
+    assert.equal(plain(b.get('globalThis.__toasts')).at(-1)?.msg, b.get('t')('mealSaved'));
+  });
+
+  test('db.meals()/db.weights() guard corrupt non-array storage and db.favs() applies sanitizeFavorite', () => {
+    const a = loadApp({ storage: {
+      nutrilens_meals_v1: '{"not":"an array"}',
+      nutrilens_weights_v1: '"corrupt"',
+      nutrilens_favorites_v1: JSON.stringify([null, { name: 'A'.repeat(80), cal: -50, p: 'bad', c: 12, f: 4 }, { name: '' }])
+    } });
+    assert.deepEqual(plain(a.get('db').meals()), []);
+    assert.deepEqual(plain(a.get('db').weights()), []);
+    const favs = plain(a.get('db').favs());
+    assert.equal(favs.length, 1);
+    assert.equal(favs[0].name.length, 60);
+    assert.ok(typeof favs[0].id === 'string' && favs[0].id.length > 0);
+    assert.equal(favs[0].cal, 0);
+    assert.equal(favs[0].p, 0);
+    assert.equal(favs[0].c, 12);
+    assert.equal(favs[0].f, 4);
+  });
+
+  test('importJSON rejects [] and unrelated {}, sanitizes calcProfile, blocks negative goals, and sorts goalHistory', () => {
+    class FakeFileReader {
+      readAsText(file) { this.onload?.({ target: { result: file.text } }); }
+    }
+    const a = loadApp({ globals: { FileReader: FakeFileReader } });
+    a.run('renderAll = () => {}; modal.close = () => {};');
+    a.run('toast = (msg, type = "success") => { globalThis.__toasts.push({ msg, type }); }; globalThis.__toasts = [];');
+    a.get('db').resetGoals({ cal: 2100, p: 140, c: 220, f: 65 }, '2026-09-01');
+    a.get('db').saveMeals([{ id: 'keep1', date: '2026-10-01', time: '12:00', name: '保留', cal: 500, p: 30, c: 50, f: 15, items: [] }]);
+
+    let doneCalls = 0;
+    for (const bad of ['[]', '{}', '{"foo":"bar"}']) {
+      a.get('importJSON')({ text: bad }, () => { doneCalls++; });
+    }
+    assert.equal(doneCalls, 0);
+    assert.equal(a.get('db').meals().length, 1);
+    assert.equal(a.get('db').meals()[0].id, 'keep1');
+    assert.equal(a.get('store').str('nutrilens_last_backup_v1'), '');
+    const badToasts = plain(a.get('globalThis.__toasts'));
+    assert.equal(badToasts.length, 3);
+    assert.ok(badToasts.every(x => x.type === 'error'));
+
+    // Negative goals must not overwrite existing valid goals.
+    a.get('importJSON')({ text: JSON.stringify({
+      goals: { cal: -500, p: -10, c: -20, f: -5 },
+      calcProfile: { gender: 'evil', weight: 999, height: 10, age: -5, activity: 99, deficit: 80, protein_g_kg: 0.1, fat_pct: 90, evilKey: 'xss' }
+    }) });
+    assert.equal(a.get('db').goals().cal, 2100, 'negative goal cal must be blocked');
+    const prof = plain(a.get('db').calcProfile());
+    assert.equal(prof.gender, 'male');
+    assert.equal(prof.weight, 180);
+    assert.equal(prof.height, 130);
+    assert.equal(prof.age, 18);
+    assert.equal(prof.activity, 1.55);
+    assert.equal(prof.deficit, 25);
+    assert.equal(prof.protein_g_kg, 1.2);
+    assert.equal(prof.fat_pct, 40);
+    assert.equal(prof.evilKey, undefined);
+
+    // Valid goals with negative macros clamped + unsorted goalHistory sorted ascending by `from`.
+    a.get('importJSON')({ text: JSON.stringify({
+      goals: { cal: 1900, p: -10, c: 200, f: 50 },
+      goalHistory: [
+        { from: '2026-10-10', cal: 1800, p: 120, c: 180, f: 50 },
+        { from: '2026-10-01', cal: 2000, p: -5, c: 220, f: 55 },
+        { from: '2026-10-05', cal: -100, p: 10, c: 10, f: 10 }
+      ]
+    }) });
+    assert.deepEqual(plain(a.get('db').goals()), { cal: 1900, p: 0, c: 200, f: 50 });
+    assert.deepEqual(plain(a.get('db').goalHistory()), [
+      { from: '2026-10-01', cal: 2000, p: 0, c: 220, f: 55 },
+      { from: '2026-10-10', cal: 1800, p: 120, c: 180, f: 50 }
+    ]);
+  });
+
+  test('gemini.listModels enforces 15s timeout, pre-aborted signals reject immediately, and parsers reuse extractJsonText', { timeout: 1500 }, async () => {
+    const fastTimeout = (fn, ms, ...args) => setTimeout(fn, ms === 15_000 ? 20 : ms, ...args);
+    const a = loadApp({ globals: { setTimeout: fastTimeout } });
+    let gotSignal = null;
+    a.setFetch((_url, init) => {
+      gotSignal = init?.signal || null;
+      return new Promise((_res, rej) => {
+        if (init?.signal?.aborted) return rej(new DOMException('Aborted', 'AbortError'));
+        init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    });
+    await assert.rejects(a.get('gemini').listModels('TEST-KEY'), err => err.name === 'AbortError');
+    assert.ok(gotSignal && gotSignal.aborted, 'listModels must pass an AbortSignal that aborts on timeout');
+
+    // Pre-aborted signal rejects abortableDelay & generateWithFallback immediately.
+    const pre = new AbortController();
+    pre.abort('USER');
+    const t0 = Date.now();
+    await assert.rejects(a.get('abortableDelay')(5000, pre.signal), err => err.name === 'AbortError');
+    assert.ok(Date.now() - t0 < 500, 'pre-aborted abortableDelay must reject immediately');
+
+    let fetchCalls = 0;
+    a.setFetch((_url, init) => {
+      fetchCalls++;
+      return new Promise((_res, rej) => {
+        if (init?.signal?.aborted) return rej(new DOMException('Aborted', 'AbortError'));
+        init?.signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+    });
+    const t1 = Date.now();
+    await assert.rejects(a.get('gemini').generateWithFallback({
+      key: 'k', model: 'm1', parts: [{ text: 'hi' }], system: 's', signal: pre.signal, task: a.get('PRECISE_TASK'), backups: ['m2']
+    }), err => err.name === 'AbortError');
+    assert.ok(Date.now() - t1 < 500, 'pre-aborted generateWithFallback must not hang');
+
+    // parseNutritionResponse and parseJsonText both extract JSON from chatty/fenced output.
+    const chatty = {
+      candidates: [{ content: { parts: [{ text: 'Sure! Here is the result:\n```json\n'
+        + '{"name":"白飯餐","reasoning":"ok","items":[{"name":"白飯","weight":100,"proteinPer100g":3,"carbsPer100g":41,"fatPer100g":0.3}]}\n```' }] } }]
+    };
+    const std = plain(a.get('parseNutritionResponse')(chatty));
+    assert.equal(std.name, '白飯餐');
+    assert.equal(std.items.length, 1);
+    const j = plain(a.get('parseJsonText')(chatty));
+    assert.equal(j.parsed.name, '白飯餐');
+  });
+
+  test('downscaleImage/handleImage reject SVG and zero-dimension images, reset input.value, and show error toast', async () => {
+    let createdUrls = 0, revokedUrls = 0;
+    const fakeURL = {
+      createObjectURL: () => { createdUrls++; return 'blob:img-' + createdUrls; },
+      revokeObjectURL: () => { revokedUrls++; }
+    };
+    class ZeroDimImage {
+      set src(_v) { this.width = 0; this.height = 0; this.naturalWidth = 0; this.naturalHeight = 0; queueMicrotask(() => this.onload?.()); }
+    }
+    const input = { value: 'C:\\fakepath\\bad.svg' };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
+      querySelector: sel => (sel === '[data-upload="0"]' ? input : null),
+      querySelectorAll: () => [], getElementById: () => null, createElement: () => ({}), hidden: false, title: ''
+    };
+    const a = loadApp({ globals: { URL: fakeURL, Image: ZeroDimImage, document: doc } });
+    a.run('globalThis.__toasts = []; toast = (msg, type = "success") => { globalThis.__toasts.push({ msg, type }); };');
+
+    // SVG rejected before even creating ObjectURL.
+    const svgRes = await a.get('downscaleImage')({ type: 'image/svg+xml', size: 120 }, 0);
+    assert.equal(svgRes, null);
+    assert.equal(createdUrls, 0);
+
+    // Zero-dimension image rejected and ObjectURL revoked.
+    const zeroRes = await a.get('downscaleImage')({ type: 'image/jpeg', size: 120 }, 0);
+    assert.equal(zeroRes, null);
+    assert.equal(createdUrls, 1);
+    assert.equal(revokedUrls, 1);
+
+    // handleImage resets input.value and shows error toast on rejected/corrupt image.
+    await a.get('handleImage')({ type: 'image/svg+xml', size: 120 }, 0);
+    assert.equal(input.value, '');
+    const toasts = plain(a.get('globalThis.__toasts'));
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].type, 'error');
+  });
+});
