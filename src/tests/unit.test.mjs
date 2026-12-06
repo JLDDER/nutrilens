@@ -1068,3 +1068,380 @@ describe('storage, uid, import validation & abort robustness', () => {
     assert.equal(toasts[0].type, 'error');
   });
 });
+
+describe('swipe-to-dismiss toast engine', () => {
+  function makeToastEnv({ reducedMotion = false, lang = 'zh' } = {}) {
+    let now = 10_000, nextId = 1;
+    const timers = new Map();
+    const fakeSetTimeout = (cb, ms = 0) => {
+      const id = nextId++;
+      timers.set(id, { id, cb, at: now + Math.max(0, Number(ms) || 0) });
+      return id;
+    };
+    const fakeClearTimeout = id => { timers.delete(id); };
+    const tick = ms => {
+      const target = now + ms;
+      while (true) {
+        let next = null;
+        for (const t of timers.values()) {
+          if (t.at <= target && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
+        }
+        if (!next) break;
+        timers.delete(next.id);
+        now = next.at;
+        next.cb();
+      }
+      now = target;
+    };
+    class FakeDate extends Date { static now() { return now; } }
+
+    const matchesSimple = (el, sel) => sel.split(',').map(s => s.trim()).some(part => {
+      if (part === 'button' || part === 'a' || part === 'input') return el.tagName === part.toUpperCase();
+      const attr = part.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
+      if (attr) return attr[2] === undefined ? el.hasAttribute(attr[1]) : el.getAttribute(attr[1]) === attr[2];
+      if (part.startsWith('.')) return el.classList.contains(part.slice(1));
+      return false;
+    });
+
+    function mkEl(tag = 'div') {
+      const attrs = new Map();
+      const listeners = new Map();
+      const classes = new Set();
+      const el = {
+        tagName: tag.toUpperCase(),
+        parentNode: null,
+        children: [],
+        style: {},
+        dataset: {},
+        type: '',
+        textContent: '',
+        innerHTML: '',
+        title: '',
+        offsetWidth: 260,
+        capturedPointers: [],
+        releasedPointers: [],
+        get className() { return [...classes].join(' '); },
+        set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+        classList: {
+          add: (...cs) => cs.forEach(c => classes.add(c)),
+          remove: (...cs) => cs.forEach(c => classes.delete(c)),
+          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: c => classes.has(c)
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        hasAttribute(k) { return attrs.has(k); },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (!n || typeof n !== 'object') continue;
+            if (n.parentNode) n.remove();
+            n.parentNode = el;
+            el.children.push(n);
+          }
+        },
+        remove() {
+          if (!el.parentNode) return;
+          const idx = el.parentNode.children.indexOf(el);
+          if (idx >= 0) el.parentNode.children.splice(idx, 1);
+          el.parentNode = null;
+        },
+        replaceChildren(...nodes) {
+          for (const c of [...el.children]) c.parentNode = null;
+          el.children.length = 0;
+          el.append(...nodes);
+        },
+        contains(other) {
+          let cur = other;
+          while (cur) { if (cur === el) return true; cur = cur.parentNode; }
+          return false;
+        },
+        closest(sel) {
+          let cur = el;
+          while (cur) { if (matchesSimple(cur, sel)) return cur; cur = cur.parentNode; }
+          return null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = node => {
+            for (const c of node.children) {
+              if (matchesSimple(c, sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(el);
+          return out;
+        },
+        querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+        addEventListener(type, handler, opts) {
+          const list = listeners.get(type) || [];
+          list.push({ handler, once: !!(opts && opts.once) });
+          listeners.set(type, list);
+        },
+        removeEventListener(type, handler) {
+          const list = listeners.get(type);
+          if (!list) return;
+          listeners.set(type, list.filter(x => x.handler !== handler));
+        },
+        dispatch(type, init = {}) {
+          const ev = { type, target: el, currentTarget: el, button: 0, pointerId: 1, pointerType: 'mouse',
+            timeStamp: now, preventDefault() {}, stopPropagation() {}, ...init };
+          const list = [...(listeners.get(type) || [])];
+          for (const entry of list) {
+            if (entry.once) el.removeEventListener(type, entry.handler);
+            entry.handler.call(el, ev);
+          }
+          return ev;
+        },
+        setPointerCapture(id) { el.capturedPointers.push(id); },
+        releasePointerCapture(id) { el.releasedPointers.push(id); }
+      };
+      return el;
+    }
+
+    const box = mkEl('div');
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
+      querySelector: sel => (sel === '#toastContainer' ? box : null),
+      querySelectorAll: () => [],
+      getElementById: id => (id === 'toastContainer' ? box : null),
+      createElement: tag => mkEl(tag),
+      hidden: false, title: ''
+    };
+    const matchMedia = q => ({ matches: reducedMotion && /prefers-reduced-motion:\s*reduce/.test(q) });
+    const a = loadApp({
+      storage: { nutrilens_lang_v1: lang },
+      globals: { document: doc, setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout, Date: FakeDate, matchMedia }
+    });
+    return { app: a, box, tick, getNow: () => now, pendingTimers: () => timers.size };
+  }
+
+  test('evalToastSwipe evaluates left, right, up, fast flick, and short spring-back thresholds', () => {
+    const evalSwipe = fn('evalToastSwipe');
+    // Left / right distance thresholds (±72px)
+    assert.equal(evalSwipe({ dx: -72, dy: 0, vx: 0, vy: 0 }), 'left');
+    assert.equal(evalSwipe({ dx: -120, dy: 0, vx: -0.2, vy: 0 }), 'left');
+    assert.equal(evalSwipe({ dx: 72, dy: 0, vx: 0, vy: 0 }), 'right');
+    assert.equal(evalSwipe({ dx: 110, dy: 0, vx: 0.1, vy: 0 }), 'right');
+    // Upward swipe threshold (<= -36px)
+    assert.equal(evalSwipe({ dx: 0, dy: -36, vx: 0, vy: 0 }), 'up');
+    assert.equal(evalSwipe({ dx: 0, dy: -70, vx: 0, vy: -0.1 }), 'up');
+    // Fast horizontal flick (|vx| >= 0.45 px/ms)
+    assert.equal(evalSwipe({ dx: -24, dy: 0, vx: -0.45, vy: 0 }), 'left');
+    assert.equal(evalSwipe({ dx: 24, dy: 0, vx: 0.55, vy: 0 }), 'right');
+    // Short drag or downward drag below threshold -> null (spring back)
+    assert.equal(evalSwipe({ dx: 0, dy: 0, vx: 0, vy: 0 }), null);
+    assert.equal(evalSwipe({ dx: -71, dy: 0, vx: -0.44, vy: 0 }), null);
+    assert.equal(evalSwipe({ dx: 71, dy: 0, vx: 0.44, vy: 0 }), null);
+    assert.equal(evalSwipe({ dx: 0, dy: -35, vx: 0, vy: -0.44 }), null);
+    assert.equal(evalSwipe({ dx: 0, dy: 80, vx: 0, vy: 0.8 }), null);
+  });
+
+  test('pointer drag starting on Undo or close button does not initiate swipe and click fires cleanly', () => {
+    const { app: a, box, tick } = makeToastEnv();
+    let undone = 0;
+    a.get('toast')('已刪除這筆紀錄', 'success', { label: '復原', run: () => { undone++; } });
+    assert.equal(box.children.length, 1);
+    const toastEl = box.children[0];
+    const buttons = toastEl.querySelectorAll('button');
+    const undoBtn = buttons.find(b => b.textContent === '復原');
+    const closeBtn = buttons.find(b => b.getAttribute('aria-label') === a.get('t')('toastClose'));
+    assert.ok(undoBtn, 'Undo button should exist');
+    assert.ok(closeBtn, 'Close button should exist');
+
+    // Pointer sequence starting on Undo button must NOT start swipe or capture pointer.
+    toastEl.dispatch('pointerdown', { target: undoBtn, clientX: 100, clientY: 20, pointerId: 7 });
+    toastEl.dispatch('pointermove', { target: undoBtn, clientX: 220, clientY: 20, pointerId: 7 });
+    toastEl.dispatch('pointerup', { target: undoBtn, clientX: 220, clientY: 20, pointerId: 7 });
+    assert.deepEqual(toastEl.capturedPointers, []);
+    assert.equal(toastEl.classList.contains('is-dragging'), false);
+    assert.equal(toastEl.style.transform || '', '');
+    assert.equal(box.children.length, 1);
+
+    // Clicking Undo executes action.run() and removes the toast.
+    undoBtn.dispatch('click');
+    assert.equal(undone, 1);
+    assert.equal(box.children.length, 0);
+
+    // Same isolation for close button, plus click dismisses toast.
+    a.get('toast')('測試通知');
+    const t2 = box.children[0];
+    const close2 = t2.querySelectorAll('button').find(b => b.getAttribute('aria-label') === a.get('t')('toastClose'));
+    t2.dispatch('pointerdown', { target: close2, clientX: 200, clientY: 20, pointerId: 8 });
+    t2.dispatch('pointermove', { target: close2, clientX: 320, clientY: 20, pointerId: 8 });
+    t2.dispatch('pointerup', { target: close2, clientX: 320, clientY: 20, pointerId: 8 });
+    assert.deepEqual(t2.capturedPointers, []);
+    assert.equal(box.children.length, 1);
+    close2.dispatch('click');
+    tick(300);
+    assert.equal(box.children.length, 0);
+  });
+
+  test('dragging past threshold dismisses toast; short drag springs back without dismissing', () => {
+    const { app: a, box, tick } = makeToastEnv();
+    a.get('toast')('已切換至暗色模式');
+    const el = box.children[0];
+
+    // Short drag (40px < 72px, slow) updates transform then springs back on release.
+    el.dispatch('pointerdown', { clientX: 100, clientY: 20, pointerId: 1 });
+    tick(200);
+    el.dispatch('pointermove', { clientX: 140, clientY: 22, pointerId: 1 });
+    assert.equal(el.classList.contains('is-dragging'), true);
+    assert.equal(el.style.transform, 'translate3d(40px, 0px, 0)');
+    assert.ok(Number(el.style.opacity) < 1 && Number(el.style.opacity) > 0);
+    el.dispatch('pointerup', { clientX: 140, clientY: 22, pointerId: 1 });
+    assert.equal(el.classList.contains('is-dragging'), false);
+    assert.equal(el.style.transform, '');
+    assert.equal(el.style.opacity, '');
+    assert.equal(box.children.length, 1, 'short drag must not dismiss toast');
+
+    // Drag past horizontal threshold (+96px) dismisses toast cleanly.
+    el.dispatch('pointerdown', { clientX: 100, clientY: 20, pointerId: 2 });
+    tick(100);
+    el.dispatch('pointermove', { clientX: 196, clientY: 22, pointerId: 2 });
+    el.dispatch('pointerup', { clientX: 196, clientY: 22, pointerId: 2 });
+    tick(300);
+    assert.equal(box.children.length, 0, 'drag past threshold must dismiss toast');
+
+    // Drag upward past threshold (-48px) dismisses toast immediately when reduced motion is enabled.
+    const reduced = makeToastEnv({ reducedMotion: true });
+    reduced.app.get('toast')('已切換至亮色模式');
+    const el2 = reduced.box.children[0];
+    el2.dispatch('pointerdown', { clientX: 100, clientY: 80, pointerId: 3 });
+    reduced.tick(80);
+    el2.dispatch('pointermove', { clientX: 102, clientY: 32, pointerId: 3 });
+    el2.dispatch('pointerup', { clientX: 102, clientY: 32, pointerId: 3 });
+    assert.equal(reduced.box.children.length, 0, 'reduced-motion swipe dismiss should remove immediately');
+  });
+
+  test('new routine toast preserves active Undo toast and stacks at most 2 toasts', () => {
+    const { app: a, box } = makeToastEnv();
+    a.get('toast')('已刪除這筆紀錄', 'success', { label: '復原', run() {} });
+    assert.equal(box.children.length, 1);
+
+    // Sending a routine toast must NOT wipe out the Undo toast.
+    a.get('toast')('已切換至暗色模式');
+    assert.equal(box.children.length, 2);
+    assert.ok(box.children[0].querySelectorAll('button').some(b => b.textContent === '復原'), 'active Undo toast must stay first');
+    assert.equal(box.children[1].children.find(c => c.tagName === 'SPAN')?.textContent, '已切換至暗色模式');
+
+    // Sending another routine toast replaces only the previous routine toast (max 2 stacked).
+    a.get('toast')('已切換至亮色模式');
+    assert.equal(box.children.length, 2);
+    assert.ok(box.children[0].querySelectorAll('button').some(b => b.textContent === '復原'));
+    assert.equal(box.children[1].children.find(c => c.tagName === 'SPAN')?.textContent, '已切換至亮色模式');
+  });
+
+  test('mouseenter, focusin, and dragging pause auto-dismiss and resume with >= 1500ms grace', () => {
+    const { app: a, box, tick } = makeToastEnv();
+    const toastMs = a.get('CONFIG').ui.toastMs;
+
+    // 1. mouseenter / mouseleave
+    a.get('toast')('懸停測試');
+    const el1 = box.children[0];
+    tick(toastMs - 200);
+    el1.dispatch('mouseenter');
+    tick(5000);
+    assert.equal(box.children.length, 1, 'toast must stay alive while hovered');
+    el1.dispatch('mouseleave');
+    tick(1400);
+    assert.equal(box.children.length, 1, 'toast must keep at least 1500ms grace after mouseleave');
+    tick(400);
+    assert.equal(box.children.length, 0, 'toast should dismiss after grace expires');
+
+    // 2. focusin / focusout
+    a.get('toast')('焦點測試');
+    const el2 = box.children[0];
+    tick(toastMs - 100);
+    el2.dispatch('focusin');
+    tick(5000);
+    assert.equal(box.children.length, 1, 'toast must stay alive while focused');
+    el2.dispatch('focusout', { relatedTarget: null });
+    tick(1400);
+    assert.equal(box.children.length, 1, 'toast must keep at least 1500ms grace after focusout');
+    tick(400);
+    assert.equal(box.children.length, 0);
+
+    // 3. pointer drag cancel / short drag
+    a.get('toast')('拖曳暫停測試');
+    const el3 = box.children[0];
+    tick(toastMs - 150);
+    el3.dispatch('pointerdown', { clientX: 100, clientY: 20, pointerId: 4 });
+    tick(4000);
+    assert.equal(box.children.length, 1, 'toast must stay alive while dragging');
+    el3.dispatch('pointermove', { clientX: 120, clientY: 20, pointerId: 4 });
+    el3.dispatch('pointerup', { clientX: 120, clientY: 20, pointerId: 4 });
+    tick(1400);
+    assert.equal(box.children.length, 1, 'toast must keep at least 1500ms grace after drag release');
+    tick(400);
+    assert.equal(box.children.length, 0);
+  });
+
+  test('error toasts use role="alert", non-error use role="status", and close button has localized aria-label', () => {
+    const zh = makeToastEnv({ lang: 'zh' });
+    zh.app.get('toast')('一般訊息');
+    const okEl = zh.box.children[0];
+    assert.equal(okEl.getAttribute('role'), 'status');
+    const okClose = okEl.querySelectorAll('button').find(b => b.getAttribute('aria-label'));
+    assert.ok(okClose, 'status toast needs a keyboard-accessible close button');
+    assert.equal(okClose.type, 'button');
+    assert.equal(okClose.getAttribute('aria-label'), zh.app.get('I18N').zh.toastClose);
+
+    zh.app.get('toast')('發生錯誤', 'error');
+    const errEl = zh.box.children[0];
+    assert.equal(errEl.getAttribute('role'), 'alert');
+    const errClose = errEl.querySelectorAll('button').find(b => b.getAttribute('aria-label'));
+    assert.equal(errClose.getAttribute('aria-label'), zh.app.get('I18N').zh.toastClose);
+
+    const en = makeToastEnv({ lang: 'en' });
+    en.app.get('toast')('Saved');
+    const enClose = en.box.children[0].querySelectorAll('button').find(b => b.getAttribute('aria-label'));
+    assert.equal(enClose.getAttribute('aria-label'), en.app.get('I18N').en.toastClose);
+    assert.notEqual(zh.app.get('I18N').zh.toastClose, en.app.get('I18N').en.toastClose);
+  });
+
+  test('fast horizontal flick dismisses, pointercancel springs back, internal focusout stays paused, and CSS positions below header', () => {
+    const { app: a, box, tick } = makeToastEnv();
+    // Fast horizontal flick (< 72px distance, >= 0.45 px/ms velocity) dismisses toast.
+    a.get('toast')('快甩測試');
+    const el1 = box.children[0];
+    el1.dispatch('pointerdown', { clientX: 100, clientY: 20, pointerId: 10 });
+    tick(20);
+    el1.dispatch('pointermove', { clientX: 120, clientY: 20, pointerId: 10 }); // dx=20, dt=20 -> vx=1.0 px/ms
+    el1.dispatch('pointerup', { clientX: 120, clientY: 20, pointerId: 10 });
+    tick(300);
+    assert.equal(box.children.length, 0, 'fast horizontal flick should dismiss');
+
+    // pointercancel springs back without dismissing.
+    a.get('toast')('取消手勢測試');
+    const el2 = box.children[0];
+    el2.dispatch('pointerdown', { clientX: 100, clientY: 20, pointerId: 11 });
+    tick(100);
+    el2.dispatch('pointermove', { clientX: 200, clientY: 20, pointerId: 11 });
+    el2.dispatch('pointercancel', { clientX: 200, clientY: 20, pointerId: 11 });
+    assert.equal(el2.style.transform, '');
+    assert.equal(el2.style.opacity, '');
+    assert.equal(box.children.length, 1, 'pointercancel must not dismiss');
+
+    // Moving focus between Undo and Close buttons inside the same toast keeps countdown paused.
+    a.get('toast')('已刪除', 'success', { label: '復原', run() {} });
+    const el3 = box.children[0];
+    const [undoBtn, closeBtn] = el3.querySelectorAll('button');
+    el3.dispatch('focusin', { target: undoBtn });
+    el3.dispatch('focusout', { target: undoBtn, relatedTarget: closeBtn });
+    tick(10_000);
+    assert.equal(box.children.length, 1, 'focus moving inside toast must keep timer paused');
+
+    // Static positioning & touch-action verification.
+    const srcDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const html = fs.readFileSync(path.join(srcDir, 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(srcDir, 'css', 'app.css'), 'utf8');
+    const containerTag = html.match(/<div[\s\S]*?id="toastContainer"[\s\S]*?>/)?.[0] || '';
+    assert.doesNotMatch(containerTag, /\b(?:sm:)?top-[35]\b/, '#toastContainer must not use top-3/sm:top-5');
+    assert.match(css, /#toastContainer\s*\{[^}]*top:\s*calc\(env\(safe-area-inset-top\)\s*\+\s*4\.25rem\)/);
+    assert.match(css, /\.toast-item\s*\{[^}]*touch-action:\s*none/);
+  });
+});
+

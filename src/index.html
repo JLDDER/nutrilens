@@ -168,12 +168,11 @@
     <symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 17 14-14 4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></symbol>
   </svg>
 
-  <!-- One toast at a time, at the top: bottom toasts used to cover modal Save buttons -->
+  <!-- Toasts below the header / date bar (max 2 stacked: active action + latest notice); swipe or press × to dismiss -->
   <div
     id="toastContainer"
-    class="fixed top-3 inset-x-4 sm:inset-x-auto sm:right-5 sm:top-5 z-[60] flex flex-col
+    class="fixed inset-x-4 sm:inset-x-auto sm:right-5 z-[60] flex flex-col gap-2
            items-center sm:items-end pointer-events-none"
-    role="status"
     aria-live="polite"></div>
 
   <!-- Header: one row. Everything except the date lives in the ⋯ menu (phones have little room). -->

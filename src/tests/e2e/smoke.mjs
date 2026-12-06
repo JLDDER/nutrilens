@@ -231,6 +231,46 @@ it('no JavaScript errors on load in English and dark mode', async browser => {
   return page;
 });
 
+it('toast: sits below the header bar, mouse-drag > 90px dismisses it, and Undo tap restores deleted meal cleanly', async browser => {
+  const page = await freshPage(browser);
+  await page.goto(BASE);
+  await page.evaluate(() => {
+    const today = todayStr();
+    db.saveMeals([{ id: 'm-swipe-1', date: today, time: '12:00', name: '雞胸沙拉', cal: 420, p: 40, c: 30, f: 14, items: [] }]);
+    renderAll();
+  });
+
+  // 1. Toggle theme -> toast appears below the top header bar, then drag > 90px horizontally to dismiss.
+  await page.click('#menuBtn');
+  await page.click('[data-action="toggle-theme"]');
+  const toastLoc = page.locator('#toastContainer .toast-item').first();
+  await toastLoc.waitFor({ state: 'visible' });
+  const headerBox = await page.locator('header').boundingBox();
+  const toastBox = await toastLoc.boundingBox();
+  if (!headerBox || !toastBox || toastBox.y < headerBox.y + headerBox.height - 1) {
+    throw new Error(`toast overlapped header: toast.y=${toastBox?.y}, header.bottom=${headerBox ? headerBox.y + headerBox.height : 'none'}`);
+  }
+  const startX = toastBox.x + toastBox.width * 0.4, startY = toastBox.y + toastBox.height * 0.5;
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  await page.mouse.move(startX + 110, startY, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForFunction(() => document.querySelectorAll('#toastContainer .toast-item').length === 0, null, { timeout: 2000 });
+
+  // 2. Delete meal -> Undo toast appears; a routine toast does not wipe it out; clicking Undo restores the meal.
+  await page.click('[data-action="delete-meal"][data-id="m-swipe-1"]');
+  const undoToast = page.locator('#toastContainer .toast-item[data-toast-kind="action"]');
+  await undoToast.waitFor({ state: 'visible' });
+  await page.click('#menuBtn');
+  await page.click('[data-action="toggle-theme"]');
+  if (await page.locator('#toastContainer .toast-item').count() !== 2) {
+    throw new Error('expected active Undo toast + latest routine toast (2 stacked)');
+  }
+  await undoToast.locator('button', { hasText: '復原' }).click();
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('nutrilens_meals_v1') || '[]').some(m => m.id === 'm-swipe-1'), null, { timeout: 2000 });
+  return page;
+});
+
 const browser = await chromium.launch();
 let failed = 0;
 for (const t of tests) {

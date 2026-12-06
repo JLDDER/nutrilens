@@ -2479,26 +2479,221 @@ const state = {
 const liveJobs = new Map();
 
 /* ── 8. UI primitives ───────────────────────────────────────────────── */
-/** Shows a toast. `action` ({ label, run }) adds a button, e.g. Undo, and keeps the toast longer. */
+const TOAST_SWIPE = { lockPx: 8, dismissX: 72, dismissY: 36, flickV: 0.45, resumeMinMs: 1500, exitMs: 220 };
+const prefersReducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+const toastHandles = new WeakMap();
+
+/** Decides whether a completed toast drag should dismiss ('left' | 'right' | 'up') or spring back (null). Pure. */
+function evalToastSwipe({ dx = 0, dy = 0, vx = 0, vy = 0 } = {}) {
+  const horiz = dx <= -TOAST_SWIPE.dismissX || (vx <= -TOAST_SWIPE.flickV && dx <= 0)
+    ? 'left'
+    : (dx >= TOAST_SWIPE.dismissX || (vx >= TOAST_SWIPE.flickV && dx >= 0) ? 'right' : null);
+  const up = (dy <= -TOAST_SWIPE.dismissY || (vy <= -TOAST_SWIPE.flickV && dy <= 0)) ? 'up' : null;
+  if (horiz && up) return Math.abs(dx) >= Math.abs(dy) ? horiz : up;
+  return horiz || up;
+}
+
+/** Clears active toasts and their timers; `keepAction` preserves an active action/Undo toast. */
+function clearToasts({ keepAction = false } = {}) {
+  const box = $('#toastContainer'); if (!box) return;
+  for (const child of [...(box.children || [])]) {
+    if (keepAction && child.dataset?.toastKind === 'action' && !child.classList?.contains('is-closing')) continue;
+    const handle = toastHandles.get(child);
+    if (handle) handle.dispose();
+    else child.remove();
+  }
+}
+
+/** Shows a swipe-to-dismiss toast. `action` ({ label, run, sticky }) adds a button (e.g. Undo) preserved across routine toasts. */
 function toast(message, type = 'success', action = null) {
   const box = $('#toastContainer'); if (!box) return;
+  const isAction = !!action, isError = type === 'error', sticky = !!action?.sticky;
+  if (isAction) {
+    clearToasts();
+  } else {
+    clearToasts({ keepAction: true });
+    const kept = [...(box.children || [])];
+    while (kept.length > 1) {
+      const old = kept.shift();
+      const handle = toastHandles.get(old);
+      if (handle) handle.dispose();
+      else old.remove();
+    }
+  }
+
   const el = document.createElement('div');
-  el.className = `${type === 'error' ? 'bg-rose-600' : 'bg-slate-900 dark:bg-emerald-600'}
-    text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2
-    pointer-events-auto transition-opacity duration-300 max-w-md`;
-  el.innerHTML = icon(type === 'error' ? 'circle-alert' : 'circle-check');
+  el.className = `toast-item ${isError ? 'bg-rose-600' : 'bg-slate-900 dark:bg-emerald-600'}
+    text-white text-sm font-medium pl-4 pr-2.5 py-2.5 rounded-xl shadow-lg flex items-center gap-2
+    pointer-events-auto max-w-md touch-none cursor-grab active:cursor-grabbing select-none`;
+  el.dataset.toastKind = isAction ? 'action' : 'routine';
+  el.setAttribute('role', isError ? 'alert' : 'status');
+  el.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+  el.setAttribute('aria-atomic', 'true');
+  el.innerHTML = icon(isError ? 'circle-alert' : 'circle-check');
+
   const text = document.createElement('span');
+  text.className = 'min-w-0 break-words';
   text.textContent = message;                                  // textContent: messages may contain API text
   el.append(text);
+
+  let timer = null, exitTimer = null, startedAt = 0;
+  let remainingMs = sticky ? Infinity : (isAction ? CONFIG.ui.undoToastMs : CONFIG.ui.toastMs);
+  let hovered = false, focused = false, drag = null, closed = false;
+
+  const isPaused = () => hovered || focused || !!drag;
+  const eventTime = e => (typeof e?.timeStamp === 'number' && e.timeStamp > 0 ? e.timeStamp : Date.now());
+  const isInteractive = target => {
+    if (!target) return false;
+    if (typeof target.closest === 'function') return !!target.closest('button, a, input, [role="button"]');
+    for (let cur = target; cur; cur = cur.parentNode || null) {
+      const tag = String(cur.tagName || '').toUpperCase();
+      if (tag === 'BUTTON' || tag === 'A' || tag === 'INPUT') return true;
+    }
+    return false;
+  };
+
+  function dispose() {
+    if (closed) return;
+    closed = true;
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+    if (exitTimer !== null) { clearTimeout(exitTimer); exitTimer = null; }
+    el.remove();
+  }
+
+  function dismiss(dir = 'auto', lastDrag = null) {
+    if (closed) return;
+    closed = true;
+    if (timer !== null) { clearTimeout(timer); timer = null; }
+    el.classList.remove('is-dragging');
+    el.classList.add('is-closing');
+    if (prefersReducedMotion()) { el.remove(); return; }
+    const w = Math.max(el.offsetWidth || 240, 200);
+    if (dir === 'left') el.style.transform = `translate3d(${Math.min((lastDrag?.dx || 0) - 120, -w)}px, 0, 0)`;
+    else if (dir === 'right') el.style.transform = `translate3d(${Math.max((lastDrag?.dx || 0) + 120, w)}px, 0, 0)`;
+    else if (dir === 'up') el.style.transform = `translate3d(0, ${Math.min((lastDrag?.dy || 0) - 48, -96)}px, 0)`;
+    else el.style.transform = 'translate3d(0, -8px, 0)';
+    el.style.opacity = '0';
+    exitTimer = setTimeout(() => { exitTimer = null; el.remove(); }, TOAST_SWIPE.exitMs);
+  }
+
+  function pauseTimer() {
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+    remainingMs = Math.max(0, remainingMs - (Date.now() - startedAt));
+  }
+
+  function scheduleTimer(minGrace = 0) {
+    if (closed || sticky || isPaused() || timer !== null) return;
+    remainingMs = Math.max(remainingMs, minGrace);
+    startedAt = Date.now();
+    timer = setTimeout(() => { timer = null; dismiss('auto'); }, remainingMs);
+  }
+
   if (action) {
     const btn = document.createElement('button');
-    btn.type = 'button'; btn.textContent = action.label;
-    btn.className = 'ml-2 underline font-bold hover:opacity-80';
-    btn.addEventListener('click', () => { el.remove(); action.run(); }, { once: true });
+    btn.type = 'button';
+    btn.textContent = action.label;
+    btn.className = 'ml-1 px-2 py-1 min-h-[28px] rounded-lg underline font-bold text-white '
+      + 'hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 '
+      + 'shrink-0 cursor-pointer';
+    btn.addEventListener('click', () => { dispose(); action.run(); }, { once: true });
     el.append(btn);
   }
-  box.replaceChildren(el);                                      // a new message replaces the previous one
-  if (!action?.sticky) setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, action ? CONFIG.ui.undoToastMs : CONFIG.ui.toastMs);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.setAttribute('aria-label', t('toastClose'));
+  closeBtn.title = t('toastClose');
+  closeBtn.className = 'ml-0.5 -mr-0.5 w-7 h-7 shrink-0 inline-flex items-center justify-center rounded-full '
+    + 'text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 '
+    + 'transition-colors cursor-pointer';
+  closeBtn.innerHTML = icon('x');
+  closeBtn.addEventListener('click', () => dismiss('close'), { once: true });
+  el.append(closeBtn);
+
+  el.addEventListener('mouseenter', () => { hovered = true; pauseTimer(); });
+  el.addEventListener('mouseleave', () => { hovered = false; scheduleTimer(TOAST_SWIPE.resumeMinMs); });
+  el.addEventListener('focusin', () => { focused = true; pauseTimer(); });
+  el.addEventListener('focusout', e => {
+    if (e.relatedTarget && el.contains?.(e.relatedTarget)) return;
+    focused = false;
+    scheduleTimer(TOAST_SWIPE.resumeMinMs);
+  });
+
+  el.addEventListener('pointerdown', e => {
+    if (closed || drag) return;
+    if (typeof e.button === 'number' && e.button !== 0) return;
+    if (isInteractive(e.target)) return;
+    const now = eventTime(e);
+    const hasId = typeof e.pointerId === 'number';
+    drag = {
+      id: hasId ? e.pointerId : null, pointerType: e.pointerType || '',
+      startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, lastT: now,
+      dx: 0, dy: 0, vx: 0, vy: 0, hasV: false, axis: null, captured: false
+    };
+    pauseTimer();
+    if (hasId && typeof el.setPointerCapture === 'function') {
+      try { el.setPointerCapture(e.pointerId); drag.captured = true; } catch { /* synthetic or unsupported pointer */ }
+    }
+  });
+
+  el.addEventListener('pointermove', e => {
+    if (!drag || closed) return;
+    if (drag.id !== null && typeof e.pointerId === 'number' && e.pointerId !== drag.id) return;
+    const rawDx = e.clientX - drag.startX, rawDy = e.clientY - drag.startY;
+    if (!drag.axis) {
+      if (Math.hypot(rawDx, rawDy) < TOAST_SWIPE.lockPx) return;
+      drag.axis = Math.abs(rawDx) >= Math.abs(rawDy) ? 'x' : 'y';
+      el.classList.add('is-dragging');
+    }
+    const now = eventTime(e), dt = now - drag.lastT;
+    if (dt > 0) {
+      const ivx = (e.clientX - drag.lastX) / dt, ivy = (e.clientY - drag.lastY) / dt;
+      drag.vx = drag.hasV ? 0.7 * ivx + 0.3 * drag.vx : ivx;
+      drag.vy = drag.hasV ? 0.7 * ivy + 0.3 * drag.vy : ivy;
+      drag.hasV = true;
+      drag.lastX = e.clientX; drag.lastY = e.clientY; drag.lastT = now;
+    }
+    drag.dx = drag.axis === 'x' ? rawDx : 0;
+    drag.dy = drag.axis === 'y' ? (rawDy < 0 ? rawDy : Math.min(12, rawDy * 0.2)) : 0;
+    el.style.transform = `translate3d(${drag.dx}px, ${drag.dy}px, 0)`;
+    const progress = drag.axis === 'x'
+      ? Math.min(1, Math.abs(drag.dx) / (TOAST_SWIPE.dismissX * 1.6))
+      : Math.min(1, Math.max(0, -drag.dy) / (TOAST_SWIPE.dismissY * 1.8));
+    el.style.opacity = String(Math.max(0.2, 1 - progress * 0.75));
+  });
+
+  const endDrag = (e, cancelled) => {
+    if (!drag) return;
+    if (drag.id !== null && typeof e?.pointerId === 'number' && e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (d.captured && d.id !== null && typeof el.releasePointerCapture === 'function') {
+      try { el.releasePointerCapture(d.id); } catch { /* pointer already released */ }
+    }
+    el.classList.remove('is-dragging');
+    if (!cancelled && !closed && d.axis) {
+      const stale = eventTime(e) - d.lastT > 100;
+      const dir = evalToastSwipe({
+        dx: d.axis === 'x' ? d.dx : 0,
+        dy: d.axis === 'y' ? d.dy : 0,
+        vx: !stale && d.axis === 'x' ? d.vx : 0,
+        vy: !stale && d.axis === 'y' ? d.vy : 0
+      });
+      if (dir) { dismiss(dir, d); return; }
+    }
+    el.style.transform = '';
+    el.style.opacity = '';
+    if (d.pointerType === 'touch') hovered = false;             // prevent sticky synthesized hover on touch devices
+    scheduleTimer(TOAST_SWIPE.resumeMinMs);
+  };
+  el.addEventListener('pointerup', e => endDrag(e, false));
+  el.addEventListener('pointercancel', e => endDrag(e, true));
+
+  toastHandles.set(el, { dispose });
+  box.append(el);
+  scheduleTimer(0);
 }
 
 /**
@@ -2535,7 +2730,7 @@ const modal = {
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
   open(id, { keepToast = false } = {}) {
     modal.seq++;
-    if (!keepToast) $('#toastContainer')?.replaceChildren();       // a stale toast must not cover the dialog
+    if (!keepToast) clearToasts();                              // a stale toast must not cover the dialog
     modal.lastFocus = document.activeElement;
     const el = $('#' + id);
     if (!el.classList.contains('open')) { el.classList.add('open'); scrollLock.lock(); }
@@ -3532,7 +3727,7 @@ function dismissJob(id) { state.jobs = state.jobs.filter(j => j.id !== id); pers
  *  Unsaved edits of another result are only replaced after a second click. */
 function openJobResult(id, el) {
   const job = findJob(id); if (!job?.result) return;
-  $('#toastContainer')?.replaceChildren();
+  clearToasts({ keepAction: true });
   const current = state.analysis;
   if (current?.dirty && current.jobId !== id && el) return confirmTwice(el, 'discardEdits', () => openJobResult(id));
   const r = job.result;

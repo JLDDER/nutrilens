@@ -126,6 +126,16 @@ details[open] .chev { transform: rotate(180deg); }
 /* Photo viewer: a tap toggles 2x zoom; the scroller then pans the image */
 #photoImg.zoomed { max-width: none; max-height: none; width: 200%; cursor: zoom-out; }
 
+/* Toast stack: below the top header / date bar; card-level swipe physics without blocking page scroll */
+#toastContainer { top: calc(env(safe-area-inset-top) + 4.25rem); }
+.toast-item {
+  touch-action: none;
+  transition: transform 220ms cubic-bezier(.22, 1, .36, 1), opacity 220ms ease-out;
+  will-change: transform, opacity;
+}
+.toast-item.is-dragging { transition: none; }
+.toast-item.is-closing { pointer-events: none; }
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
