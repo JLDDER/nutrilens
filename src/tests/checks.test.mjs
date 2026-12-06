@@ -208,8 +208,11 @@ test('WCAG AA contrast: audited light/dark text color pairs and SHARE.faint >= 4
 });
 
 test('Task 10 markup & CSS contracts: analysis actions, dataModal 3 tabs, favForm labels, todayPanel/favoritesBar, today button, history content-visibility', () => {
-  // 1. Header quick-return "Today" button & #appMenu onboarding replay
+  // 1. Header quick-return "Today" button, compact 360px layout, & #appMenu onboarding replay
   assert.match(html, /<button\b[^>]*id="todayJumpBtn"[^>]*data-action="date-today"/, 'header must have #todayJumpBtn with data-action="date-today"');
+  const headerBlock = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
+  assert.match(headerBlock, /\bhidden\s+min-\[400px\]:flex\b/, 'decorative camera circle must hide below 400px so #todayJumpBtn fits at 360px');
+  assert.match(headerBlock, /\bpx-2\.5\s+sm:px-4\b/, 'header must use compact mobile horizontal padding');
   const appMenuBlock = html.match(/id="appMenu"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>\s*<\/header>/)?.[0] || '';
   assert.match(appMenuBlock, /data-action="ob-replay"/, '#appMenu must expose replay onboarding');
 

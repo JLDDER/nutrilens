@@ -383,17 +383,34 @@ it('daily UX flow: auto-open analysis, 0g round-trip, add/discard, dataModal 3 t
     throw new Error('dirty discard-analysis must require second click');
   }
   await page.click('[data-action="discard-analysis"]');
-  await page.waitForSelector('#analysisResultBox.hidden');
+  await page.waitForSelector('#analysisResultBox', { state: 'hidden' });
 
-  // 2. Date nav shows Today button + URL ?date=, Today button resets; history tab hides #favoritesBar + syncs ?tab=history.
+  // 2. Date nav shows Today button + URL ?date= with no header overflow or #menuBtn clipping at 360px/390px in zh/en.
   await page.click('[data-action="date-prev"]');
   await page.waitForSelector('#todayJumpBtn:not(.hidden)');
   await page.waitForSelector('#timelineDateNote:not(.hidden)');
   if (!page.url().includes('date=')) throw new Error(`expected date= in URL, got ${page.url()}`);
+  for (const [vw, vh] of [[360, 800], [390, 844]]) {
+    await page.setViewportSize({ width: vw, height: vh });
+    for (const l of ['zh', 'en']) {
+      await page.evaluate(code => applyLanguage(code), l);
+      const m = await page.evaluate(() => ({
+        w: window.innerWidth,
+        sw: document.documentElement.scrollWidth,
+        hsw: document.querySelector('header').scrollWidth,
+        todayLeft: document.getElementById('todayJumpBtn').getBoundingClientRect().left,
+        menuRight: document.getElementById('menuBtn').getBoundingClientRect().right
+      }));
+      if (m.sw > m.w || m.hsw > m.w || m.menuRight > m.w || m.todayLeft < 0) {
+        throw new Error(`header overflow at ${vw}x${vh} (${l}): ${JSON.stringify(m)}`);
+      }
+    }
+  }
+  await page.evaluate(() => applyLanguage('zh'));
   await page.click('#todayJumpBtn');
-  await page.waitForSelector('#todayJumpBtn.hidden');
+  await page.waitForSelector('#todayJumpBtn', { state: 'hidden' });
   await page.click('#tab-history');
-  await page.waitForSelector('#favoritesBar.hidden');
+  await page.waitForSelector('#favoritesBar', { state: 'hidden' });
   if (!page.url().includes('tab=history')) throw new Error(`expected tab=history in URL, got ${page.url()}`);
 
   // 3. #dataModal 3 tabs switch cleanly with keyboard and clicks; #favForm shows labels + optional C/F.
