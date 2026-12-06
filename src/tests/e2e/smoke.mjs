@@ -77,7 +77,8 @@ async function analyse(page, answer) {
   await page.waitForSelector('#resTableBody > [data-idx]');
   return calls;
 }
-const totals = page => page.evaluate(() => ['Cal', 'P', 'C', 'F'].map(k => Number(document.getElementById('resTotal' + k).textContent)));
+const totals = page => page.evaluate(() => ['Cal', 'P', 'C', 'F']
+  .map(k => Number(document.getElementById('resTotal' + k).textContent.replace(/,/g, ''))));
 
 const tests = [];
 const it = (name, fn) => tests.push({ name, fn });

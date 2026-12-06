@@ -63,14 +63,14 @@
                focus:ring-emerald-600/25 dark:focus:ring-emerald-400/30;
       }
       .btn {
-        @apply inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 min-h-[36px]
-               text-sm font-medium transition active:scale-95 disabled:opacity-60
+        @apply inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 min-h-[36px]
+               text-sm font-normal transition active:scale-95 disabled:opacity-60
                disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2
                focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
                dark:focus-visible:ring-offset-night-card;
       }
       .btn-primary {
-        @apply bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-white
+        @apply font-bold bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-white
                dark:text-slate-900;
       }
       .btn-outline {
@@ -82,9 +82,6 @@
         @apply bg-slate-100 dark:bg-night-panel hover:bg-slate-200
                dark:hover:bg-night-hover text-slate-700 dark:text-slate-200 border
                border-slate-200 dark:border-night-border;
-      }
-      .btn-danger {
-        @apply bg-rose-600 hover:bg-rose-700 text-white;
       }
       .icon-btn {
         @apply w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-full border
@@ -107,7 +104,7 @@
                dark:border-night-border my-auto space-y-4 max-h-[94vh] overflow-y-auto overscroll-contain;
       }
       .tab-btn {
-        @apply px-4 py-2 rounded-full text-sm font-medium text-slate-600
+        @apply px-4 py-2 rounded-full text-sm font-normal text-slate-600
                dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-panel
                transition focus-visible:outline-none focus-visible:ring-2
                focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
@@ -118,7 +115,7 @@
                dark:text-slate-900 dark:hover:bg-slate-100;
       }
       .range-btn {
-        @apply px-3 min-h-[40px] rounded-full text-sm font-medium text-slate-600
+        @apply px-3 min-h-[40px] rounded-full text-sm font-normal text-slate-600
                dark:text-night-muted hover:bg-slate-200/60 dark:hover:bg-night-hover
                transition focus-visible:outline-none focus-visible:ring-2
                focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
@@ -132,7 +129,7 @@
                dark:focus-visible:ring-offset-night-panel;
       }
       .range-btn[aria-pressed="true"] {
-        @apply font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-800
+        @apply font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800
                dark:text-emerald-300;
       }
     }
@@ -148,7 +145,7 @@
     href="#main"
     class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70]
            focus:px-4 focus:py-2 focus:rounded-xl focus:bg-slate-900 focus:text-white
-           dark:focus:bg-slate-100 dark:focus:text-slate-900 focus:text-sm focus:font-semibold
+           dark:focus:bg-slate-100 dark:focus:text-slate-900 focus:text-sm focus:font-bold
            focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-emerald-600
            dark:focus:ring-emerald-400"
     data-i18n="skipToMain"></a>
@@ -161,12 +158,10 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.8-9.8M16 7l3 3M14 9l2 2"/></symbol>
     <symbol id="i-loader" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.2-8.6"/></symbol>
-    <symbol id="i-brain" viewBox="0 0 24 24"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 5 1V5a3 3 0 0 0-2-1z"/><path d="M15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-5 1V5a3 3 0 0 1 2-1z"/></symbol>
     <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
     <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
     <symbol id="i-scale" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10a4 4 0 0 1 8 0"/><path d="m12 10 2-2"/></symbol>
-    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M12 3l1.8 4.7 4.7 1.8-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></symbol>
-    <symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7a3 3 0 0 0 3 3v10M9 2v7a3 3 0 0 1-3 3M6 2v6"/><path d="M19 2c-2.5 1.5-4 4-4 7 0 2 1 3 3 3v10"/></symbol>
+    <symbol id="i-plate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5" stroke-opacity=".55"/></symbol>
     <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h16M4 16h16"/><circle cx="9" cy="8" r="2"/><circle cx="15" cy="16" r="2"/></symbol>
     <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15 15 0 0 1 4 10 15 15 0 0 1-4 10 15 15 0 0 1-4-10 15 15 0 0 1 4-10z"/></symbol>
@@ -174,7 +169,6 @@
     <symbol id="i-file-csv" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
-    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/></symbol>
     <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></symbol>
     <symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
     <symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
@@ -182,10 +176,8 @@
     <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
     <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
-    <symbol id="i-chart-pie" viewBox="0 0 24 24"><path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></symbol>
     <symbol id="i-chart-line" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 5-6"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></symbol>
-    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15-6.7L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15 6.7L21 16"/><path d="M16 16h5v5"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/></symbol>
     <symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 17 14-14 4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></symbol>
@@ -206,14 +198,18 @@
     class="bg-slate-50/90 dark:bg-night-base/90 backdrop-blur-md relative sm:sticky sm:top-0 z-30
            pt-[env(safe-area-inset-top)]">
     <div class="max-w-5xl mx-auto px-2.5 sm:px-4 py-2.5 flex items-center justify-between gap-1 sm:gap-2">
-      <div class="flex items-center gap-2 min-w-0">
+      <div class="flex items-center gap-2.5 min-w-0">
         <div
           class="hidden min-[400px]:flex w-9 h-9 rounded-full bg-emerald-600 dark:bg-emerald-500 items-center
-                 justify-center text-white shrink-0"
+                 justify-center shrink-0"
           aria-hidden="true">
-          <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+          <svg viewBox="0 0 36 36" class="w-9 h-9" aria-hidden="true">
+            <circle cx="18" cy="18" r="11.5" fill="#EDF1EE"/>
+            <circle cx="18" cy="18" r="8.2" fill="#FFFFFF" stroke="#B3D2C4" stroke-width="1.2"/>
+            <circle cx="18" cy="18" r="2.2" fill="#3F6E5E"/>
+          </svg>
         </div>
-        <h1 class="sr-only min-[440px]:not-sr-only min-[440px]:truncate font-bold text-base sm:text-lg leading-tight">
+        <h1 class="sr-only min-[440px]:not-sr-only min-[440px]:truncate font-bold text-lg sm:text-xl leading-tight text-balance">
           <span translate="no">NutriLens AI</span> <span data-i18n="appTitleSub"></span>
         </h1>
       </div>
@@ -222,7 +218,7 @@
           type="button"
           id="todayJumpBtn"
           data-action="date-today"
-          class="hidden btn text-xs font-semibold px-2.5 py-1.5 min-h-[40px] sm:min-h-[36px]
+          class="hidden btn text-xs font-bold px-2.5 py-1.5 min-h-[40px] sm:min-h-[36px]
                  border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/60
                  hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-800 dark:text-amber-300
                  dark:focus-visible:ring-offset-night-base whitespace-nowrap shrink-0"
@@ -244,7 +240,7 @@
             type="date"
             id="selectedDate"
             data-i18n-aria-label="mealDateLabel"
-            class="bg-transparent font-medium text-base sm:text-sm min-h-[40px] min-w-0 px-0.5 sm:px-1 focus:outline-none cursor-pointer w-[8.25rem] sm:w-auto" />
+            class="bg-transparent font-normal text-base sm:text-sm min-h-[40px] min-w-0 px-0.5 sm:px-1 focus:outline-none cursor-pointer w-[8.25rem] sm:w-auto" />
           <button
             type="button"
             data-action="date-next"
@@ -274,31 +270,31 @@
                    dark:border-night-border rounded-xl shadow-xl py-1.5 z-40"
             role="menu">
             <button type="button" role="menuitem" data-action="open-modal" data-modal="goalModal" class="menu-item">
-              <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-sliders"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-sliders"/></svg>
               <span data-i18n="btnGoal"></span>
             </button>
             <button type="button" role="menuitem" data-action="open-modal" data-modal="dataModal" class="menu-item">
-              <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-star"/></svg>
               <span data-i18n="btnDataManage"></span>
             </button>
             <button type="button" role="menuitem" data-action="open-modal" data-modal="apiModal" class="menu-item">
-              <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-key"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-key"/></svg>
               <span data-i18n="menuApiKey"></span>
               <span id="apiStatusText" class="ml-auto text-xs"></span>
             </button>
             <button type="button" role="menuitem" data-action="ob-replay" class="menu-item">
-              <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
               <span data-i18n="replayOnboarding"></span>
             </button>
             <div class="my-1 border-t border-slate-100 dark:border-night-border"></div>
             <button type="button" role="menuitem" data-action="toggle-lang" class="menu-item">
-              <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-globe"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-globe"/></svg>
               <span data-i18n="langSwitch"></span>
               <span id="langBtnText" class="ml-auto text-xs font-bold"></span>
             </button>
             <button type="button" role="menuitem" data-action="toggle-theme" class="menu-item">
-              <svg class="icon" id="themeIcon" aria-hidden="true"><use href="#i-moon"/></svg>
-              <span data-i18n="themeSwitch"></span>
+              <svg class="icon text-slate-500 dark:text-night-muted" id="themeIcon" aria-hidden="true"><use href="#i-moon"/></svg>
+              <span id="themeLabel" data-i18n="themeSwitch"></span>
             </button>
           </div>
         </div>
@@ -315,9 +311,9 @@
     <!-- Daily overview -->
     <section class="card" aria-labelledby="dashboardTitle">
       <div class="flex items-center justify-between gap-2 mb-4">
-        <h2 class="font-bold text-base" id="dashboardTitle"></h2>
+        <h2 class="font-bold text-xl leading-snug text-balance" id="dashboardTitle"></h2>
         <div class="flex items-center gap-1.5">
-          <span id="calorieStatusBadge" class="text-xs font-semibold px-2.5 py-1 rounded-full border"></span>
+          <span id="calorieStatusBadge" class="text-xs font-bold px-2.5 py-1 rounded-full border"></span>
           <button
             type="button"
             data-action="share-day"
@@ -337,12 +333,12 @@
           </div>
           <div class="text-5xl sm:text-6xl font-bold leading-none mt-1 mono" id="remainCalDisplay"></div>
           <div class="h-3 mt-3 rounded-full bg-slate-200 dark:bg-night-track overflow-hidden" aria-hidden="true">
-            <div id="calBar" class="h-full rounded-full bg-slate-900 dark:bg-slate-100 transition-all duration-500" style="width:0%"></div>
+            <div id="calBar" class="w-full h-full rounded-full bg-slate-900 dark:bg-slate-100 origin-left transition-[transform,background-color] duration-500" style="transform:scaleX(0)"></div>
           </div>
           <div class="flex items-center justify-between gap-2 mt-2">
             <div class="text-sm text-slate-500 dark:text-slate-400" id="mealCountDisplay"></div>
             <button type="button" id="suggestBtn" data-action="open-suggest" class="btn btn-outline text-sm whitespace-nowrap">
-              <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-sparkles"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-plate"/></svg>
               <span data-i18n="suggestBtn"></span>
             </button>
           </div>
@@ -354,7 +350,7 @@
     <!-- Log a meal: photo → AI analysis → editable result -->
     <section class="card" aria-labelledby="uploadTitle">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h2 id="uploadTitle" class="font-bold text-base" data-i18n="uploadSecTitle"></h2>
+        <h2 id="uploadTitle" class="font-bold text-xl leading-snug text-balance" data-i18n="uploadSecTitle"></h2>
         <label class="flex items-center gap-2 text-xs">
           <span class="text-slate-500" data-i18n="mealTimeLabel"></span>
           <input type="time" id="mealTimeInput" class="field py-1" />
@@ -381,7 +377,7 @@
             type="checkbox"
             id="hasNutritionLabel"
             class="w-4 h-4 shrink-0 rounded accent-emerald-600 dark:accent-emerald-400 cursor-pointer" />
-          <span class="text-sm font-medium text-slate-700 dark:text-slate-200" data-i18n="hasNutritionLabel"></span>
+          <span class="text-sm text-slate-700 dark:text-slate-200" data-i18n="hasNutritionLabel"></span>
         </label>
       </div>
 
@@ -396,36 +392,35 @@
           type="button"
           id="analyzeBtn"
           data-action="analyze"
-          class="btn btn-primary px-6 py-3 rounded-xl font-semibold text-base sm:text-sm">
-          <svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg>
+          class="btn btn-primary px-6 py-3 text-base sm:text-sm">
+          <svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>
           <span data-i18n="btnAnalyze"></span>
         </button>
       </div>
 
-      <!-- Analysis queue: one card per job (running / done / failed) -->
+      <!-- Analysis queue: one row per job (running / done / failed) -->
       <div id="jobsPanel" class="mt-3 space-y-2" aria-live="polite"></div>
 
       <div
         id="analysisResultBox"
-        class="hidden mt-5 bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/80
-               dark:border-emerald-800/50 rounded-2xl p-4 sm:p-5 space-y-4">
+        class="hidden mt-5 pt-5 border-t border-slate-200 dark:border-night-border space-y-4">
         <div
           id="firstResultHint"
-          class="hidden panel bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800/60 p-3
+          class="hidden bg-sky-50 dark:bg-sky-950/40 rounded-lg px-3 py-2.5
                  text-sm text-sky-900 dark:text-sky-200 flex items-start justify-between gap-3">
-          <span data-i18n="firstResultHint"></span>
+          <span class="text-pretty" data-i18n="firstResultHint"></span>
           <button
             type="button"
             data-action="dismiss-hint"
-            class="font-semibold underline shrink-0 min-h-[36px] inline-flex items-center px-1.5 rounded
+            class="font-bold underline shrink-0 min-h-[36px] inline-flex items-center px-1.5 rounded
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
                    dark:focus-visible:ring-emerald-400"
             data-i18n="gotIt"></button>
         </div>
         <div>
           <span
-            class="text-xs font-semibold text-emerald-800 dark:text-emerald-300 bg-emerald-200/70
-                   dark:bg-emerald-900/60 px-2.5 py-0.5 rounded-full"
+            class="text-xs font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100
+                   dark:bg-emerald-950/70 px-2.5 py-0.5 rounded-full"
             id="resBadge"></span>
           <input
             type="text"
@@ -438,11 +433,11 @@
 
         <!-- Portion eaten: quick choices; the slider is for fine-tuning -->
         <div class="space-y-2">
-          <div class="flex items-center justify-between text-sm font-semibold">
+          <div class="flex items-center justify-between text-sm font-bold">
             <span data-i18n="portionLabel"></span>
             <strong id="portionPctText" class="text-emerald-700 dark:text-emerald-400 mono">100%</strong>
           </div>
-          <p class="text-xs text-slate-500 -mt-1" data-i18n="portionHint"></p>
+          <p class="text-xs text-slate-500 -mt-1 text-pretty" data-i18n="portionHint"></p>
           <div class="grid grid-cols-4 gap-2" role="group" id="portionButtons" data-i18n-aria-label="portionLabel">
             <button type="button" data-action="portion" data-pct="25" class="btn btn-soft py-2">¼</button>
             <button type="button" data-action="portion" data-pct="50" class="btn btn-soft py-2">½</button>
@@ -471,8 +466,8 @@
           </details>
         </div>
 
-        <!-- One card per food item: name, then grams / kcal / P / C / F (same layout as the meal editor) -->
-        <div id="resTableBody" class="space-y-2"></div>
+        <!-- One row per food item: name, then grams / kcal / P / C / F (same layout as the meal editor) -->
+        <div id="resTableBody" class="divide-y divide-slate-100 dark:divide-night-border"></div>
         <div class="flex flex-wrap items-center justify-between gap-2">
           <button type="button" data-action="add-analysis-item" class="btn btn-soft text-xs">
             <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
@@ -493,8 +488,8 @@
             <span
               class="text-emerald-700 dark:text-emerald-400 font-bold text-xl mono"
               id="resTotalCal">0</span> <span class="text-sm font-bold text-slate-500">kcal</span>
-            <div class="text-xs text-slate-500 mono">P <b id="resTotalP">0</b>g · C <b id="resTotalC">0</b>g ·
-              F <b id="resTotalF">0</b>g</div>
+            <div class="text-sm text-slate-500 mono">P <b id="resTotalP">0</b> g · C <b id="resTotalC">0</b> g ·
+              F <b id="resTotalF">0</b> g</div>
             <div id="resRange" class="hidden text-xs text-slate-500"></div>
             <div id="resFatLedger" class="hidden text-xs text-slate-500 mt-1 space-y-0.5">
               <div id="resFatLedgerLine"></div>
@@ -505,20 +500,18 @@
           <button
             type="button"
             data-action="save-meal"
-            class="btn btn-primary font-semibold px-5 py-3 rounded-xl w-full sm:w-auto text-base sm:text-sm">
+            class="btn btn-primary px-5 py-3 w-full sm:w-auto text-base sm:text-sm">
             <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
             <span data-i18n="btnSaveMeal"></span>
           </button>
         </div>
 
-        <details
-          class="text-sm bg-white dark:bg-night-panel p-3 rounded-xl border border-slate-200/80
-                 dark:border-night-border">
-          <summary class="font-semibold text-emerald-800 dark:text-emerald-400 flex items-center justify-between">
+        <details class="text-sm border-t border-slate-100 dark:border-night-border pt-3">
+          <summary class="font-bold text-emerald-800 dark:text-emerald-400 flex items-center justify-between">
             <span data-i18n="reasoningTitle"></span>
             <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
           </summary>
-          <p id="resReasoning" class="mt-2 text-slate-600 dark:text-slate-300 leading-relaxed"></p>
+          <p id="resReasoning" class="mt-2 text-slate-600 dark:text-slate-300 leading-relaxed text-pretty"></p>
           <p id="resMeta" class="mt-2 text-xs text-slate-400 mono"></p>
         </details>
       </div>
@@ -556,13 +549,13 @@
         <div
           id="timelineDateNote"
           class="hidden mb-3 px-3 py-2 rounded-xl border border-amber-200/80 dark:border-amber-800/60
-                 bg-amber-50/80 dark:bg-amber-950/40 text-xs font-medium text-amber-900 dark:text-amber-200
+                 bg-amber-50/80 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200
                  flex items-center justify-between gap-2">
           <span id="timelineDateText"></span>
           <button
             type="button"
             data-action="date-today"
-            class="font-semibold underline shrink-0 min-h-[36px] inline-flex items-center px-1.5 rounded
+            class="font-bold underline shrink-0 min-h-[36px] inline-flex items-center px-1.5 rounded
                    text-amber-800 dark:text-amber-300 focus-visible:outline-none focus-visible:ring-2
                    focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n="btnBackToday"></button>
@@ -570,16 +563,16 @@
 
         <div id="favoritesBar" class="mb-4">
           <div class="text-sm text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-1.5">
-            <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
+            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-star"/></svg>
             <span data-i18n="favTitle"></span>
           </div>
           <div id="favoritesList" class="flex flex-wrap gap-2"></div>
         </div>
 
-        <div id="timeline" class="space-y-3"></div>
+        <div id="timeline" class="divide-y divide-slate-100 dark:divide-night-border"></div>
       </div>
       <div id="historyWrap" class="hidden" role="tabpanel" aria-labelledby="tab-history">
-        <div id="historyBody" class="space-y-2"></div>
+        <div id="historyBody" class="divide-y divide-slate-100 dark:divide-night-border"></div>
       </div>
     </section>
 
@@ -587,11 +580,11 @@
     <section class="card" aria-labelledby="weightTitle">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
         <div>
-          <h2 id="weightTitle" class="font-bold text-base" data-i18n="weightSecTitle"></h2>
-          <p class="text-sm text-slate-500 mt-0.5" data-i18n="weightSecDesc"></p>
+          <h2 id="weightTitle" class="font-bold text-xl leading-snug text-balance" data-i18n="weightSecTitle"></h2>
+          <p id="weightSecDesc" class="text-sm text-slate-500 mt-0.5 text-balance" data-i18n="weightSecDesc"></p>
         </div>
         <form id="weightForm" class="flex items-center gap-2" novalidate>
-          <label for="dailyWeightInput" class="text-sm"><span id="weightDateLabel" class="font-semibold"></span></label>
+          <label for="dailyWeightInput" class="text-sm"><span id="weightDateLabel" class="font-bold"></span></label>
           <button
             type="button"
             id="weightDeleteBtn"
@@ -615,9 +608,12 @@
           </button>
         </form>
       </div>
-      <p id="weightError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-300 -mt-2 mb-3" role="alert"></p>
-      <div class="grid grid-cols-2 gap-3 mb-4" id="weightStats"></div>
-      <div class="panel p-4">
+      <p id="weightError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300 -mt-2 mb-3" role="alert"></p>
+      <div
+        class="grid grid-cols-2 divide-x divide-slate-200/80 dark:divide-night-border
+               border-y border-slate-100 dark:border-night-border py-3 mb-4"
+        id="weightStats"></div>
+      <div class="pt-1">
         <div class="flex flex-wrap items-center justify-end gap-1 mb-2" role="group" data-i18n-aria-label="weightRangeLabel">
           <button
             type="button"
@@ -649,7 +645,7 @@
       <div class="flex items-center justify-between gap-4">
         <h3 id="goalModalTitle" tabindex="-1" class="text-xl font-bold tracking-tight focus:outline-none" data-i18n="calcTitle"></h3>
         <div class="flex items-center gap-2 shrink-0">
-          <button type="button" data-action="calc-reset" class="btn btn-soft text-xs rounded-full">
+          <button type="button" data-action="calc-reset" class="btn btn-soft text-xs">
             <svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
             <span data-i18n="btnResetCalc"></span>
           </button>
@@ -663,7 +659,7 @@
 
       <div class="panel p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="text-sm font-semibold" data-i18n="calcBodyMetrics"></div>
+          <div class="text-sm font-bold" data-i18n="calcBodyMetrics"></div>
           <div
             class="inline-flex bg-white dark:bg-night-panel p-0.5 rounded-full border border-slate-200
                    dark:border-night-border text-sm"
@@ -671,7 +667,7 @@
             data-i18n-aria-label="obGender">
             <button
               type="button"
-              class="px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full font-medium transition
+              class="px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full font-normal transition
                      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
                      dark:focus-visible:ring-emerald-400"
               data-action="calc-gender"
@@ -679,7 +675,7 @@
               data-i18n="genderMale"></button>
             <button
               type="button"
-              class="px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full font-medium transition
+              class="px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full font-normal transition
                      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
                      dark:focus-visible:ring-emerald-400"
               data-action="calc-gender"
@@ -691,24 +687,24 @@
       </div>
 
       <div class="panel p-4 space-y-4">
-        <div class="text-sm font-semibold" data-i18n="calcStrategyTitle"></div>
+        <div class="text-sm font-bold" data-i18n="calcStrategyTitle"></div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3" id="calcStrategy"></div>
-        <p id="calcBmrWarn" class="hidden text-sm font-medium text-amber-700 dark:text-amber-400" role="alert"></p>
+        <p id="calcBmrWarn" class="hidden text-sm font-bold text-amber-700 dark:text-amber-400" role="alert"></p>
         <p
           id="calcWarn"
-          class="hidden text-sm font-medium text-amber-700 dark:text-amber-400"
+          class="hidden text-sm font-bold text-amber-700 dark:text-amber-400"
           role="alert"
           data-i18n="calcOverWarn"></p>
         <p
           id="calcLowCarbWarn"
-          class="hidden text-sm font-medium text-amber-700 dark:text-amber-400"
+          class="hidden text-sm font-bold text-amber-700 dark:text-amber-400"
           data-i18n="calcLowCarbWarn"></p>
       </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="calcDisclaimer"></p>
+      <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcDisclaimer"></p>
 
       <!-- Explanations stay one tap away instead of filling the screen -->
       <details id="macroExplainer" class="panel p-3 text-sm leading-relaxed">
-        <summary class="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
+        <summary class="font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
           <span data-i18n="macroWhatTitle"></span>
           <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>
@@ -717,11 +713,11 @@
           <p><b class="text-rose-600 dark:text-rose-300" data-i18n="macroProteinShort"></b><span data-i18n="macroWhyProtein"></span></p>
           <p><b class="text-sky-600 dark:text-sky-300" data-i18n="macroFatShort"></b><span data-i18n="macroWhyFat"></span></p>
           <p><b class="text-amber-700 dark:text-amber-400" data-i18n="macroCarbsShort"></b><span data-i18n="macroWhyCarbs"></span></p>
-          <p class="font-medium" data-i18n="macroOrder"></p>
+          <p class="font-bold" data-i18n="macroOrder"></p>
         </div>
       </details>
       <details id="calcHow" class="panel p-3 text-sm">
-        <summary class="font-semibold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
+        <summary class="font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
           <span data-i18n="calcHowTitle"></span>
           <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>
@@ -729,11 +725,11 @@
           <div class="grid grid-cols-2 gap-2 text-center">
             <div class="bg-white dark:bg-night-card rounded-lg p-2">
               <div class="text-xs text-slate-500" data-i18n="calcBmrLabel"></div>
-              <div class="font-semibold mono"><span id="calc-bmr">0</span> kcal</div>
+              <div class="font-bold mono"><span id="calc-bmr">0</span> kcal</div>
             </div>
             <div class="bg-white dark:bg-night-card rounded-lg p-2">
               <div class="text-xs text-slate-500" data-i18n="calcTdeeLabel"></div>
-              <div class="font-semibold mono"><span id="calc-tdee">0</span> kcal</div>
+              <div class="font-bold mono"><span id="calc-tdee">0</span> kcal</div>
             </div>
           </div>
           <!-- Step-by-step: how the target calories become grams of protein, fat and carbs -->
@@ -751,7 +747,7 @@
           checked
           class="accent-emerald-600 w-4 h-4" /><span data-i18n="syncWeightCheck"></span>
       </label>
-      <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="goalFromToday"></p>
+      <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="goalFromToday"></p>
 
       <!-- Sticky result bar -->
       <div
@@ -761,9 +757,9 @@
         <div class="min-w-0">
           <div class="text-xs text-slate-500" data-i18n="calcTargetLabel"></div>
           <div class="font-bold text-lg leading-tight"><span id="calc-target" class="mono">0</span>
-            <span class="text-sm font-medium text-slate-500">kcal</span><span
+            <span class="text-sm font-normal text-slate-500">kcal</span><span
               id="calc-bmr-flag"
-              class="hidden ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded-full bg-amber-100
+              class="hidden ml-1.5 text-xs font-bold px-1.5 py-0.5 rounded-full bg-amber-100
                      text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
               data-i18n="belowBmrShort"></span></div>
           <div class="text-xs mono text-slate-600 dark:text-slate-300">P <span id="calc-p-g"></span> · C
@@ -774,7 +770,7 @@
           <button
             type="button"
             data-action="save-goals"
-            class="btn btn-primary font-bold px-5"
+            class="btn btn-primary px-5"
             data-i18n="btnApplyGoal"></button>
         </div>
       </div>
@@ -834,10 +830,10 @@
 
       <!-- Tab 1: Usual meals & scale references -->
       <div id="dataPanel-favs" class="space-y-4" role="tabpanel" aria-labelledby="dataTab-favs">
-        <div class="panel p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between text-sm font-semibold">
+        <div class="panel p-4 space-y-2.5">
+          <div class="flex items-center justify-between text-sm font-bold">
             <span class="flex items-center gap-1.5">
-              <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-star"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-star"/></svg>
               <span data-i18n="favManageTitle"></span>
             </span>
             <button type="button" data-action="toggle-fav-form" class="btn btn-primary text-xs px-3 py-1.5">
@@ -850,7 +846,7 @@
             class="hidden space-y-2.5 text-sm bg-white dark:bg-night-card p-3
                    rounded-xl border border-emerald-200 dark:border-emerald-800/60">
             <div class="flex flex-col gap-1">
-              <label for="newFavName" class="text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="favNamePh"></label>
+              <label for="newFavName" class="text-xs font-bold text-slate-600 dark:text-slate-300" data-i18n="favNamePh"></label>
               <input
                 type="text"
                 id="newFavName"
@@ -861,7 +857,7 @@
             </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div class="flex flex-col gap-1">
-                <label for="newFavCal" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favCalTitle"></label>
+                <label for="newFavCal" class="text-xs text-slate-600 dark:text-slate-300" data-i18n="favCalTitle"></label>
                 <input
                   type="text"
                   inputmode="decimal"
@@ -871,7 +867,7 @@
                   class="field w-full py-1.5 mono" />
               </div>
               <div class="flex flex-col gap-1">
-                <label for="newFavP" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favProteinTitle"></label>
+                <label for="newFavP" class="text-xs text-slate-600 dark:text-slate-300" data-i18n="favProteinTitle"></label>
                 <input
                   type="text"
                   inputmode="decimal"
@@ -881,7 +877,7 @@
                   class="field w-full py-1.5 mono" />
               </div>
               <div class="flex flex-col gap-1">
-                <label for="newFavC" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favCarbsTitle"></label>
+                <label for="newFavC" class="text-xs text-slate-600 dark:text-slate-300" data-i18n="favCarbsTitle"></label>
                 <input
                   type="text"
                   inputmode="decimal"
@@ -892,7 +888,7 @@
                   class="field w-full py-1.5 mono" />
               </div>
               <div class="flex flex-col gap-1">
-                <label for="newFavF" class="text-xs font-medium text-slate-600 dark:text-slate-300" data-i18n="favFatTitle"></label>
+                <label for="newFavF" class="text-xs text-slate-600 dark:text-slate-300" data-i18n="favFatTitle"></label>
                 <input
                   type="text"
                   inputmode="decimal"
@@ -911,12 +907,12 @@
         </div>
 
         <!-- Scale references: measured once, ticked under the photos (js: renderRefManage) -->
-        <div id="refPanel" class="panel p-3.5 space-y-2 scroll-mt-4">
-          <div class="text-sm font-semibold flex items-center gap-1.5">
-            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-ruler"/></svg>
+        <div id="refPanel" class="panel p-4 space-y-2 scroll-mt-4">
+          <div class="text-sm font-bold flex items-center gap-1.5">
+            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-ruler"/></svg>
             <span data-i18n="refTitle"></span>
           </div>
-          <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="refHint"></p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="refHint"></p>
           <div id="refList" class="space-y-1.5"></div>
           <form id="refForm" class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-1.5 text-sm" novalidate>
             <input
@@ -937,7 +933,7 @@
               class="field py-1.5 min-w-0" />
             <button type="submit" class="btn btn-primary px-3 py-1.5" data-i18n="refAdd"></button>
           </form>
-          <p id="refError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-300" role="alert"></p>
+          <p id="refError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300" role="alert"></p>
           <div id="refPresets" class="flex flex-wrap gap-1.5"></div>
         </div>
       </div>
@@ -945,21 +941,21 @@
       <!-- Tab 2: Backup, export & meal photos -->
       <div id="dataPanel-backup" class="hidden space-y-4" role="tabpanel" aria-labelledby="dataTab-backup">
         <div class="space-y-2">
-          <div class="text-sm font-semibold" data-i18n="backupTitle"></div>
+          <div class="text-sm font-bold" data-i18n="backupTitle"></div>
           <div class="grid grid-cols-3 gap-2">
             <button type="button" data-action="export-json" class="btn btn-soft text-xs py-2.5 flex-col">
-              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-download"/></svg>
               <span data-i18n="btnBackupJSON"></span>
             </button>
             <label
               class="relative btn btn-soft text-xs py-2.5 flex-col cursor-pointer focus-within:ring-2
                      focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
-              <svg class="icon text-sky-500 dark:text-sky-400" aria-hidden="true"><use href="#i-file-up"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-file-up"/></svg>
               <span data-i18n="btnImportJSON"></span>
               <input type="file" id="importFile" accept=".json,application/json" class="sr-only" />
             </label>
             <button type="button" data-action="export-csv" class="btn btn-soft text-xs py-2.5 flex-col">
-              <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-file-csv"/></svg>
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-file-csv"/></svg>
               <span data-i18n="btnExportCSV"></span>
             </button>
           </div>
@@ -967,9 +963,9 @@
           <p id="cloudStatus" class="hidden text-xs text-slate-500 dark:text-slate-400"></p>
         </div>
 
-        <div class="panel p-3.5 space-y-2 text-sm">
-          <label for="photoRetention" class="font-semibold flex items-center gap-1.5">
-            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-camera"/></svg>
+        <div class="panel p-4 space-y-2 text-sm">
+          <label for="photoRetention" class="font-bold flex items-center gap-1.5">
+            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-camera"/></svg>
             <span data-i18n="photoSettingsTitle"></span>
           </label>
           <select
@@ -983,15 +979,15 @@
             class="hidden text-xs text-amber-700 dark:text-amber-400"
             data-i18n="photoForeverWarn"></p>
           <p id="photoUsage" class="text-xs text-slate-500"></p>
-          <p class="text-xs text-slate-400" data-i18n="photoSafariHint"></p>
+          <p class="text-xs text-slate-400 text-pretty" data-i18n="photoSafariHint"></p>
         </div>
       </div>
 
       <!-- Tab 3: Advanced tools, diagnostics, demo data & destructive reset -->
       <div id="dataPanel-advanced" class="hidden space-y-3" role="tabpanel" aria-labelledby="dataTab-advanced">
-        <div class="panel p-3.5 space-y-2.5 text-sm">
-          <div class="font-semibold" data-i18n="advancedTitle"></div>
-          <p class="text-xs text-slate-500" data-i18n="diagDesc"></p>
+        <div class="panel p-4 space-y-2.5 text-sm">
+          <div class="font-bold" data-i18n="advancedTitle"></div>
+          <p class="text-xs text-slate-500 text-pretty" data-i18n="diagDesc"></p>
           <div class="grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -1003,11 +999,11 @@
               class="btn btn-soft text-xs py-2"><span data-i18n="btnClearLog"></span></button>
           </div>
           <button type="button" data-action="open-validation" class="btn btn-soft text-xs py-2 w-full">
-            <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-scale"/></svg>
+            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-scale"/></svg>
             <span data-i18n="valOpen"></span>
           </button>
           <button type="button" data-action="restore-demo" class="btn btn-soft text-xs py-2 w-full">
-            <svg class="icon text-emerald-500 dark:text-emerald-400" aria-hidden="true"><use href="#i-sparkles"/></svg>
+            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
             <span data-i18n="btnRestoreDemo"></span>
           </button>
         </div>
@@ -1036,7 +1032,7 @@
     <div class="modal-panel max-w-md">
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-night-border pb-3">
         <h3 id="apiModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
-          <svg class="icon text-amber-500 dark:text-amber-400" aria-hidden="true"><use href="#i-key"/></svg>
+          <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-key"/></svg>
           <span data-i18n="apiModalTitle"></span>
         </h3>
         <button
@@ -1045,15 +1041,15 @@
           class="icon-btn"
           data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
-      <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed" data-i18n="apiModalDesc"></p>
+      <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed text-pretty" data-i18n="apiModalDesc"></p>
 
       <div id="apiKeySection" class="space-y-2">
         <div class="flex items-center justify-between">
-          <label for="apiKeyInput" class="block text-xs font-semibold" data-i18n="apiKeyLabel"></label>
+          <label for="apiKeyInput" class="block text-xs font-bold" data-i18n="apiKeyLabel"></label>
           <button
             type="button"
             data-action="open-guide"
-            class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline
+            class="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline
                    min-h-[36px] inline-flex items-center px-1
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
                    dark:focus-visible:ring-emerald-400 rounded"
@@ -1065,7 +1061,7 @@
             id="apiKeyInput"
             autocomplete="off"
             spellcheck="false"
-            placeholder="AIzaSy..."
+            placeholder="AIzaSy…"
             class="field w-full rounded-xl mono text-base sm:text-sm pr-10" />
           <button
             type="button"
@@ -1082,19 +1078,19 @@
             <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
           </button>
         </div>
-        <button type="button" data-action="verify-key" class="btn btn-soft w-full font-semibold">
+        <button type="button" data-action="verify-key" class="btn btn-soft w-full font-bold">
           <svg class="icon" id="verifyIcon" aria-hidden="true"><use href="#i-refresh"/></svg>
           <span data-i18n="btnVerifyKey"></span>
         </button>
-        <div id="apiVerifyStatus" class="text-xs hidden items-center gap-1.5 font-medium"></div>
+        <div id="apiVerifyStatus" class="text-xs hidden items-center gap-1.5 font-bold"></div>
         <div
           id="apiTierBox"
-          class="panel p-2.5 flex items-center justify-between gap-2 text-xs">
+          class="panel p-3 flex items-center justify-between gap-2 text-xs">
           <div class="min-w-0 flex-1 space-y-1">
             <div class="flex flex-wrap items-center gap-1.5">
               <span
                 id="apiTierBadge"
-                class="inline-flex items-center px-2 py-0.5 rounded-full font-semibold border
+                class="inline-flex items-center px-2 py-0.5 rounded-full font-bold border
                        bg-slate-100 dark:bg-night-track text-slate-600 dark:text-slate-300
                        border-slate-200 dark:border-night-border"></span>
             </div>
@@ -1122,12 +1118,12 @@
       </div>
 
       <details id="apiAdvanced" class="panel p-3 space-y-2">
-        <summary class="text-sm font-semibold flex items-center justify-between">
+        <summary class="text-sm font-bold flex items-center justify-between">
           <span data-i18n="advancedTitle"></span>
           <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>
         <div class="flex items-center justify-between pt-2">
-          <label for="apiModelSelect" class="block text-xs font-semibold" data-i18n="apiModelLabel"></label>
+          <label for="apiModelSelect" class="block text-xs font-bold" data-i18n="apiModelLabel"></label>
           <span
             id="currentModelTag"
             class="text-xs mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700
@@ -1141,20 +1137,20 @@
           <input
             type="text"
             id="customModelInput"
-            placeholder="gemini-..."
+            placeholder="gemini-…"
             data-i18n-aria-label="customModelLabel"
             class="field w-full rounded-xl mono !border-emerald-400" />
           <p class="text-xs text-slate-400 mt-1" data-i18n="customModelHint"></p>
         </div>
-        <p id="claudeModelHint" class="hidden text-xs text-slate-400" data-i18n="claudeModelHint"></p>
-        <label for="analysisModeSelect" class="block text-xs font-semibold pt-2" data-i18n="analysisModeLabel"></label>
+        <p id="claudeModelHint" class="hidden text-xs text-slate-400 text-pretty" data-i18n="claudeModelHint"></p>
+        <label for="analysisModeSelect" class="block text-xs font-bold pt-2" data-i18n="analysisModeLabel"></label>
         <select
           id="analysisModeSelect"
           class="select-themed bg-slate-50 dark:bg-night-panel border border-slate-300 dark:border-night-border text-base sm:text-sm">
           <option value="standard" data-i18n="modeStandard"></option>
           <option value="precise" data-i18n="modePrecise"></option>
         </select>
-        <p class="text-xs text-slate-400" data-i18n="modePreciseHint"></p>
+        <p class="text-xs text-slate-400 text-pretty" data-i18n="modePreciseHint"></p>
       </details>
 
       <div class="flex justify-end gap-2 pt-2">
@@ -1166,7 +1162,7 @@
         <button
           type="button"
           data-action="save-api"
-          class="btn btn-primary font-bold px-5"
+          class="btn btn-primary px-5"
           data-i18n="btnSaveKey"></button>
       </div>
     </div>
@@ -1179,7 +1175,7 @@
              pb-[env(safe-area-inset-bottom)]">
       <div class="flex items-center gap-2 px-3 py-2 shrink-0">
         <div class="flex-1 min-w-0">
-          <h3 id="photoTitle" tabindex="-1" class="font-semibold truncate focus:outline-none"></h3>
+          <h3 id="photoTitle" tabindex="-1" class="font-bold truncate focus:outline-none"></h3>
           <p id="photoCounter" class="text-xs text-slate-300"></p>
         </div>
         <button
@@ -1236,15 +1232,15 @@
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
-      <p id="suggestLeft" class="text-sm font-semibold text-emerald-700 dark:text-emerald-400"></p>
-      <p id="suggestHint" class="hidden panel p-2.5 text-xs bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60
+      <p id="suggestLeft" class="text-sm font-bold text-emerald-700 dark:text-emerald-400"></p>
+      <p id="suggestHint" class="hidden panel p-3 text-xs bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60
                                  text-amber-900 dark:text-amber-200"></p>
       <fieldset class="space-y-1.5">
-        <legend class="text-sm font-semibold mb-1.5" data-i18n="suggestSlotsLabel"></legend>
+        <legend class="text-sm font-bold mb-1.5" data-i18n="suggestSlotsLabel"></legend>
         <div id="suggestSlots" class="flex flex-wrap gap-1.5"></div>
       </fieldset>
       <fieldset class="space-y-1.5">
-        <legend class="text-sm font-semibold mb-1.5" data-i18n="suggestPlacesLabel"></legend>
+        <legend class="text-sm font-bold mb-1.5" data-i18n="suggestPlacesLabel"></legend>
         <div id="suggestPlaces" class="flex flex-wrap gap-1.5"></div>
       </fieldset>
       <input
@@ -1256,7 +1252,7 @@
         class="field w-full rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
       <details class="text-sm">
         <summary class="cursor-pointer min-h-[36px] flex items-center justify-between gap-2">
-          <span class="font-semibold" data-i18n="dietPrefsLabel"></span>
+          <span class="font-bold" data-i18n="dietPrefsLabel"></span>
           <span id="dietPrefsSummary" class="text-xs text-slate-500 dark:text-slate-400 truncate"></span>
         </summary>
         <textarea
@@ -1268,8 +1264,8 @@
           class="field w-full mt-2 rounded-xl px-3.5 py-2.5 text-base sm:text-sm"></textarea>
         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1" data-i18n="dietPrefsHint"></p>
       </details>
-      <button type="button" id="suggestRunBtn" data-action="suggest-run" class="btn btn-primary w-full py-3 rounded-xl font-semibold">
-        <svg class="icon" aria-hidden="true"><use href="#i-sparkles"/></svg>
+      <button type="button" id="suggestRunBtn" data-action="suggest-run" class="btn btn-primary w-full py-3">
+        <svg class="icon" aria-hidden="true"><use href="#i-plate"/></svg>
         <span></span>
       </button>
       <div id="suggestResult" class="space-y-4 scroll-mt-4" aria-live="polite"></div>
@@ -1296,7 +1292,7 @@
         </div>
         <img id="sharePreview" alt="" class="hidden w-full h-auto" />
       </div>
-      <p class="text-xs text-slate-500" data-i18n="sharePrivacy"></p>
+      <p class="text-xs text-slate-500 text-pretty" data-i18n="sharePrivacy"></p>
       <!-- Sticky, so the buttons stay reachable while a long day image scrolls with the panel -->
       <div
         class="sticky -bottom-5 sm:-bottom-6 -mx-5 sm:-mx-6 -mb-5 sm:-mb-6 px-5 sm:px-6 pt-3
@@ -1332,7 +1328,7 @@
     <div class="modal-panel max-w-3xl">
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-night-border pb-3">
         <h3 id="mealModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
-          <svg class="icon text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-pencil"/></svg>
+          <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-pencil"/></svg>
           <span id="mealModalTitleText" data-i18n="mealModalTitle"></span>
         </h3>
         <button
@@ -1341,19 +1337,19 @@
           class="icon-btn"
           data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
-      <p id="mealEditHintText" class="text-sm text-slate-500 dark:text-slate-400" data-i18n="mealEditHint"></p>
+      <p id="mealEditHintText" class="text-sm text-slate-500 dark:text-slate-400 text-pretty" data-i18n="mealEditHint"></p>
       <!-- Date and time are hidden when the editor edits a favorite (it has neither) -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
         <label class="col-span-2 flex flex-col gap-1">
-          <span class="font-semibold" data-i18n="mealNameLabel"></span>
+          <span class="font-bold" data-i18n="mealNameLabel"></span>
           <input type="text" id="editMealName" maxlength="120" class="field w-full" />
         </label>
         <label data-meal-only class="flex flex-col gap-1">
-          <span class="font-semibold" data-i18n="mealDateLabel"></span>
+          <span class="font-bold" data-i18n="mealDateLabel"></span>
           <input type="date" id="editMealDate" class="field w-full" />
         </label>
         <label data-meal-only class="flex flex-col gap-1">
-          <span class="font-semibold" data-i18n="mealTimeLabel"></span>
+          <span class="font-bold" data-i18n="mealTimeLabel"></span>
           <input type="time" id="editMealTime" class="field w-full" />
         </label>
       </div>
@@ -1365,7 +1361,7 @@
           <span data-i18n="btnAddItem"></span>
         </button>
         <div class="text-sm"><span data-i18n="mealTotalLabel"></span>
-          <span id="editTotals" class="mono font-semibold"></span></div>
+          <span id="editTotals" class="mono font-bold"></span></div>
       </div>
       <!-- Apply-to scope: only shown when a linked favorite or identical records exist -->
       <div id="editScopeWrap" class="hidden panel p-3 space-y-2 text-sm">
@@ -1397,7 +1393,7 @@
           <button
             type="button"
             data-action="save-meal-edit"
-            class="btn btn-primary font-bold px-5"
+            class="btn btn-primary px-5"
             data-i18n="btnSave"></button>
         </div>
       </div>
@@ -1461,7 +1457,7 @@
       </div>
       <ol id="guideSteps" class="space-y-5"></ol>
       <details class="panel p-3 text-xs text-slate-600 dark:text-slate-300">
-        <summary class="font-semibold flex items-center justify-between">
+        <summary class="font-bold flex items-center justify-between">
           <span data-i18n="guideTipsTitle"></span>
           <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>

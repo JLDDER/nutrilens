@@ -37,7 +37,7 @@
     // One handwritten family everywhere (LXGW WenKai TC, a Kai-style hand, not 標楷體), numbers included.
     fontFamily: {
       sans: ['"LXGW WenKai TC"', '"PingFang TC"', '"Noto Sans TC"', 'system-ui', 'sans-serif'],
-      mono: ['"LXGW WenKai TC"', '"PingFang TC"', 'system-ui', 'sans-serif']
+      mono: ['"LXGW WenKai TC"', '"PingFang TC"', '"Noto Sans TC"', 'system-ui', 'sans-serif']
     }
   };
   if (typeof module === 'object' && module.exports) module.exports = theme;

@@ -247,6 +247,90 @@ test('Task 10 markup & CSS contracts: analysis actions, dataModal 3 tabs, favFor
   assert.match(css, /\.history-row\s*\{[^}]*contain-intrinsic-size:\s*[^;]*64px/i, '.history-row must declare contain-intrinsic-size with 64px');
 });
 
+test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exclamations/faux-bold/dead-code, CJK typography & GPU bars', () => {
+  const css = read('css/app.css');
+  const themeSrc = read('theme.js');
+  const iconSvg = read('icons/icon.svg');
+  const uiSources = [
+    ['index.html', html],
+    ['css/app.css', css],
+    ['js/app.js', js['js/app.js']],
+    ['js/photos.js', js['js/photos.js']],
+    ['js/chart.js', js['js/chart.js']],
+    ['icons/icon.svg', iconSvg]
+  ];
+
+  // 1. Zero non-celadon purple-/indigo-/teal- classes
+  const badPalette = uiSources.flatMap(([f, s]) => [...s.matchAll(/\b(?:purple|indigo|teal)-\d{2,3}\b/g)].map(m => `${f}:${m[0]}`));
+  assert.deepEqual(badPalette, [], 'must not use undefined purple-/indigo-/teal- Tailwind classes');
+
+  // 2. Zero animate-pulse and zero transition-all across UI sources
+  const badMotion = uiSources.flatMap(([f, s]) => [...s.matchAll(/\b(?:animate-pulse|transition-all)\b/g)].map(m => `${f}:${m[0]}`));
+  assert.deepEqual(badMotion, [], 'must not use animate-pulse or transition-all');
+
+  // 3. Zero UI emojis and zero sparkles icon usages
+  const emojiRe = /[🌅☀️☕🌙🦉✍️⭐⚠✅✨]/gu;
+  const badEmojis = [
+    ['index.html', html],
+    ['js/i18n.js', js['js/i18n.js']],
+    ['js/app.js', js['js/app.js']],
+    ['js/photos.js', js['js/photos.js']]
+  ].flatMap(([f, s]) => [...s.matchAll(emojiRe)].map(m => `${f}:${m[0]}`));
+  assert.deepEqual(badEmojis, [], 'must not contain decorative UI emojis');
+  assert.doesNotMatch(html + js['js/app.js'] + js['js/photos.js'], /#i-sparkles|'sparkles'|"sparkles"/, 'must not reference sparkles icon');
+
+  // 4. Zero exclamation marks in I18N UI strings & unified zh/en terminology
+  const I18N = app.get('I18N');
+  const exclHits = [];
+  for (const l of ['zh', 'en']) {
+    for (const [k, v] of Object.entries(I18N[l])) {
+      if (typeof v === 'string' && /[!！]/.test(v)) exclHits.push(`${l}.${k}: ${v}`);
+    }
+  }
+  assert.deepEqual(exclHits, [], 'UI copy in I18N must not contain exclamation marks');
+  assert.doesNotMatch(I18N.zh.toastDark + I18N.zh.toastLight, /暗色|亮色/, 'zh theme toasts must use 深色模式 / 淺色模式');
+  assert.match(I18N.zh.toastDark, /深色模式/);
+  assert.match(I18N.zh.toastLight, /淺色模式/);
+  for (const k of ['favTitle', 'noMealsHint', 'favSaved', 'favToggle', 'favEmptyHint', 'favRemovedUndo', 'demoCleared']) {
+    assert.doesNotMatch(I18N.zh[k], /常吃的|常吃餐點/, `I18N.zh.${k} must unify on 常用餐點`);
+  }
+  for (const k of ['noFav', 'favDeleted', 'favAdded', 'favModalTitle', 'favUpdated', 'demoCleared']) {
+    assert.doesNotMatch(I18N.en[k], /\bfavorite/i, `I18N.en.${k} must unify on usual meal(s)`);
+  }
+  assert.equal('remainBadge' in I18N.zh, false, 'unused remainBadge key must be removed');
+  assert.equal('overBadge' in I18N.zh, false, 'unused overBadge key must be removed');
+
+  // 5. Zero faux-bold weights (font-extrabold / Canvas 800), complete Noto Sans TC mono fallback, zero dead symbols/CSS/actions
+  assert.doesNotMatch(html + js['js/app.js'] + js['js/photos.js'], /\bfont-extrabold\b/, 'must not use font-extrabold (800 faux-bold)');
+  assert.doesNotMatch(js['js/photos.js'], /(?:setFont\([^)]*,\s*800\)|,\s*800\s*,\s*['"#A-Za-z])/, 'photos.js canvas must not use weight 800');
+  assert.match(themeSrc, /mono:\s*\[[^\]]*Noto Sans TC/, 'theme.js fontFamily.mono must include Noto Sans TC fallback');
+  for (const sym of ['i-brain', 'i-database', 'i-chart-pie', 'i-bolt', 'i-sparkles']) {
+    assert.doesNotMatch(html, new RegExp(`id="${sym}"`), `unused symbol #${sym} must be removed`);
+  }
+  assert.doesNotMatch(css, /^\.ring\s*\{/m, 'dead .ring CSS rule must be removed');
+  assert.doesNotMatch(html, /\.btn-danger\s*\{/, 'dead .btn-danger component rule must be removed');
+  const ACTIONS = app.get('ACTIONS');
+  assert.equal('delete-meal' in ACTIONS, false, 'dead ACTIONS["delete-meal"] must be removed');
+
+  // 6. CJK typography CSS, radii, 4px plate rim, scaleX bars, reduced-motion scrolling, Intl.NumberFormat
+  assert.match(css, /line-break:\s*strict\b/, 'app.css must declare line-break: strict');
+  assert.match(css, /line-height:\s*1\.6\b/, 'app.css must declare CJK body line-height: 1.6');
+  assert.match(css, /text-wrap:\s*balance\b/, 'app.css must declare text-wrap: balance on headings');
+  assert.match(html + css, /text-pretty|text-wrap:\s*pretty/, 'captions/descriptions must use text-wrap: pretty');
+  assert.doesNotMatch(css, /\.select-themed\s*\{[^}]*border-radius:\s*999px/i, '.select-themed must not be pill 999px');
+  assert.match(css, /\.select-themed\s*\{[^}]*border-radius:\s*0\.5rem/i, '.select-themed must match .field 0.5rem radius');
+  assert.doesNotMatch(js['js/app.js'], /border-\[5px\]/, 'plate rim must use 4px-grid border-4 instead of border-[5px]');
+  assert.match(html, /id="calBar"[^>]*origin-left[^>]*transition-\[transform,background-color\]/, '#calBar must animate via scaleX transform');
+  assert.match(js['js/app.js'], /style\.transform\s*=\s*`scaleX\(/, 'progress bars must update via transform: scaleX(...)');
+  assert.match(js['js/app.js'], /new Intl\.NumberFormat\(/, 'fmtNum must use Intl.NumberFormat');
+  assert.match(js['js/app.js'], /prefers-reduced-motion:\s*reduce/, 'scroll helpers must respect prefers-reduced-motion');
+  assert.doesNotMatch(js['js/app.js'], /scrollIntoView\(\{\s*behavior:\s*'smooth'/, 'scrollIntoView must use reduced-motion aware behavior helper');
+
+  // 7. Flat celadon icon.svg (no emerald/teal gradient)
+  assert.doesNotMatch(iconSvg, /<linearGradient|#059669|#14b8a6/i, 'icon.svg must be flat celadon with no old emerald/teal gradient');
+  assert.match(iconSvg, /#3F6E5E/i, 'icon.svg must use celadon glaze #3F6E5E');
+});
+
 test(`lines are at most ${MAX_LINE} characters (prompt text and schema descriptions excepted)`, () => {
   const long = [];
   for (const [file, text] of Object.entries(js)) {

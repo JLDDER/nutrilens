@@ -2303,7 +2303,7 @@ describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', ()
     assert.equal(pIn.value, 0);
     assert.equal(cIn.value, 0);
     assert.equal(fIn.value, 0);
-    assert.equal(resTotalCal.textContent, 0);
+    assert.equal(resTotalCal.textContent, '0');
 
     // 2. Change back to 100 g -> macros restored accurately from preserved density d.
     weightIn.value = '100';
@@ -2314,7 +2314,7 @@ describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', ()
     assert.equal(pIn.value, 3);
     assert.equal(cIn.value, 40);
     assert.equal(fIn.value, 0.3);
-    assert.equal(resTotalCal.textContent, 180);
+    assert.equal(resTotalCal.textContent, '180');
     assert.equal(resTotalC.textContent, 40);
   });
 

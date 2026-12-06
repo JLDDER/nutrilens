@@ -360,9 +360,10 @@ function stepPhoto(delta) {
 const SHARE = {
   w: 1080, pad: 64,
   font: '"LXGW WenKai TC", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif',
-  ink: '#1E2B27', muted: '#5B6C65', faint: '#5B6C65', line: '#D0DAD4', bg: '#EDF1EE', card: '#ffffff', mint: '#EEF5F2',
+  ink: '#1E2B27', muted: '#5B6C65', faint: '#5B6C65', line: '#D0DAD4', rim: '#B3D2C4',
+  bg: '#EDF1EE', card: '#ffffff', mint: '#EEF5F2',
   green: '#3F6E5E', amber: '#A06F20', macro: { p: '#B5523B', c: '#C08A2B', f: '#3E7CA6' },
-  mealPhotoH: 760, bannerH: 220, thumb: 188
+  mealPhotoH: 760, bannerH: 212, thumb: 188
 };
 const loadImage = src => new Promise((resolve, reject) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = reject; i.src = src; });
 const setFont = (ctx, size, weight = 400) => { ctx.font = `${weight} ${size}px ${SHARE.font}`; };
@@ -372,6 +373,29 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
 }
 function fillRoundRect(ctx, color, x, y, w, h, r) { ctx.fillStyle = color; roundRectPath(ctx, x, y, w, h, r); ctx.fill(); }
+/** Draws the celadon rimmed-plate motif: brand seal (with center dot) or empty porcelain plate with optional initial. */
+function drawPlateMark(ctx, cx, cy, r, { brand = false, initial = '' } = {}) {
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = brand ? SHARE.green : SHARE.card; ctx.fill();
+  ctx.lineWidth = brand ? 0 : 3;
+  if (!brand) { ctx.strokeStyle = SHARE.line; ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(cx, cy, r * (brand ? 0.68 : 0.72), 0, Math.PI * 2);
+  ctx.fillStyle = SHARE.card;
+  if (brand) ctx.fill();
+  ctx.lineWidth = brand ? 2.5 : 2;
+  ctx.strokeStyle = SHARE.rim; ctx.stroke();
+  if (brand) {
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(3, r * 0.14), 0, Math.PI * 2);
+    ctx.fillStyle = SHARE.green; ctx.fill();
+  } else if (initial) {
+    setFont(ctx, Math.round(r * 0.78), 700); ctx.fillStyle = SHARE.green;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(initial, cx, cy + 2);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  }
+  ctx.restore();
+}
 /** Draws `img` cropped to fill the box (like object-fit: cover), with rounded corners. */
 function drawCover(ctx, img, x, y, w, h, r = 0) {
   const s = Math.max(w / img.width, h / img.height), sw = w / s, sh = h / s;
@@ -402,7 +426,7 @@ function wrapLines(ctx, text, maxWidth, maxLines) {
 }
 const shareDateLabel = date => new Intl.DateTimeFormat(lang === 'zh' ? 'zh-TW' : 'en-US',
   { month: 'numeric', day: 'numeric', weekday: 'short' }).format(parseDate(date));
-const periodText = time => { const p = mealPeriod(time); return `${p.icon} ${t(p.label)}`; };
+const periodText = time => t(mealPeriod(time).label);
 
 /**
  * Renders `paint(ctx) → content height` at the height it needs. The first pass runs on a small
@@ -428,8 +452,8 @@ function drawMacros(ctx, x, y, w, totals, goals) {
   const gap = 24, colW = (w - 2 * gap) / 3;
   MACROS.forEach((m, i) => {
     const cx = x + i * (colW + gap), val = Math.round(totals[m.field]), goal = goals?.[m.field];
-    setFont(ctx, 30, 600); ctx.fillStyle = SHARE.muted; ctx.fillText(t(m.label), cx, y + 30);
-    drawRun(ctx, cx, y + 92, [[`${val}`, 50, 800, SHARE.ink], [goal ? ` / ${goal} g` : ' g', 28, 500, SHARE.muted]]);
+    setFont(ctx, 30, 400); ctx.fillStyle = SHARE.muted; ctx.fillText(t(m.label), cx, y + 30);
+    drawRun(ctx, cx, y + 92, [[fmtNum(val), 50, 700, SHARE.ink], [goal ? ` / ${fmtNum(goal)} g` : ' g', 28, 400, SHARE.muted]]);
     const ratio = goal ? val / goal : totals.cal > 0 ? (val * (m.field === 'f' ? 9 : 4)) / totals.cal : 0;
     fillRoundRect(ctx, SHARE.line, cx, y + 116, colW, 14, 7);
     fillRoundRect(ctx, SHARE.macro[m.field], cx, y + 116, Math.max(14, colW * Math.min(1, ratio)), 14, 7);
@@ -439,7 +463,7 @@ function drawMacros(ctx, x, y, w, totals, goals) {
 /** Divider and disclaimer. Height 80. */
 function drawFooter(ctx, y) {
   ctx.fillStyle = SHARE.line; ctx.fillRect(SHARE.pad, y, SHARE.w - 2 * SHARE.pad, 2);
-  setFont(ctx, 26, 500); ctx.fillStyle = SHARE.faint; ctx.fillText(t('shareFooter'), SHARE.pad, y + 50);
+  setFont(ctx, 26, 400); ctx.fillStyle = SHARE.faint; ctx.fillText(t('shareFooter'), SHARE.pad, y + 50);
   return 80;
 }
 
@@ -451,15 +475,20 @@ async function renderMealShare(meal) {
   return paintCanvas(ctx => {
     let y;
     if (photo) { drawCover(ctx, photo, 0, 0, w, SHARE.mealPhotoH); y = SHARE.mealPhotoH; }
-    else { ctx.fillStyle = SHARE.green; ctx.fillRect(0, 0, w, 120); drawRun(ctx, pad, 76, [['NutriLens AI', 36, 800, '#fff']]); y = 120; }
+    else {
+      drawPlateMark(ctx, pad + 26, 72, 24, { brand: true });
+      drawRun(ctx, pad + 66, 84, [['NutriLens AI', 34, 700, SHARE.green]]);
+      ctx.fillStyle = SHARE.line; ctx.fillRect(pad, 128, inner, 2);
+      y = 132;
+    }
 
-    y += 64;
-    drawRun(ctx, pad, y, [[`${shareDateLabel(meal.date)}  ${meal.time}  ·  ${periodText(meal.time)}`, 32, 500, SHARE.muted]]);
+    y += 56;
+    drawRun(ctx, pad, y, [[`${shareDateLabel(meal.date)}  ${meal.time}  ·  ${periodText(meal.time)}`, 32, 400, SHARE.muted]]);
     y += 24;
-    setFont(ctx, 56, 800); ctx.fillStyle = SHARE.ink;
+    setFont(ctx, 56, 700); ctx.fillStyle = SHARE.ink;
     for (const line of wrapLines(ctx, meal.name, inner, 2)) { y += 72; ctx.fillText(line, pad, y); }
     y += 116;
-    drawRun(ctx, pad, y, [[`${meal.cal}`, 112, 800, SHARE.green], [' kcal', 44, 700, SHARE.green]]);
+    drawRun(ctx, pad, y, [[fmtNum(meal.cal), 112, 700, SHARE.green], [' kcal', 44, 700, SHARE.green]]);
     y += 48;
     y += drawMacros(ctx, pad, y, inner, meal, null) + 40;
 
@@ -469,13 +498,13 @@ async function renderMealShare(meal) {
       y += 12;
       for (const it of shown) {
         y += 56;
-        setFont(ctx, 32, 600);
-        const kcal = `${Math.round(it.cal)} kcal`, kw = ctx.measureText(kcal).width;
-        ctx.fillStyle = SHARE.ink; ctx.fillText(wrapLines(ctx, `${it.name}  ${Math.round(it.weight)} g`, inner - kw - 32, 1)[0], pad, y);
-        ctx.fillStyle = SHARE.green; ctx.fillText(kcal, pad + inner - kw, y);
+        setFont(ctx, 32, 400);
+        const kcal = `${fmtNum(Math.round(it.cal))} kcal`, kw = ctx.measureText(kcal).width;
+        ctx.fillStyle = SHARE.ink; ctx.fillText(wrapLines(ctx, `${it.name}  ${fmtNum(Math.round(it.weight))} g`, inner - kw - 32, 1)[0], pad, y);
+        setFont(ctx, 32, 700); ctx.fillStyle = SHARE.green; ctx.fillText(kcal, pad + inner - kw, y);
       }
       if (meal.items.length > shown.length) {
-        y += 50; drawRun(ctx, pad, y, [[t('shareMoreItems', { n: meal.items.length - shown.length }), 28, 500, SHARE.muted]]);
+        y += 50; drawRun(ctx, pad, y, [[t('shareMoreItems', { n: meal.items.length - shown.length }), 28, 400, SHARE.muted]]);
       }
     }
     y += 48;
@@ -488,12 +517,13 @@ function drawDaySummary(ctx, y, meals, total, goals, showGoals) {
   const { pad, w } = SHARE, inner = w - 2 * pad, x = pad + 16, barW = inner - 32;
   const h = showGoals ? 470 : 380;
   fillRoundRect(ctx, SHARE.card, pad - 16, y, inner + 32, h, 28);
-  drawRun(ctx, x, y + 64, [[t('shareEaten', { n: meals.length }), 32, 600, SHARE.muted]]);
-  drawRun(ctx, x, y + 170, [[`${total.cal}`, 104, 800, SHARE.ink], [showGoals ? ` / ${goals.cal} kcal` : ' kcal', 40, 700, SHARE.muted]]);
+  drawRun(ctx, x, y + 64, [[t('shareEaten', { n: meals.length }), 32, 400, SHARE.muted]]);
+  drawRun(ctx, x, y + 170, [[fmtNum(total.cal), 104, 700, SHARE.ink], [showGoals ? ` / ${fmtNum(goals.cal)} kcal` : ' kcal', 40, 700, SHARE.muted]]);
   let macrosY = y + 200;
   if (showGoals) {
     const remain = goals.cal - total.cal, color = remain >= 0 ? SHARE.green : SHARE.amber;
-    drawRun(ctx, x, y + 232, [[remain >= 0 ? t('shareRemain', { n: remain }) : t('shareOver', { n: -remain }), 36, 700, color]]);
+    const remainTxt = remain >= 0 ? t('shareRemain', { n: fmtNum(remain) }) : t('shareOver', { n: fmtNum(-remain) });
+    drawRun(ctx, x, y + 232, [[remainTxt, 36, 700, color]]);
     fillRoundRect(ctx, SHARE.line, x, y + 256, barW, 16, 8);
     fillRoundRect(ctx, color, x, y + 256, Math.max(16, barW * Math.min(1, goals.cal > 0 ? total.cal / goals.cal : 0)), 16, 8);
     macrosY = y + 310;
@@ -501,19 +531,21 @@ function drawDaySummary(ctx, y, meals, total, goals, showGoals) {
   drawMacros(ctx, x, macrosY, barW, total, showGoals ? goals : null);
   return h;
 }
-/** One meal row of the day image: photo (or period icon), time, name, kcal and macros. Returns its height. */
+/** One meal row of the day image: photo (or rimmed porcelain plate), time, name, kcal and macros. Returns its height. */
 function drawDayMealRow(ctx, y, meal, thumbImg) {
   const { pad, w, thumb } = SHARE, inner = w - 2 * pad, cardH = thumb + 48, ty = y + 24, tx = pad + thumb + 28;
   fillRoundRect(ctx, SHARE.card, pad - 16, y, inner + 32, cardH, 24);
   if (thumbImg) drawCover(ctx, thumbImg, pad, ty, thumb, thumb, 18);
   else {
     fillRoundRect(ctx, SHARE.mint, pad, ty, thumb, thumb, 18);
-    setFont(ctx, 80); ctx.textAlign = 'center'; ctx.fillText(mealPeriod(meal.time).icon, pad + thumb / 2, ty + thumb / 2 + 28); ctx.textAlign = 'left';
+    const initial = [...String(meal.name || '').trim()][0] || '';
+    drawPlateMark(ctx, pad + thumb / 2, ty + thumb / 2, thumb * 0.37, { initial });
   }
-  drawRun(ctx, tx, ty + 34, [[`${meal.time}  ${periodText(meal.time)}`, 28, 600, SHARE.muted]]);
-  setFont(ctx, 38, 800); ctx.fillStyle = SHARE.ink;
+  drawRun(ctx, tx, ty + 34, [[`${meal.time}  ·  ${periodText(meal.time)}`, 28, 400, SHARE.muted]]);
+  setFont(ctx, 38, 700); ctx.fillStyle = SHARE.ink;
   wrapLines(ctx, meal.name, inner - thumb - 28, 2).forEach((line, i) => ctx.fillText(line, tx, ty + 86 + i * 48));
-  drawRun(ctx, tx, ty + 178, [[`${meal.cal} kcal`, 30, 700, SHARE.green], [`   P ${meal.p} · C ${meal.c} · F ${meal.f} g`, 26, 500, SHARE.muted]]);
+  const macroStr = `   P ${fmtNum(meal.p)} g · C ${fmtNum(meal.c)} g · F ${fmtNum(meal.f)} g`;
+  drawRun(ctx, tx, ty + 178, [[`${fmtNum(meal.cal)} kcal`, 30, 700, SHARE.green], [macroStr, 26, 400, SHARE.muted]]);
   return cardH + 24;
 }
 /** A whole day as one long image: every meal is included, the image grows with the day. */
@@ -524,12 +556,13 @@ async function renderDayShare(date, showGoals) {
     const [first] = await loadPhotos(m.photoId);
     return first ? loadImage(first).catch(() => null) : null;
   }));
-  const { w, pad } = SHARE;
+  const { w, pad } = SHARE, inner = w - 2 * pad;
   return paintCanvas(ctx => {
-    ctx.fillStyle = SHARE.green; ctx.fillRect(0, 0, w, SHARE.bannerH);
-    drawRun(ctx, pad, 78, [['NutriLens AI', 32, 700, '#D7E8E0']]);
-    drawRun(ctx, pad, 160, [[t('shareDayTitle', { d: shareDateLabel(date) }), 60, 800, '#fff']]);
-    let y = SHARE.bannerH + 40;
+    drawPlateMark(ctx, pad + 24, 68, 22, { brand: true });
+    drawRun(ctx, pad + 60, 78, [['NutriLens AI', 30, 700, SHARE.green]]);
+    drawRun(ctx, pad, 162, [[t('shareDayTitle', { d: shareDateLabel(date) }), 56, 700, SHARE.ink]]);
+    ctx.fillStyle = SHARE.line; ctx.fillRect(pad, SHARE.bannerH - 12, inner, 2);
+    let y = SHARE.bannerH + 24;
     y += drawDaySummary(ctx, y, meals, total, goals, showGoals) + 32;
     meals.forEach((m, i) => { y += drawDayMealRow(ctx, y, m, thumbs[i]); });
     y += 16;
@@ -569,7 +602,7 @@ async function buildShareImage() {
     Object.assign(share, { blob, url: URL.createObjectURL(blob) });
     const preview = $('#sharePreview');
     preview.src = share.url;
-    preview.alt = meal ? t('shareMealAlt', { name: meal.name, cal: meal.cal }) : t('shareDayAlt', { d: shareDateLabel(share.id) });
+    preview.alt = meal ? t('shareMealAlt', { name: meal.name, cal: fmtNum(meal.cal) }) : t('shareDayAlt', { d: shareDateLabel(share.id) });
     preview.classList.remove('hidden');
     // A meal image is shown whole; a long day image fills the width and scrolls.
     preview.classList.toggle('max-h-[55vh]', share.kind === 'meal'); preview.classList.toggle('w-auto', share.kind === 'meal');

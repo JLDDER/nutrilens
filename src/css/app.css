@@ -37,14 +37,14 @@ html.dark {
 body {
   font-family: 'LXGW WenKai TC', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
+  font-synthesis: none;
+  line-height: 1.6;
+  line-break: strict;
   transition: background-color .25s, color .25s;
 }
+h1, h2, h3, h4 { text-wrap: balance; }
+p { text-wrap: pretty; }
 .mono { font-family: inherit; font-variant-numeric: tabular-nums; }   /* one handwritten family everywhere (theme.js) */
-.ring {
-  transition: stroke-dashoffset .6s cubic-bezier(.4, 0, .2, 1);
-  transform: rotate(-90deg);
-  transform-origin: 50% 50%;
-}
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .4); border-radius: 9999px; }
 
@@ -100,15 +100,15 @@ html.dark .field.invalid { border-color: #CC6E54; box-shadow: 0 0 0 2px rgba(204
 .select-themed {
   appearance: none;
   -webkit-appearance: none;
-  border-radius: 999px;
-  padding: 8px 36px 8px 16px;
+  border-radius: 0.5rem;
+  padding: 8px 36px 8px 12px;
   font-size: 1rem;
   width: 100%;
   cursor: pointer;
   /* chevron-down icon, celadon slate-500 */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235B6C65' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 14px center;
+  background-position: right 12px center;
   background-size: 14px;
 }
 @media (min-width: 640px) {
@@ -166,7 +166,13 @@ details[open] .chev { transform: rotate(180deg); }
 .toast-item.is-closing { pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  * { transition: none !important; animation: none !important; }
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+  .animate-spin { animation: none !important; opacity: .75; }
 }
 
 /* Dark theme: small grey text drawn with the light theme's greys is lifted to a readable grey on the dark plates
@@ -201,13 +207,13 @@ html.dark .dark\:text-slate-400 { color: #9AABA3; }
   color: var(--chart-tip-fg);
   border: 1px solid var(--chart-tip-border);
   border-radius: 10px;
-  padding: 7px 10px;
+  padding: 8px 12px;
   font-size: 12px;
-  line-height: 1.45;
+  line-height: 1.5;
   box-shadow: 0 4px 14px rgba(15, 23, 42, .22);
   white-space: nowrap;
 }
-.wc-tip-date { color: var(--chart-tip-muted); font-size: 11px; margin-bottom: 2px; }
+.wc-tip-date { color: var(--chart-tip-muted); font-size: 12px; margin-bottom: 2px; }
 .wc-tip-row { display: flex; align-items: center; gap: 6px; }
 .wc-tip-row strong { margin-left: auto; padding-left: 8px; font-weight: 700; }
 .wc-tip-dot {

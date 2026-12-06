@@ -237,12 +237,12 @@ const UPLOAD_SLOTS = [
 ];
 /** Meal periods by hour, [from, to). Anything else is "late night". */
 const MEAL_PERIODS = [
-  { from: 5, to: 11, icon: '🌅', label: 'periodBreakfast', tone: 'amber' },
-  { from: 11, to: 14, icon: '☀️', label: 'periodLunch', tone: 'emerald' },
-  { from: 14, to: 17, icon: '☕', label: 'periodSnack', tone: 'purple' },
-  { from: 17, to: 21, icon: '🌙', label: 'periodDinner', tone: 'indigo' }
+  { from: 5, to: 11, label: 'periodBreakfast', tone: 'amber' },
+  { from: 11, to: 14, label: 'periodLunch', tone: 'emerald' },
+  { from: 14, to: 17, label: 'periodSnack', tone: 'rose' },
+  { from: 17, to: 21, label: 'periodDinner', tone: 'sky' }
 ];
-const LATE_PERIOD = { icon: '🦉', label: 'periodLate', tone: 'slate' };
+const LATE_PERIOD = { label: 'periodLate', tone: 'slate' };
 
 const TONE_CLASSES = {
   emerald: 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400',
@@ -250,20 +250,20 @@ const TONE_CLASSES = {
   amber: 'bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400'
 };
 const PERIOD_CLASSES = {
-  amber: 'bg-amber-100 dark:bg-amber-950/80 text-amber-800 dark:text-amber-300',
-  emerald: 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-800 dark:text-emerald-300',
-  purple: 'bg-purple-100 dark:bg-purple-950/80 text-purple-800 dark:text-purple-300',
-  indigo: 'bg-indigo-100 dark:bg-indigo-950/80 text-indigo-800 dark:text-indigo-300',
-  slate: 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+  amber: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300',
+  emerald: 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300',
+  rose: 'bg-rose-100 dark:bg-rose-950/70 text-rose-800 dark:text-rose-300',
+  sky: 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300',
+  slate: 'bg-slate-200 dark:bg-night-track text-slate-700 dark:text-slate-300'
 };
 /** Status pills, keyed by dayStatus(); shared by the dashboard badge and the history table.
  *  Colors: emerald = fine, amber = over the calorie target, sky = under, slate = neutral.
  *  Red is reserved for errors and destructive actions (and protein's own color). */
 const DAY_STATUS_CLASSES = {
   weightOnly: 'bg-slate-100 dark:bg-night-track text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded text-xs',
-  onTarget: 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded text-xs font-semibold',
-  over: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded text-xs font-semibold',
-  under: 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 px-2 py-0.5 rounded text-xs font-semibold'
+  onTarget: 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-300 px-2 py-0.5 rounded text-xs font-bold',
+  over: 'bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300 px-2 py-0.5 rounded text-xs font-bold',
+  under: 'bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-300 px-2 py-0.5 rounded text-xs font-bold'
 };
 
 /**
@@ -298,7 +298,10 @@ const cleanText = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(
 const num = (v, fallback = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round1 = n => Math.round(n * 10) / 10;
-const fmtNum = n => Number(n).toLocaleString('en-US');
+const NUM_FMT = new Intl.NumberFormat('en-US');
+const fmtNum = n => NUM_FMT.format(Number(n));
+const prefersReducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+const scrollBehavior = () => (prefersReducedMotion() ? 'auto' : 'smooth');
 const pad2 = n => String(n).padStart(2, '0');
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
@@ -2795,7 +2798,6 @@ const liveJobs = new Map();
 
 /* ── 8. UI primitives ───────────────────────────────────────────────── */
 const TOAST_SWIPE = { lockPx: 8, dismissX: 72, dismissY: 36, flickV: 0.45, resumeMinMs: 1500, exitMs: 220, touchHoverGuardMs: 600 };
-const prefersReducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 const toastHandles = new WeakMap();
 
 /** Decides whether a completed toast drag should dismiss ('left' | 'right' | 'up') or spring back (null). Pure. */
@@ -2838,7 +2840,7 @@ function toast(message, type = 'success', action = null) {
 
   const el = document.createElement('div');
   el.className = `toast-item ${isError ? 'bg-rose-600' : 'bg-slate-900 dark:bg-emerald-600'}
-    text-white text-sm font-medium pl-4 pr-2.5 py-2.5 rounded-xl shadow-lg flex items-center gap-2
+    text-white text-sm font-normal pl-4 pr-2.5 py-2.5 rounded-xl shadow-lg flex items-center gap-2
     pointer-events-auto max-w-md touch-none cursor-grab active:cursor-grabbing select-none`;
   el.dataset.toastKind = isAction ? 'action' : 'routine';
   el.setAttribute('role', isError ? 'alert' : 'status');
@@ -3267,7 +3269,7 @@ function confirmTwice(el, armedKey, onConfirm) {
   confirmTwice.reset();
   confirmTwice.armed = el;
   $('[data-i18n]', el).textContent = t(armedKey);
-  el.classList.add('ring-2', 'ring-rose-300', 'animate-pulse');
+  el.classList.add('ring-2', 'ring-rose-500', 'dark:ring-rose-400');
   confirmTwice.timer = setTimeout(confirmTwice.reset, CONFIG.ui.confirmWindowMs);
 }
 confirmTwice.armed = null;
@@ -3276,7 +3278,7 @@ confirmTwice.reset = () => {
   const el = confirmTwice.armed;
   clearTimeout(confirmTwice.timer); confirmTwice.armed = null;
   if (!el) return;
-  el.classList.remove('ring-2', 'ring-rose-300', 'animate-pulse');
+  el.classList.remove('ring-2', 'ring-rose-500', 'dark:ring-rose-400');
   const label = $('[data-i18n]', el); label.textContent = t(label.dataset.i18n);
 };
 
@@ -3320,12 +3322,12 @@ function undoable() {
   };
 }
 
-const setStatus = (el, cls, html) => { el.className = `text-xs flex items-center gap-1.5 font-medium ${cls}`; el.innerHTML = html; };
+const setStatus = (el, cls, html) => { el.className = `text-xs flex items-center gap-1.5 font-bold ${cls}`; el.innerHTML = html; };
 
-/** Shows "✅ done" in the tab title while the page is in the background. */
+/** Shows a completion note in the tab title while the page is in the background. */
 const tabTitle = {
   base: document.title,
-  notify(text) { if (document.hidden) document.title = `✅ ${text} - NutriLens AI`; },
+  notify(text) { if (document.hidden) document.title = `${text} · NutriLens AI`; },
   reset() { document.title = tabTitle.base; }
 };
 
@@ -3349,17 +3351,17 @@ function applyI18n() {
 /* Static templates: generated once at boot from the UI tables in section 1. */
 const macroBarTemplate = m => `
   <div>
-    <div class="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs sm:text-sm mb-1.5">
-      <span class="font-medium flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full ${m.dot}" aria-hidden="true"></span><span id="macroLabel${m.id}" data-i18n="${m.label}"></span></span>
+    <div class="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-sm mb-1.5">
+      <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full ${m.dot}" aria-hidden="true"></span><span id="macroLabel${m.id}" data-i18n="${m.label}"></span></span>
       <span class="text-slate-600 dark:text-slate-400 mono text-right"><strong id="total${m.id}" class="text-slate-900 dark:text-white">0</strong>
         / <span id="goal${m.id}">0</span> g
         (<span id="pct${m.id}">0%</span>)<span id="over${m.id}"
-        class="hidden ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded-full
+        class="hidden ml-1.5 text-xs font-bold px-1.5 py-0.5 rounded-full
                bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"></span></span>
     </div>
     <div class="w-full bg-slate-100 dark:bg-night-track h-2.5 rounded-full overflow-hidden"
          role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="macroLabel${m.id}" id="prog${m.id}">
-      <div id="bar${m.id}" class="${m.bar} h-full rounded-full transition-all duration-500" style="width:0%"></div>
+      <div id="bar${m.id}" class="${m.bar} w-full h-full rounded-full origin-left transition-[transform,background-color] duration-500" style="transform:scaleX(0)"></div>
     </div>
   </div>`;
 
@@ -3379,7 +3381,7 @@ const uploadSlotTemplate = (s, i) => `
         <div
           class="${s.main ? 'w-12 h-12 text-xl' : 'w-8 h-8'} mx-auto rounded-full
                  ${TONE_CLASSES[s.tone]} flex items-center justify-center mb-1.5">${icon(s.icon)}</div>
-        <div class="${s.main ? 'text-base' : 'text-sm'} font-semibold" data-i18n="${s.title}"></div>
+        <div class="${s.main ? 'text-base' : 'text-sm'} font-bold" data-i18n="${s.title}"></div>
         ${s.desc ? `<div class="text-sm text-slate-500 mt-0.5" data-i18n="${s.desc}"></div>` : ''}
       </div>
     </label>
@@ -3409,12 +3411,12 @@ const stepButton = (s, dir) => `<button type="button" data-action="calc-step" da
 const calcSliderTemplate = s => `
   <div class="flex flex-col gap-1 ${s.wide ? 'sm:col-span-2' : ''}">
     <div class="flex justify-between items-center gap-2 text-xs">
-      <label for="calc-num-${s.key}" class="font-medium" data-i18n="${s.label}"></label>
+      <label for="calc-num-${s.key}" class="font-bold" data-i18n="${s.label}"></label>
       <div class="flex items-center gap-1 shrink-0">
         ${stepButton(s, -1)}
         <input type="text" inputmode="decimal" data-numeric ${s.min < 0 ? 'data-allow-negative' : ''}
           id="calc-num-${s.key}" data-calc="${s.key}" autocomplete="off"
-          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 text-center mono font-semibold"
+          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 text-center mono font-bold"
           aria-describedby="calc-range-hint-${s.key}" />
         ${stepButton(s, 1)}
         ${s.unit === 'unitYrs' ? '<span class="mono text-slate-500 w-8" data-i18n="unitYrs"></span>' : `<span class="mono text-slate-500 w-8">${s.unit}</span>`}
@@ -3423,16 +3425,16 @@ const calcSliderTemplate = s => `
     <input type="range" id="calc-range-${s.key}" data-calc="${s.key}" class="slider"
       min="${s.min}" max="${s.max}" step="${s.step}" data-i18n-aria-label="${s.label}" />
     ${s.key === 'deficit'
-      ? '<p id="calc-live-deficit" class="text-sm font-semibold text-emerald-700 dark:text-emerald-400" aria-live="polite"></p>'
+      ? '<p id="calc-live-deficit" class="text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></p>'
       : ''}
-    <p id="calc-range-hint-${s.key}" class="text-xs text-slate-500 dark:text-slate-400 -mt-1">
-      ${s.hint ? `<span data-i18n="${s.hint}"></span> ` : ''}<span class="mono">(${s.min} – ${s.max})</span>
+    <p id="calc-range-hint-${s.key}" class="text-xs text-slate-500 dark:text-slate-400 -mt-1 text-pretty">
+      ${s.hint ? `<span data-i18n="${s.hint}"></span> ` : ''}<span class="mono">(${s.min}–${s.max})</span>
     </p>
   </div>`;
 
 const activitySelectTemplate = () => `
   <div class="flex flex-col gap-1.5 justify-center">
-    <label for="calc-activity" class="text-xs font-medium" data-i18n="calcActivity"></label>
+    <label for="calc-activity" class="text-xs font-bold" data-i18n="calcActivity"></label>
     <select id="calc-activity" data-calc="activity" class="select-themed bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
       ${ACTIVITY_LEVELS.map(a => `<option value="${a.factor}" data-i18n="${a.label}"></option>`).join('')}
     </select>
@@ -3471,8 +3473,8 @@ function renderAll() {
 function renderDashboard(dayMeals, goals, date) {
   const total = sumNutrients(dayMeals);
   $('#dashboardTitle').textContent = date === todayStr() ? t('dashToday') : t('dashDate', { d: date.slice(5).replace('-', '/') });
-  $('#totalCalDisplay').textContent = total.cal;
-  $('#goalCalDisplay').textContent = goals.cal;
+  $('#totalCalDisplay').textContent = fmtNum(total.cal);
+  $('#goalCalDisplay').textContent = fmtNum(goals.cal);
   $('#mealCountDisplay').textContent = t('mealsLogged', { n: dayMeals.length });
   $('#suggestBtn').classList.toggle('hidden', date !== todayStr());      // suggestions are for what is left of today
 
@@ -3481,7 +3483,7 @@ function renderDashboard(dayMeals, goals, date) {
   const status = dayStatus(total.cal, goals.cal, dayMeals.length);
   const isOver = status === 'over';
   const remainEl = $('#remainCalDisplay'), badge = $('#calorieStatusBadge');
-  remainEl.innerHTML = `${Math.abs(remain)}<span class="text-xl ml-1.5">kcal</span>`;   // the label above says remaining or over
+  remainEl.innerHTML = `${fmtNum(Math.abs(remain))}<span class="text-xl ml-1.5">kcal</span>`;   // the label above says remaining or over
   const label = $('#remainCalLabel');                          // "remaining" vs "over target"
   label.dataset.i18n = remain >= 0 ? 'remainCalLabel' : 'overCalLabel'; label.textContent = t(label.dataset.i18n);
   remainEl.className = `text-5xl sm:text-6xl font-bold leading-none mt-1 mono ${isOver
@@ -3493,12 +3495,13 @@ function renderDashboard(dayMeals, goals, date) {
     : isOver
       ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50'
       : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50';
-  badge.className = `text-xs font-semibold px-2.5 py-1 rounded-full border ${badgeTone}`;
+  badge.className = `text-xs font-bold px-2.5 py-1 rounded-full border ${badgeTone}`;
 
-  const ratio = goals.cal > 0 ? Math.min(1, total.cal / goals.cal) : 0;
+  const ratio = goals.cal > 0 ? Math.min(1, Math.max(0, total.cal / goals.cal)) : 0;
   const bar = $('#calBar');
-  bar.style.width = `${Math.round(ratio * 100)}%`;
-  bar.className = `h-full rounded-full transition-all duration-500 ${isOver ? 'bg-amber-500' : 'bg-slate-900 dark:bg-slate-100'}`;
+  bar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+  bar.className = `w-full h-full rounded-full origin-left transition-[transform,background-color] duration-500 ${
+    isOver ? 'bg-amber-500' : 'bg-slate-900 dark:bg-slate-100'}`;
   renderPlates(dayMeals, date);
 
   // Percentages are not capped (e.g. 132%). Going over a macro is marked with an amber pill and
@@ -3506,39 +3509,48 @@ function renderDashboard(dayMeals, goals, date) {
   MACROS.forEach(m => {
     const val = total[m.field], goal = goals[m.field];
     const pct = goal > 0 ? Math.round((val / goal) * 100) : 0, macroOver = pct > 100;
+    const fill = goal > 0 ? Math.min(1, Math.max(0, val / goal)) : 0;
     const pctEl = $('#pct' + m.id), overEl = $('#over' + m.id), prog = $('#prog' + m.id);
-    $('#total' + m.id).textContent = val; $('#goal' + m.id).textContent = goal; pctEl.textContent = pct + '%';
+    $('#total' + m.id).textContent = fmtNum(val); $('#goal' + m.id).textContent = fmtNum(goal); pctEl.textContent = pct + '%';
     pctEl.className = macroOver ? 'font-bold text-amber-700 dark:text-amber-400' : '';
-    overEl.textContent = macroOver ? t('overBy', { n: val - goal }) : '';
+    overEl.textContent = macroOver ? t('overBy', { n: fmtNum(val - goal) }) : '';
     overEl.classList.toggle('hidden', !macroOver);
-    $('#bar' + m.id).style.width = Math.min(100, pct) + '%';
+    $('#bar' + m.id).style.transform = `scaleX(${fill.toFixed(4)})`;
     prog.classList.toggle('ring-2', macroOver); prog.classList.toggle('ring-amber-400', macroOver); prog.classList.toggle('dark:ring-amber-500', macroOver);
     prog.setAttribute('aria-valuenow', Math.min(100, pct));
     prog.setAttribute('aria-valuetext', `${pct}%`);
   });
 }
 
-/** One plate in the day strip: the meal's photo on a round plate, its time and kcal. Tapping a photo opens it. */
+/** Minimalist celadon rimmed-plate well shown on photo-less plates and while thumbnails load. */
+const emptyPlateFace = initial => `
+  <span class="absolute inset-2 rounded-full border border-slate-200 dark:border-night-border pointer-events-none" aria-hidden="true"></span>
+  <span class="relative text-lg font-bold text-emerald-700 dark:text-emerald-300" aria-hidden="true">${esc(initial)}</span>`;
+
+/** One plate in the day strip: the meal's photo on a round rimmed plate, its time and kcal. Tapping a photo opens it. */
 const plateTemplate = m => {
-  const kcal = Math.round(num(m.cal)), label = `${m.time} ${m.name} ${kcal} kcal`;
+  const kcal = Math.round(num(m.cal)), initial = [...m.name][0] || '', label = `${m.time} ${m.name} ${fmtNum(kcal)} kcal`;
+  const rimCls = 'relative w-[84px] h-[84px] rounded-full border-4 border-white dark:border-night-border '
+    + 'ring-1 ring-slate-200 dark:ring-night-border bg-slate-50 dark:bg-night-panel '
+    + 'flex items-center justify-center overflow-hidden';
   const face = m.photoId
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
-         class="relative w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-night-border overflow-hidden
-                bg-slate-200 dark:bg-night-panel flex items-center justify-center text-2xl text-slate-500
-                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
-         <span aria-hidden="true">${esc([...m.name][0] || '')}</span>
+         class="${rimCls} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+         ${emptyPlateFace(initial)}
          <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img class="w-full h-full object-cover" alt="" /></span>
        </button>`
-    : `<div class="w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-night-border bg-slate-200 dark:bg-night-panel
-         flex items-center justify-center text-2xl text-slate-500" role="img" aria-label="${esc(label)}">${esc([...m.name][0] || '')}</div>`;
+    : `<div class="${rimCls}" role="img" aria-label="${esc(label)}">${emptyPlateFace(initial)}</div>`;
   return `<div class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start">${face}
     <div class="text-sm text-slate-500 dark:text-slate-400 mt-1">${esc(m.time)}</div>
-    <div class="text-lg font-bold leading-tight">${kcal}</div></div>`;
+    <div class="text-lg font-bold leading-tight mono">${fmtNum(kcal)}</div></div>`;
 };
 const nextPlateTemplate = () => `
-  <button type="button" data-action="shoot-meal" class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start">
-    <span class="w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600 dark:border-emerald-400 text-emerald-600
-                 dark:text-emerald-400 flex flex-col items-center justify-center gap-0.5">${icon('camera')}
+  <button type="button" data-action="shoot-meal"
+    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start rounded-xl
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+    <span class="w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600/80 dark:border-emerald-400/80
+                 bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300
+                 flex flex-col items-center justify-center gap-0.5">${icon('camera')}
       <span class="text-sm font-bold">${t('plateNext')}</span></span>
   </button>`;
 /** The day strip above the totals: meals in time order, plus an empty plate for the next one (today only). */
@@ -3556,20 +3568,20 @@ function renderPlates(dayMeals, date) {
 
 const periodBadge = time => {
   const p = mealPeriod(time);
-  return `<span class="${PERIOD_CLASSES[p.tone]} px-2 py-0.5 rounded text-xs font-semibold">${p.icon} ${t(p.label)}</span>`;
+  return `<span class="${PERIOD_CLASSES[p.tone]} px-2 py-0.5 rounded text-xs font-bold">${t(p.label)}</span>`;
 };
 
 const fmtMacro = v => round1(num(v));
 /** One food item inside an expanded meal card: name, weight, kcal and P / C / F. */
 const mealItemTemplate = it => `
-  <div class="bg-white dark:bg-night-card px-2.5 py-1.5 rounded-lg border border-slate-100 dark:border-night-border">
+  <div class="bg-slate-50/80 dark:bg-night-panel/60 px-3 py-2 rounded-lg">
     <div class="flex items-center justify-between gap-2">
-      <span class="font-medium">${esc(it.name)} <span class="text-slate-400 mono">(${Math.round(it.weight)}g)</span></span>
-      <span class="mono text-emerald-600 dark:text-emerald-400 font-semibold shrink-0">${Math.round(it.cal)} kcal</span>
+      <span>${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono">(${fmtNum(Math.round(it.weight))} g)</span></span>
+      <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
     </div>
     <div class="mono text-xs mt-0.5 flex gap-2.5">
-      <span class="text-rose-600 dark:text-rose-300">P ${fmtMacro(it.p)}g</span><span
-        class="text-amber-700 dark:text-amber-400">C ${fmtMacro(it.c)}g</span><span class="text-sky-600 dark:text-sky-400">F ${fmtMacro(it.f)}g</span>
+      <span class="text-rose-600 dark:text-rose-300">P ${fmtMacro(it.p)} g</span><span
+        class="text-amber-700 dark:text-amber-400">C ${fmtMacro(it.c)} g</span><span class="text-sky-600 dark:text-sky-400">F ${fmtMacro(it.f)} g</span>
     </div>
   </div>`;
 
@@ -3581,11 +3593,11 @@ const mealThumbTemplate = m => !m.photoId ? '' : `
     aria-label="${t('photoView')}"><img alt="" class="w-full h-full object-cover" /></button>`;
 
 const CHIP_CLASSES = {
-  photo: 'text-xs text-emerald-700 dark:text-emerald-300 font-medium bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border '
+  photo: 'text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border '
     + 'border-emerald-100 dark:border-emerald-800/50',
-  quick: 'text-xs text-amber-700 dark:text-amber-300 font-medium bg-amber-50 dark:bg-amber-950/70 px-1.5 py-0.5 rounded border '
+  quick: 'text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/70 px-1.5 py-0.5 rounded border '
     + 'border-amber-100 dark:border-amber-800/50',
-  demo: 'text-xs font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
+  demo: 'text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
 };
 /** How the meal was logged: "2 angles" (a button that opens the photos when they were kept), "Description" or "Quick log". */
 function mealSourceChip(m) {
@@ -3600,7 +3612,7 @@ function mealSourceChip(m) {
 
 function mealCardTemplate(m, isFavorite) {
   return `
-  <article class="panel p-4" data-meal-id="${esc(m.id)}">
+  <article class="py-4 first:pt-1 last:pb-1" data-meal-id="${esc(m.id)}">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
       <div class="flex items-center gap-3 min-w-0">
         ${mealThumbTemplate(m)}
@@ -3612,7 +3624,7 @@ function mealCardTemplate(m, isFavorite) {
         </div>
       </div>
       <div class="flex items-center gap-1 ml-auto">
-        <span class="mono font-bold text-emerald-600 dark:text-emerald-400 text-base mr-1 whitespace-nowrap">${m.cal} <span class="text-xs">kcal</span></span>
+        <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
         <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
           class="w-10 h-10 inline-flex items-center justify-center rounded-lg
                  hover:bg-slate-100 dark:hover:bg-night-hover
@@ -3635,20 +3647,20 @@ function mealCardTemplate(m, isFavorite) {
           title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
       </div>
     </div>
-    ${m.reasoning ? `<p class="text-xs text-slate-500 dark:text-slate-400 mb-2 leading-relaxed">${esc(m.reasoning)}</p>` : ''}
-    <details class="pt-1 border-t border-slate-100 dark:border-night-border">
+    ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty">${esc(m.reasoning)}</p>` : ''}
+    <details class="pt-1">
       <summary class="flex flex-wrap items-center justify-between gap-2">
-        <span class="flex gap-2 text-xs mono">
-          <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-semibold">P: ${m.p}g</span>
-          <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-semibold">C: ${m.c}g</span>
-          <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-semibold">F: ${m.f}g</span>
+        <span class="flex flex-wrap gap-2 text-xs mono">
+          <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold">P ${m.p} g</span>
+          <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-bold">C ${m.c} g</span>
+          <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-bold">F ${m.f} g</span>
         </span>
-        ${m.items.length ? `<span class="text-xs text-slate-500 flex items-center gap-1 font-medium">
+        ${m.items.length ? `<span class="text-xs text-slate-500 flex items-center gap-1">
           ${t('ingredients', { n: m.items.length })}
           ${icon('chevron-down', 'text-xs chev transition')}
         </span>` : ''}
       </summary>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
         ${m.items.map(mealItemTemplate).join('')}
       </div>
       <div class="flex justify-end gap-2 mt-2">
@@ -3659,11 +3671,19 @@ function mealCardTemplate(m, isFavorite) {
   </article>`;
 }
 
+const emptyPlateIllustration = () => `
+  <svg viewBox="0 0 80 80" class="w-16 h-16 mx-auto mb-3 text-slate-300 dark:text-night-border" fill="none" aria-hidden="true">
+    <circle cx="40" cy="40" r="34" class="fill-slate-50 dark:fill-night-panel" stroke="currentColor" stroke-width="2"/>
+    <circle cx="40" cy="40" r="24" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <path d="M27 32a15 15 0 0 1 13-7" class="stroke-emerald-600/60 dark:stroke-emerald-400/60" stroke-width="1.75" stroke-linecap="round"/>
+  </svg>`;
+
 function renderTimeline(dayMeals) {
   const el = $('#timeline');
   if (!dayMeals.length) {
-    el.innerHTML = `<div class="text-center py-12 text-slate-400 panel border-dashed">${icon('utensils', 'text-2xl mb-2')}
-      <div class="text-sm font-medium">${t('noMeals')}</div><p class="text-xs mt-1">${t('noMealsHint')}</p></div>`;
+    el.innerHTML = `<div class="text-center py-10 text-slate-500 dark:text-night-muted">${emptyPlateIllustration()}
+      <div class="text-base font-bold text-slate-700 dark:text-slate-200">${t('noMeals')}</div>
+      <p class="text-sm mt-1 text-pretty">${t('noMealsHint')}</p></div>`;
     return;
   }
   const favIds = new Set(db.favs().map(f => f.id));               // ★ = the meal is linked to an existing favorite
@@ -3687,21 +3707,22 @@ function renderHistory(meals) {
   body.innerHTML = dates.map(date => {
     const goals = goalsOn(history, date) || current;
     const d = days[date], diff = d.cal - goals.cal, status = dayStatus(d.cal, goals.cal, d.n);
-    const label = { weightOnly: t('weightOnly'), onTarget: t('onTarget'), over: `+${diff} kcal`, under: `${diff} kcal` }[status];
+    const label = { weightOnly: t('weightOnly'), onTarget: t('onTarget'),
+      over: `+${fmtNum(diff)} kcal`, under: `−${fmtNum(Math.abs(diff))} kcal` }[status];
     const w = weightByDate[date];
     return `<button type="button" data-action="jump-date" data-date="${date}"
-      class="history-row panel w-full text-left p-3 flex items-center gap-3
-             hover:border-emerald-400 focus-visible:outline-none focus-visible:ring-2
-             focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+      class="history-row w-full text-left py-3 px-1 flex items-center gap-3 rounded-lg
+             hover:bg-slate-50 dark:hover:bg-night-panel/50 transition-colors focus-visible:outline-none
+             focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
       <div class="w-14 shrink-0">
         <div class="font-bold mono">${date.slice(5).replace('-', '/')}</div>
         <div class="text-xs text-slate-500">${t('mealsN', { n: d.n })}</div>
       </div>
       <div class="flex-1 min-w-0">
-        <div class="mono font-semibold whitespace-nowrap">
-          ${d.n ? `${d.cal} <span class="text-xs text-slate-500 font-normal">/ ${goals.cal} kcal</span>` : '--'}
+        <div class="mono font-bold whitespace-nowrap">
+          ${d.n ? `${fmtNum(d.cal)} <span class="text-xs text-slate-500 font-normal">/ ${fmtNum(goals.cal)} kcal</span>` : '--'}
         </div>
-        <div class="text-xs text-slate-500 mono">${[...(d.n ? [`P ${d.p}`, `C ${d.c}`, `F ${d.f}`] : []), ...(w ? [`${w.toFixed(1)} kg`] : [])]
+        <div class="text-xs text-slate-500 mono">${[...(d.n ? [`P ${d.p} g`, `C ${d.c} g`, `F ${d.f} g`] : []), ...(w ? [`${w.toFixed(1)} kg`] : [])]
           .map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</div>
       </div>
       <span class="${DAY_STATUS_CLASSES[status]} shrink-0">${label}</span>
@@ -3712,18 +3733,18 @@ function renderHistory(meals) {
 
 function renderFavorites() {
   const favs = db.favs();
-  $('#favoritesList').innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-400">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
+  $('#favoritesList').innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
     <button type="button" data-action="quick-log" data-idx="${i}"
-      class="btn btn-soft rounded-xl px-3 py-2">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
-      <span>${esc(f.name)}</span><span class="mono text-emerald-600 dark:text-emerald-400 font-bold ml-1">${Math.round(f.cal)} kcal</span></button>`).join('');
+      class="btn btn-soft px-3 py-2">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
+      <span>${esc(f.name)}</span><span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1">${fmtNum(Math.round(f.cal))} kcal</span></button>`).join('');
 }
 
 function renderFavManage() {
   const favs = db.favs();
   $('#favManageList').innerHTML = favs.length ? favs.map((f, i) => `
     <div class="flex items-center justify-between bg-white dark:bg-night-card px-3 py-2 rounded-lg border border-slate-200 dark:border-night-border text-xs">
-      <div><div class="font-bold">${esc(f.name)}</div><div
-        class="text-xs text-slate-400 mono">${Math.round(f.cal)} kcal (P:${f.p}g / C:${f.c}g / F:${f.f}g)</div></div>
+      <div><div class="font-bold text-sm">${esc(f.name)}</div><div
+        class="text-xs text-slate-500 dark:text-night-muted mono">${fmtNum(Math.round(f.cal))} kcal · P ${f.p} g · C ${f.c} g · F ${f.f} g</div></div>
       <span class="flex shrink-0">
         <button type="button" data-action="edit-fav" data-idx="${i}"
           class="w-10 h-10 inline-flex items-center justify-center text-slate-400
@@ -3734,20 +3755,20 @@ function renderFavManage() {
                  hover:text-rose-600 dark:hover:text-rose-400 rounded-lg"
           aria-label="${t('delete')}">${icon('trash')}</button>
       </span>
-    </div>`).join('') : `<div class="text-xs text-slate-400 text-center py-2">${t('noFav')}</div>`;
+    </div>`).join('') : `<div class="text-xs text-slate-500 text-center py-2">${t('noFav')}</div>`;
 }
 
-const statTile = (label, val, sub, cls = '') => `<div class="panel p-3.5"><div class="text-xs text-slate-400 font-medium">${label}</div>
-  <div class="text-xl font-extrabold mono mt-1 ${cls}">${val}</div>${sub ? `<div class="text-xs text-slate-400 mt-0.5 mono">${sub}</div>` : ''}</div>`;
-const kgHtml = v => `${v} <span class="text-xs font-normal text-slate-500">kg</span>`;
+const statTile = (label, val, sub, cls = '') => `<div class="first:pr-4 last:pl-4"><div class="text-sm text-slate-500 dark:text-night-muted">${label}</div>
+  <div class="text-2xl font-bold mono mt-0.5 ${cls}">${val}</div>${sub ? `<div class="text-xs text-slate-500 dark:text-night-muted mt-0.5 mono">${sub}</div>` : ''}</div>`;
+const kgHtml = v => `${v} <span class="text-sm font-normal text-slate-500">kg</span>`;
 
 function renderWeight() {
   const date = selectedDate(), list = db.weights();
   // A past date is spelled out in an amber pill, so nobody logs today's weight onto yesterday by accident
   const isToday = date === todayStr(), dateLabel = $('#weightDateLabel');
   dateLabel.textContent = isToday ? t('today') : t('weightForDate', { d: date.slice(5).replace('-', '/') });
-  dateLabel.className = isToday ? 'font-semibold'
-    : 'font-semibold text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300';
+  dateLabel.className = isToday ? 'font-bold'
+    : 'font-bold text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300';
   $('#weightDeleteBtn').classList.toggle('hidden', !list.some(w => w.date === date));
   const input = $('#dailyWeightInput');
   if (document.activeElement !== input) {                    // never overwrite what the user is typing
@@ -3779,7 +3800,7 @@ function renderCalcExplain(cs, r) {
   const v = { w: cs.weight, pk: cs.protein_g_kg, fp: cs.fat_pct, cal: fmtNum(r.target),
     p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal) };
   const line = (cls, key) => `<div class="flex gap-1.5"><span class="${cls} font-bold shrink-0">●</span><span class="mono">${esc(t(key, v))}</span></div>`;
-  $('#calcExplain').innerHTML = `<div class="font-semibold">${esc(t('calcExplainHead'))}</div>`
+  $('#calcExplain').innerHTML = `<div class="font-bold">${esc(t('calcExplainHead'))}</div>`
     + line('text-rose-600 dark:text-rose-300', 'calcExplainP') + line('text-sky-600 dark:text-sky-300', 'calcExplainF')
     + line('text-amber-700 dark:text-amber-400', macrosExceedTarget(cs) ? 'calcExplainCZero' : 'calcExplainC');
 }
@@ -3797,10 +3818,10 @@ const itemNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
            dark:text-slate-100 w-full" /></label>`;
 function analysisItemTemplate(it, i) {
   const n = itemNutrients(it, state.portion);
-  return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">
+  return `<div data-idx="${i}" class="py-3 first:pt-0 last:pb-0 space-y-2">
     <div class="flex items-center gap-2">
       <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
-        class="field flex-1 min-w-0 py-1.5 font-medium text-base sm:text-sm" />
+        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
       <button type="button" data-action="remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
@@ -3878,7 +3899,7 @@ function renderAnalysisTotals() {
   const ranged = !a.dirty && a.items.length && a.items.every(it => it.range);
   const lo = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.lowCal, 0) * state.portion) : 0;
   const hi = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.highCal, 0) * state.portion) : 0;
-  $('#resRange').textContent = ranged ? t('rangeText', { lo, hi }) : '';
+  $('#resRange').textContent = ranged ? t('rangeText', { lo: fmtNum(lo), hi: fmtNum(hi) }) : '';
   $('#resRange').classList.toggle('hidden', !ranged);
   // Fat ledger (precise mode): where the fat comes from and its plausible range, until the user edits.
   const ledger = !a.dirty && a.items.length ? fatLedger(a.items, state.portion) : null;
@@ -3892,7 +3913,7 @@ function renderAnalysisTotals() {
       $('#resFatRange').textContent = t('ledgerRange', { lo: ledger.lo, hi: ledger.hi }) + (ledger.from ? ' · ' + t('ledgerFrom', { name: ledger.from }) : '');
     }
   }
-  $('#resTotalCal').textContent = total.cal; $('#resTotalP').textContent = total.p;
+  $('#resTotalCal').textContent = fmtNum(total.cal); $('#resTotalP').textContent = total.p;
   $('#resTotalC').textContent = total.c; $('#resTotalF').textContent = total.f;
 }
 
@@ -3910,13 +3931,13 @@ function renderCalc() {
     b.className = `px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full transition
       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
       dark:focus-visible:ring-emerald-400 ${on
-      ? 'font-semibold bg-emerald-600 text-white'
-      : 'font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white'}`;
+      ? 'font-bold bg-emerald-600 text-white'
+      : 'font-normal text-slate-500 hover:text-slate-900 dark:hover:text-white'}`;
     b.setAttribute('aria-pressed', String(on));
   });
   $('#calc-bmr').textContent = fmtNum(r.bmr); $('#calc-tdee').textContent = fmtNum(r.tdee);
   $('#calc-target').textContent = fmtNum(r.target);
-  ['p', 'c', 'f'].forEach(k => { $(`#calc-${k}-g`).textContent = r[k].g + 'g'; });
+  ['p', 'c', 'f'].forEach(k => { $(`#calc-${k}-g`).textContent = r[k].g + ' g'; });
   $('#calcWarn').classList.toggle('hidden', !macrosExceedTarget(cs));
   $('#calc-live-deficit').textContent = deficitText(cs.deficit);
   const floor = lowTargetFloor(cs, r), tooLow = r.target < floor, bmrWarn = $('#calcBmrWarn');
@@ -3937,7 +3958,7 @@ const jobButton = (action, id, labelKey, cls = 'btn-soft') => `<button type="but
 const elapsedSeconds = job => Math.round((Date.now() - job.startedAt) / 1000);
 const jobFailedView = j => ({
   body: `
-    <div class="text-sm font-medium text-rose-600 dark:text-rose-300">${esc(j.error || '')}</div>
+    <div class="text-sm font-bold text-rose-600 dark:text-rose-300">${esc(j.error || '')}</div>
     <div class="text-xs text-slate-500 mono">${esc(j.date)} ${esc(j.time)}</div>`,
   actions: jobButton('job-retry', j.id, 'jobRetry', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
 });
@@ -3946,10 +3967,10 @@ const jobStageKey = j => (IS_CLAUDE && j.mode === 'precise' ? (j.stage === 2 ? '
 const JOB_VIEWS = {
   running: j => ({
     body: `
-      <div class="flex items-center gap-1.5 text-sm font-medium">
+      <div class="flex items-center gap-1.5 text-sm font-bold">
         ${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
         <span>${t(jobStageKey(j))}</span>
-        <span class="mono text-slate-500" data-elapsed="${esc(j.id)}">${elapsedSeconds(j)}s</span>
+        <span class="mono text-slate-500 font-normal" data-elapsed="${esc(j.id)}">${elapsedSeconds(j)}s</span>
       </div>
       <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${IS_CLAUDE
         ? t('claudeKeepOpen', { range: t(/opus/.test(j.model || '') ? 'claudeTimeOpus' : 'claudeTimeDefault') }) : t('jobKeepOpen')}</div>
@@ -3959,9 +3980,9 @@ const JOB_VIEWS = {
   }),
   done: j => ({
     body: `
-      <div class="text-sm font-semibold">✓ ${esc(j.result.name)}</div>
+      <div class="text-sm font-bold">${esc(j.result.name)}</div>
       <div class="text-xs text-slate-500">
-        ${roundedTotals(j.result.items).cal} kcal · ${esc(j.time)}${j.result.isDemo ? ` · ${t('demoBadge')}` : ''}
+        ${fmtNum(roundedTotals(j.result.items).cal)} kcal · ${esc(j.time)}${j.result.isDemo ? ` · ${t('demoBadge')}` : ''}
       </div>${IS_CLAUDE ? `<div class="text-xs text-amber-700 dark:text-amber-400">${t('claudeUnsaved')}</div>` : ''}`,
     actions: jobButton('job-open', j.id, 'jobOpen', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
   }),
@@ -3978,7 +3999,7 @@ function renderJobs() {
       ? `<img src="${esc(src)}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
       : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-night-track shrink-0"></div>';
     return `
-      <div class="panel p-3 flex flex-wrap items-center gap-3">
+      <div class="bg-slate-50 dark:bg-night-panel rounded-xl p-3 flex flex-wrap items-center gap-3">
         ${thumb}
         <div class="min-w-0 flex-1 basis-40">${body}</div>
         <div class="flex gap-2 ml-auto">${actions}</div>
@@ -4054,7 +4075,12 @@ const appMenu = {
 function renderThemeIcon() {
   const el = $('#themeIcon'), dark = state.theme === 'dark';
   $('use', el).setAttribute('href', dark ? '#i-sun' : '#i-moon');
-  el.setAttribute('class', 'icon ' + (dark ? 'text-amber-400' : 'text-slate-600'));
+  el.setAttribute('class', 'icon text-slate-500 dark:text-night-muted');
+  const lbl = $('#themeLabel');
+  if (lbl) {
+    lbl.dataset.i18n = dark ? 'themeSwitchLight' : 'themeSwitch';
+    lbl.textContent = t(lbl.dataset.i18n);
+  }
 }
 
 /* ── 10. Features ───────────────────────────────────────────────────── */
@@ -4405,7 +4431,7 @@ function openJobResult(id, el, { scroll = true } = {}) {
   setPortion(100);
   confirmTwice.reset();
   renderAnalysis();
-  if (scroll) $('#analysisResultBox')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+  if (scroll) $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' });
 }
 
 /* 10.4 Analysis editor */
@@ -4569,11 +4595,11 @@ const REF_CHIP_CLASS = {
   on: 'bg-emerald-600 border-emerald-600 text-white',
   off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
 };
-const REF_LINK_CLASS = 'text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[36px]';
+const REF_LINK_CLASS = 'text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[36px]';
 const refChipTemplate = (r, on) => `
   <button type="button" data-action="toggle-ref" data-id="${esc(r.id)}" aria-pressed="${on}"
     class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 min-h-[36px] rounded-full border
-           text-xs font-medium ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
+           text-xs font-normal ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
     ${on ? icon('check') : ''}${esc(r.name)}
     <span class="${on ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}">${esc(r.size)}</span>
   </button>`;
@@ -4581,7 +4607,7 @@ const refManageRowTemplate = r => `
   <div class="flex items-center justify-between gap-2 bg-white dark:bg-night-card pl-3 pr-1 rounded-lg
               border border-slate-200 dark:border-night-border text-sm">
     <span class="min-w-0 py-2 break-words">
-      <span class="font-semibold">${esc(r.name)}</span> <span class="text-slate-500 dark:text-slate-400">${esc(r.size)}</span>
+      <span class="font-bold">${esc(r.name)}</span> <span class="text-slate-500 dark:text-slate-400">${esc(r.size)}</span>
     </span>
     <button type="button" data-action="remove-ref" data-id="${esc(r.id)}" aria-label="${t('delete')}"
       class="w-10 h-10 shrink-0 inline-flex items-center justify-center text-slate-400
@@ -4715,7 +4741,7 @@ function editRowTemplate(it, i) {
   return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">
     <div class="flex items-center gap-2">
       <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="${esc(t('foodNameLabel'))}"
-        class="field flex-1 min-w-0 py-1.5 font-medium text-base sm:text-sm" />
+        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
       <button type="button" data-action="edit-remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
@@ -4736,7 +4762,7 @@ function renderMealEditor() {
 }
 function renderMealEditorTotals() {
   const tot = roundedTotals(state.editing.items);
-  $('#editTotals').textContent = `${tot.cal} kcal · P ${tot.p}g · C ${tot.c}g · F ${tot.f}g`;
+  $('#editTotals').textContent = `${fmtNum(tot.cal)} kcal · P ${tot.p} g · C ${tot.c} g · F ${tot.f} g`;
 }
 function onEditInput(el) {
   const tr = el.closest('[data-idx]'), i = Number(tr.dataset.idx), item = state.editing?.items[i]; if (!item) return;
@@ -4885,7 +4911,7 @@ function applyGoals() {
   // Record the weight only when it was changed in the calculator; otherwise this would
   // copy the latest weight onto whatever date happens to be selected.
   if ($('#syncWeightOnSaveGoal').checked && draft.weight !== db.weights().at(-1)?.weight) saveWeight(draft.weight);
-  modal.close(); toast(t('goalApplied', goals)); renderAll();
+  modal.close(); toast(t('goalApplied', { ...goals, cal: fmtNum(goals.cal) })); renderAll();
 }
 function resetCalc() {
   state.calcDraft = { ...DEFAULT_CALC };
@@ -5079,11 +5105,11 @@ async function copyDiagnostics() {
 /* 10.9 API settings */
 const CUSTOM_MODEL = '__custom__';
 const TIER_BADGE_CLASSES = {
-  paid: 'inline-flex items-center px-2 py-0.5 rounded-full font-semibold border bg-emerald-50 dark:bg-emerald-950/60 '
+  paid: 'inline-flex items-center px-2 py-0.5 rounded-full font-bold border bg-emerald-50 dark:bg-emerald-950/60 '
     + 'text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50',
-  free: 'inline-flex items-center px-2 py-0.5 rounded-full font-semibold border bg-sky-50 dark:bg-sky-950/60 '
+  free: 'inline-flex items-center px-2 py-0.5 rounded-full font-bold border bg-sky-50 dark:bg-sky-950/60 '
     + 'text-sky-700 dark:text-sky-300 border-sky-200/60 dark:border-sky-800/50',
-  unknown: 'inline-flex items-center px-2 py-0.5 rounded-full font-semibold border bg-slate-100 dark:bg-night-track '
+  unknown: 'inline-flex items-center px-2 py-0.5 rounded-full font-bold border bg-slate-100 dark:bg-night-track '
     + 'text-slate-600 dark:text-slate-300 border-slate-200 dark:border-night-border'
 };
 const modalModelTagText = val => (IS_CLAUDE ? claudeAI.label(val) : (val === AUTO_MODEL ? t('modelAutoTag') : val));
@@ -5345,9 +5371,9 @@ function renderBanner() {
   if (!banner) { el.innerHTML = ''; return; }
   el.innerHTML = `<div
     class="panel bg-amber-50 dark:bg-amber-950/40 border-amber-200
-           dark:border-amber-800/60 px-4 py-2.5 flex flex-wrap items-center
+           dark:border-amber-800/60 px-4 py-3 flex flex-wrap items-center
            justify-between gap-2 text-sm">
-    <span class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-medium">${icon('circle-alert')}${t(banner.text, banner.vars)}</span>
+    <span class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold">${icon('circle-alert')}${t(banner.text, banner.vars)}</span>
     <span class="flex flex-wrap gap-2">${banner.actions.map(([action, label, cls, modalId]) =>
       `<button type="button" data-action="${action}" ${modalId ? `data-modal="${modalId}"` : ''}
         class="btn ${cls} text-xs px-3 py-1.5">${t(label)}</button>`).join('')}</span>
@@ -5415,45 +5441,56 @@ function showOnboardingStep(step) {
   if (step !== 'welcome') onboarding.save({ status: onboarding.status() === 'done' ? 'done' : 'setup', step });
   $('#obBack').classList.toggle('invisible', step === 'welcome');
   $('#obBack').dataset.step = step;
-  $('#obDots').innerHTML = step === 'welcome' ? '' : Array.from({ length: OB_STEPS }, (_, i) =>
-    `<span
-      class="h-1.5 rounded-full transition-all
-             ${i + 1 === step ? 'w-6 bg-emerald-600' : i + 1 < step ? 'w-3 bg-emerald-400' : 'w-3 bg-slate-300 dark:bg-slate-600'}"></span>`).join('')
-    + `<span class="sr-only">${t('obStepOf', { n: step })}</span>`;
+  $('#obDots').innerHTML = step === 'welcome' ? '' : Array.from({ length: OB_STEPS }, (_, i) => {
+    const done = i + 1 <= step, tone = i + 1 === step ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-emerald-400 dark:bg-emerald-500';
+    return `<span class="w-7 h-1.5 rounded-full bg-slate-200 dark:bg-night-track overflow-hidden"><span
+      class="block w-full h-full rounded-full origin-left transition-[transform,background-color] duration-300 ${done ? tone : 'bg-transparent'}"
+      style="transform:scaleX(${done ? 1 : 0})"></span></span>`;
+  }).join('') + `<span class="sr-only">${t('obStepOf', { n: step })}</span>`;
   $('#obBody').innerHTML = OB_STEP_VIEWS[step]();
   OB_STEP_AFTER[step]?.();
   $('#obBody [data-ob-focus]')?.focus();
 }
 
 const obHeading = (title, sub) => `<div><h2 id="obTitle" tabindex="-1" data-ob-focus
-  class="text-xl sm:text-2xl font-bold tracking-tight focus:outline-none">${t(title)}</h2>
-  ${sub ? `<p class="text-sm text-slate-500 dark:text-slate-400 mt-1">${t(sub)}</p>` : ''}</div>`;
+  class="text-xl sm:text-2xl font-bold tracking-tight text-balance focus:outline-none">${t(title)}</h2>
+  ${sub ? `<p class="text-sm text-slate-500 dark:text-slate-400 mt-1 text-pretty">${t(sub)}</p>` : ''}</div>`;
 const choiceCard = (name, value, checked, title, desc, iconHtml = '') => `
   <label
     class="panel flex items-start gap-3 p-3 cursor-pointer
            has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50
            dark:has-[:checked]:bg-emerald-950/40">
     <input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} class="mt-1 accent-emerald-600" />
-    ${iconHtml}<span><span class="block text-sm font-semibold">${title}</span>${desc ? `<span
+    ${iconHtml}<span><span class="block text-sm font-bold">${title}</span>${desc ? `<span
       class="block text-xs text-slate-500 dark:text-slate-400">${desc}</span>` : ''}</span>
   </label>`;
 
+const obBrandMark = () => `
+  <svg viewBox="0 0 36 36" class="w-8 h-8 shrink-0" aria-hidden="true">
+    <rect width="36" height="36" rx="9" fill="#3F6E5E"/>
+    <circle cx="18" cy="18" r="11" fill="#EDF1EE"/>
+    <circle cx="18" cy="18" r="7.8" fill="#FFFFFF" stroke="#B3D2C4" stroke-width="1.2"/>
+    <circle cx="18" cy="18" r="2.1" fill="#3F6E5E"/>
+  </svg>`;
+
 const OB_STEP_VIEWS = {
   welcome: () => `
-    <div class="text-center space-y-2 pt-2">
-      <div
-        class="w-14 h-14 mx-auto rounded-2xl bg-emerald-600 dark:bg-emerald-500
-               flex items-center justify-center text-white text-2xl">${icon('camera')}</div>
-      <h2 id="obTitle" tabindex="-1" data-ob-focus class="text-2xl font-bold tracking-tight focus:outline-none">${t('obWelcomeTitle')}</h2>
-      <p class="text-sm text-slate-500 dark:text-slate-400">${t('obWelcomeSub')}</p>
+    <div class="space-y-2.5 pt-1">
+      <div class="flex items-center gap-2.5">
+        ${obBrandMark()}
+        <span translate="no" class="text-sm font-bold text-emerald-700 dark:text-emerald-400">NutriLens AI</span>
+      </div>
+      <h2 id="obTitle" tabindex="-1" data-ob-focus
+        class="text-2xl font-bold tracking-tight text-balance focus:outline-none">${t('obWelcomeTitle')}</h2>
+      <p class="text-sm text-slate-600 dark:text-slate-300 text-pretty">${t('obWelcomeSub')}</p>
     </div>
-    <ol class="space-y-2">${[['camera', 'obFeat1'], ['sparkles', 'obFeat2'], ['chart-line', 'obFeat3']].map(([ic, key], i) =>
+    <ol class="space-y-2">${[['camera', 'obFeat1'], ['sliders', 'obFeat2'], ['chart-line', 'obFeat3']].map(([ic, key]) =>
       `<li class="panel flex items-center gap-3 p-3 text-sm"><span
-        class="w-8 h-8 rounded-full ${TONE_CLASSES[['emerald', 'sky', 'amber'][i]]}
+        class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400
                flex items-center justify-center shrink-0">${icon(ic)}</span>${t(key)}</li>`).join('')}</ol>
-    <p class="text-xs text-slate-500 dark:text-slate-400 flex gap-1.5">${icon('key', 'mt-0.5 text-amber-500 dark:text-amber-400')}<span>${t('obPrivacy')}</span></p>
+    <p class="text-xs text-slate-500 dark:text-slate-400 flex gap-1.5 text-pretty">${icon('key', 'mt-0.5 text-slate-500 dark:text-night-muted')}<span>${t('obPrivacy')}</span></p>
     <div class="space-y-2">
-      <button type="button" data-action="ob-start" class="btn btn-primary w-full py-3 text-base font-semibold">${t('obStart')}</button>
+      <button type="button" data-action="ob-start" class="btn btn-primary w-full py-3 text-base">${t('obStart')}</button>
       <button type="button" data-action="ob-explore" class="btn btn-outline w-full py-3">${t('obExplore')}</button>
       <label
         class="relative block text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline
@@ -5472,7 +5509,7 @@ const OB_STEP_VIEWS = {
     const saved = db.apiKey(), st = onboarding.form.keyStatus;
     return `${obHeading('obKeyTitle', 'obKeySub')}
     <div class="space-y-2">
-      <label for="obKey" class="text-xs font-semibold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
+      <label for="obKey" class="text-xs font-bold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
       <div class="flex gap-2">
         <div class="relative flex-1 flex items-center">
           <input type="password" id="obKey" autocomplete="off" spellcheck="false" value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
@@ -5493,8 +5530,8 @@ const OB_STEP_VIEWS = {
           </span>` : ''}
       </div>
     </div>
-    <button type="button" data-action="open-guide" class="panel w-full flex items-center justify-between p-3 text-sm font-medium hover:border-emerald-400">
-      <span class="flex items-center gap-2">${icon('circle-alert', 'text-sky-500 dark:text-sky-400')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
+    <button type="button" data-action="open-guide" class="panel w-full flex items-center justify-between p-3 text-sm hover:border-emerald-400">
+      <span class="flex items-center gap-2">${icon('circle-alert', 'text-slate-500 dark:text-night-muted')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
     <div class="space-y-2 pt-1">
       <button type="button" data-action="ob-next" data-next="2" id="obKeyNext"
         class="btn btn-primary w-full py-2.5" ${saved || st === 'ok' ? '' : 'disabled'}>${t('obNext')}</button>
@@ -5505,14 +5542,14 @@ const OB_STEP_VIEWS = {
 
   2: () => {
     const f = onboarding.form, numField = (id, key, unit, s) => `
-      <label class="flex flex-col gap-1 text-xs font-semibold">${t(key)}
+      <label class="flex flex-col gap-1 text-xs font-bold">${t(key)}
         <span class="relative"><input type="text" id="${id}" inputmode="decimal" data-numeric value="${esc(f[id.slice(2).toLowerCase()])}"
           class="field w-full pr-10 mono" />
         <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-normal">${unit}</span></span></label>`;
     const slider = k => CALC_SLIDERS.body.find(s => s.key === k);
     return `${obHeading('obGoalTitle', 'obGoalSub')}
     <div class="space-y-1.5">
-      <div class="text-xs font-semibold">${t('obGender')}</div>
+      <div class="text-xs font-bold">${t('obGender')}</div>
       <div class="grid grid-cols-2 gap-2">
         ${['male', 'female'].map(g => choiceCard('obGender', g, f.gender === g, t(g === 'male' ? 'genderMale' : 'genderFemale'), '')).join('')}
       </div>
@@ -5523,22 +5560,22 @@ const OB_STEP_VIEWS = {
       ${numField('obWeight', 'obWeight', 'kg', slider('weight'))}
     </div>
     <div class="space-y-1.5">
-      <div class="text-xs font-semibold">${t('obActivity')}</div>
+      <div class="text-xs font-bold">${t('obActivity')}</div>
       <div class="space-y-1.5">
         ${ACTIVITY_LEVELS.map(a => choiceCard('obActivity', a.factor, Number(f.activity) === a.factor, t(a.label), '')).join('')}
       </div>
     </div>
     <div class="space-y-1.5">
-      <div class="text-xs font-semibold">${t('obGoal')}</div>
+      <div class="text-xs font-bold">${t('obGoal')}</div>
       <div class="grid grid-cols-3 gap-2">
         ${GOAL_PRESETS.map(g => choiceCard('obGoal', g.key, f.goal === g.key, t(g.label), t(g.desc))).join('')}
       </div>
     </div>
-    <div id="obGoalResult" class="panel p-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
-    <p id="obGoalError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-300" role="alert"></p>
+    <div id="obGoalResult" class="panel p-3 text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
+    <p id="obGoalError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300" role="alert"></p>
 
-    <p class="text-xs text-slate-500 dark:text-slate-400">${t('obWeightNote')}</p>
-    <p class="text-xs text-slate-500 dark:text-slate-400">${t('calcDisclaimer')}</p>
+    <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${t('obWeightNote')}</p>
+    <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${t('calcDisclaimer')}</p>
     <button type="button" data-action="ob-goals-next" class="btn btn-primary w-full py-2.5">${t('obNext')}</button>`;
   },
 
@@ -5546,9 +5583,9 @@ const OB_STEP_VIEWS = {
     <div class="grid grid-cols-3 gap-2">${PHOTO_TIPS.map(p => `
       <div class="panel p-3 text-center space-y-1.5">
         <div class="w-9 h-9 mx-auto rounded-full ${TONE_CLASSES[p.tone]} flex items-center justify-center">${icon(p.icon)}</div>
-        <div class="text-xs font-semibold">${t(p.title)}</div><div class="text-xs text-slate-500 dark:text-slate-400">${t(p.desc)}</div>
+        <div class="text-xs font-bold">${t(p.title)}</div><div class="text-xs text-slate-500 dark:text-slate-400">${t(p.desc)}</div>
       </div>`).join('')}</div>
-    <p class="panel p-3 text-xs text-slate-600 dark:text-slate-300">${t('obNoteTip')}</p>
+    <p class="panel p-3 text-xs text-slate-600 dark:text-slate-300 text-pretty">${t('obNoteTip')}</p>
     ${hasDemoData() ? `
       <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
         <input type="checkbox" id="obClearDemo" checked class="accent-emerald-600" />
@@ -5556,7 +5593,7 @@ const OB_STEP_VIEWS = {
       </label>` : ''}
     <div class="space-y-2">
       <button type="button" data-action="ob-finish" data-shoot="1"
-        class="btn btn-primary w-full py-3 text-base font-semibold">${icon('camera')}<span>${t('obShoot')}</span></button>
+        class="btn btn-primary w-full py-3 text-base">${icon('camera')}<span>${t('obShoot')}</span></button>
       <button type="button" data-action="ob-finish" class="btn btn-outline w-full py-2.5">${t('obShootLater')}</button>
     </div>`
 };
@@ -5639,7 +5676,7 @@ function finishOnboarding(shoot) {
   closeOnboarding();
   toast(t('obDone'));
   if (shoot) {
-    $('#uploadSlots').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('#uploadSlots').scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
     $('[data-upload="0"]').click();                      // opens the camera / photo picker
   }
 }
@@ -5649,7 +5686,7 @@ function exploreDemo() {
   if (onboarding.status() !== 'done') onboarding.save({ status: 'exploring' });
   if (!hasDemoData()) seedDemo();
   closeOnboarding();
-  window.scrollTo({ top: 0, behavior: 'smooth' });
+  window.scrollTo({ top: 0, behavior: scrollBehavior() });
 }
 function onboardingLater() { if (onboarding.status() !== 'done') onboarding.save({ status: 'exploring' }); closeOnboarding(); }
 function onboardingBack() {
@@ -5665,7 +5702,7 @@ function openKeyGuide() {
       class="w-7 h-7 rounded-full bg-emerald-600 text-white text-sm font-bold flex
              items-center justify-center shrink-0">${i + 1}</span>
       <div class="min-w-0 flex-1 space-y-2">
-        <div class="text-base font-semibold">${t(s.title)}</div>
+        <div class="text-base font-bold">${t(s.title)}</div>
         <div class="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">${t(s.desc)}</div>
         ${s.link ? `<a href="${AI_STUDIO_KEY_URL}" target="_blank" rel="noopener noreferrer"
           class="btn btn-primary w-full py-2.5"><span>${t('guideOpen')}</span>${icon('chevron-right')}</a>` : ''}
@@ -5754,7 +5791,7 @@ function renderValidation() {
       <input type="text" inputmode="decimal" data-numeric id="${id}" class="field py-1.5 px-2 mono text-base sm:text-sm w-full" /></label>`;
   const summaryRow = m => sum[m] ? `
     <tr class="border-t border-slate-100 dark:border-night-border">
-      <td class="py-1.5 pr-2 font-semibold">${modeName(m)}</td>
+      <td class="py-1.5 pr-2 font-bold">${modeName(m)}</td>
       <td class="py-1.5 px-1 mono text-center font-bold">${accuracy(sum[m].cal)}</td>
       <td class="py-1.5 px-1 mono text-center">${pct(sum[m].cal?.bias)}</td>
       <td class="py-1.5 px-1 mono text-center">${accuracy(sum[m].p)}</td>
@@ -5767,11 +5804,11 @@ function renderValidation() {
     const st = validationCaseStats(c);
     const errClass = m => (Math.abs(st[m].errPct.cal) <= 10
       ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400');
-    const cell = m => (st[m] ? `${Math.round(st[m].mean.cal)} <span class="${errClass(m)}">${pct(st[m].errPct.cal)}</span>` : '—');
-    return `<div class="panel p-2.5 text-xs flex items-center gap-2">
+    const cell = m => (st[m] ? `${fmtNum(Math.round(st[m].mean.cal))} <span class="${errClass(m)}">${pct(st[m].errPct.cal)}</span>` : '—');
+    return `<div class="panel p-3 text-xs flex items-center gap-2">
       <div class="flex-1 min-w-0">
-        <div class="font-semibold truncate">${esc(c.label || c.note || c.at.slice(0, 16))}</div>
-        <div class="mono text-slate-500">${t('valTruth')} ${c.truth.cal} kcal · ${esc(c.model)}</div>
+        <div class="font-bold truncate">${esc(c.label || c.note || c.at.slice(0, 16))}</div>
+        <div class="mono text-slate-500">${t('valTruth')} ${fmtNum(c.truth.cal)} kcal · ${esc(c.model)}</div>
         <div class="mono">${t('valModeStandard')} ${cell('standard')} · ${t('valModePrecise')} ${cell('precise')}</div>
       </div>
       <button type="button" data-action="val-delete" data-id="${esc(c.id)}" class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
@@ -5780,7 +5817,7 @@ function renderValidation() {
   };
   body.innerHTML = `
     <details class="panel p-3 text-sm">
-      <summary class="font-semibold flex items-center justify-between"><span>${t('valGuideTitle')}</span>${icon('chevron-down', 'chev transition')}</summary>
+      <summary class="font-bold flex items-center justify-between"><span>${t('valGuideTitle')}</span>${icon('chevron-down', 'chev transition')}</summary>
       <div class="mt-2 space-y-1.5 text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
         <p>${t('valGuide1')}</p><p>${t('valGuide2')}</p><p>${t('valGuide3')}</p><p>${t('valGuide4')}</p>
       </div>
@@ -5814,11 +5851,11 @@ function renderValidation() {
 
     ${cases.length ? `
     <div class="space-y-2">
-      <div class="text-sm font-semibold">${t('valSummary', { n: cases.length })}</div>
+      <div class="text-sm font-bold">${t('valSummary', { n: cases.length })}</div>
       <div class="overflow-x-auto"><table class="w-full text-xs">
         <thead class="text-slate-500"><tr>
-          <th class="text-left font-medium pb-1">${t('valColMode')}</th>
-          ${[t('valColAcc'), t('valColBias'), 'P', 'C', 'F', t('valColSpread'), t('valColCases')].map(h => `<th class="font-medium">${h}</th>`).join('')}
+          <th class="text-left font-normal pb-1">${t('valColMode')}</th>
+          ${[t('valColAcc'), t('valColBias'), 'P', 'C', 'F', t('valColSpread'), t('valColCases')].map(h => `<th class="font-normal">${h}</th>`).join('')}
         </tr></thead>
         <tbody>${summaryRow('standard')}${summaryRow('precise')}</tbody>
       </table></div>
@@ -5968,7 +6005,7 @@ const SUGGEST_CHIP_CLASS = {
 };
 const suggestChip = (action, id, label, on, sub = '') => `
   <button type="button" data-action="${action}" data-id="${id}" aria-pressed="${on}"
-    class="inline-flex items-center gap-1 px-3 py-2 rounded-full border text-sm font-medium ${SUGGEST_CHIP_CLASS[on ? 'on' : 'off']}">
+    class="inline-flex items-center gap-1 px-3 py-2 rounded-full border text-sm ${SUGGEST_CHIP_CLASS[on ? 'on' : 'off']}">
     ${on ? icon('check') : ''}${label}${sub ? `<span class="text-xs ${on ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}">${sub}</span>` : ''}
   </button>`;
 
@@ -5978,15 +6015,15 @@ function renderSuggest() {
   const left = leftForSuggest(nowMin, s.slots), plan = mealTargets(left, s.slots);
   const meals = mealsOn(ctxDate), goals = db.goalsFor(ctxDate);
   $('#suggestLeft').textContent = left.cal > 0
-    ? t('suggestLeft', { cal: left.cal, p: Math.max(0, left.p), c: Math.max(0, left.c), f: Math.max(0, left.f) })
-    : t('suggestOver', { n: -left.cal });
+    ? t('suggestLeft', { cal: fmtNum(left.cal), p: Math.max(0, left.p), c: Math.max(0, left.c), f: Math.max(0, left.f) })
+    : t('suggestOver', { n: fmtNum(-left.cal) });
   const hint = $('#suggestHint');
   hint.classList.toggle('hidden', !looksUnderLogged(now, goals.cal - left.cal, goals.cal, meals.length));
   hint.textContent = t('suggestFewLogged');
   const target = id => plan.meals.find(m => m.slot === id);
   $('#suggestSlots').innerHTML = MEAL_SLOTS.map(sl => {
     const m = target(sl.id);
-    const sub = !m ? '' : ` · ${plan.mode === 'normal' ? t('aboutKcal', { n: m.cal }) : t('suggestLight')}`;
+    const sub = !m ? '' : ` · ${plan.mode === 'normal' ? t('aboutKcal', { n: fmtNum(m.cal) }) : t('suggestLight')}`;
     return suggestChip('suggest-slot', sl.id, t('slot_' + sl.id), !!m, sub);
   }).join('');
   const prefs = suggestPrefs();
@@ -6025,7 +6062,7 @@ function suggestResultHtml(s) {
 function suggestMealHtml(meal, target) {
   return `<section class="space-y-2">
     <h4 class="text-sm font-bold flex flex-wrap items-baseline gap-x-2">${t('slot_' + meal.slot)}
-      ${target ? `<span class="text-xs font-normal text-slate-500 dark:text-slate-400">${t('suggestTarget', target)}</span>` : ''}</h4>
+      ${target ? `<span class="text-xs font-normal text-slate-500 dark:text-slate-400">${t('suggestTarget', { ...target, cal: fmtNum(target.cal) })}</span>` : ''}</h4>
     ${meal.options.map(o => suggestOptionHtml(o, target)).join('')}
   </section>`;
 }
@@ -6038,23 +6075,23 @@ const PLACE_TAG_CLASS = 'shrink-0 text-xs px-2 py-0.5 rounded-full bg-slate-100 
 /** One option: foods with portions, its macros and how far it is from the meal's target. */
 function suggestOptionHtml(o, target) {
   const diff = target ? o.cal - target.cal : 0, near = !target || Math.abs(diff) <= target.cal * CONFIG.suggest.nearWithin;
-  const diffText = near ? t('suggestNear') : t(diff > 0 ? 'suggestMoreKcal' : 'suggestLessKcal', { n: Math.abs(diff) });
+  const diffText = near ? t('suggestNear') : t(diff > 0 ? 'suggestMoreKcal' : 'suggestLessKcal', { n: fmtNum(Math.abs(diff)) });
   // Calories can fit while the meal still misses on protein or is heavy in fat: say so too.
   const warnings = !target ? [] : [
     optionGap(o, target).protein > CONFIG.suggest.proteinShortAbove ? t('suggestLowProtein', { n: target.p - o.p }) : '',
     target.f > 0 && o.f > target.f * (1 + CONFIG.suggest.fatOverAbove) ? t('suggestHighFat', { n: o.f - target.f }) : ''].filter(Boolean);
   return `<article class="panel p-3 space-y-1.5">
     <div class="flex items-start justify-between gap-2">
-      <h5 class="font-semibold text-sm">${esc(o.title)}</h5>
+      <h5 class="font-bold text-sm">${esc(o.title)}</h5>
       ${o.place ? `<span class="${PLACE_TAG_CLASS}">${esc(o.place)}</span>` : ''}
     </div>
     <ul class="text-sm text-slate-700 dark:text-slate-200 list-disc pl-5">${o.foods.map(suggestFoodLine).join('')}</ul>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-      <span class="font-semibold tabular-nums">${o.cal} kcal · P ${o.p} g · C ${o.c} g · F ${o.f} g</span>
+      <span class="font-bold tabular-nums">${fmtNum(o.cal)} kcal · P ${o.p} g · C ${o.c} g · F ${o.f} g</span>
       <span class="${near ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}">${diffText}</span>
       ${warnings.map(w => `<span class="text-amber-700 dark:text-amber-400">${w}</span>`).join('')}
     </div>
-    ${o.why ? `<p class="text-xs text-slate-500 dark:text-slate-400">${esc(o.why)}</p>` : ''}
+    ${o.why ? `<p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${esc(o.why)}</p>` : ''}
   </article>`;
 }
 
@@ -6113,7 +6150,7 @@ async function runSuggest({ more = false } = {}) {
     clearTimeout(timer); Object.assign(s, { busy: false, correcting: false, ctrl: null }); renderSuggest();
     perfLog.push(rec);
     // The form fills the screen on a phone: bring the new options into view.
-    if (arrived && modal.isOpen('suggestModal')) $('#suggestResult')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    if (arrived && modal.isOpen('suggestModal')) $('#suggestResult')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
   }
 }
 function toggleSuggestSlot(id) {
@@ -6153,7 +6190,7 @@ const ACTIONS = {
   'open-modal': el => (MODAL_OPENERS[el.dataset.modal] || modal.open)(el.dataset.modal),
   'open-suggest': () => openSuggest(),
   'shoot-meal': () => {                                    // the empty plate in the day strip
-    $('#uploadSlots').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    $('#uploadSlots').scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
     $('[data-upload="0"]').click();
   },
   'suggest-slot': el => toggleSuggestSlot(el.dataset.id),
@@ -6181,7 +6218,6 @@ const ACTIONS = {
   'remove-item': el => removeAnalysisItem(Number(el.dataset.idx)),
   'save-meal': saveAnalysisAsMeal,
   // meals & favorites
-  'delete-meal': el => deleteMeal(el.dataset.id),
   'log-again': el => logMealAgain(el.dataset.id),
   'snooze-backup': () => snoozeReminder({ backupSnoozedUntil: shiftDate(todayStr(), CONFIG.reminders.backupSnoozeDays) }),
   'snooze-recalc': () => snoozeReminder({ recalcSnoozedAt: db.weights().filter(w => !w.demo).at(-1)?.weight ?? null }),
