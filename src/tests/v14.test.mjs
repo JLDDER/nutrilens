@@ -122,3 +122,43 @@ describe('8–9. photos and prompt', () => {
     assert.equal(fn('CONFIG').precise.promptVersion, 14);
   });
 });
+
+describe('10. rowOil.keep and packaged toppings', () => {
+  test('rowOil.keep preserves measured protein and batter carbs for 雞里肌（炸）, 蝦（天婦羅）, 高麗菜（炒）', () => {
+    const cases = [
+      { name: '炸雞里肌', foodKey: '雞里肌（炸）', method: 'deepfry_breaded', foodType: 'meat', p: 26.8, c: 6.7, f: 12.8, C: 11.8, A: 1.0 },
+      { name: '炸蝦天婦羅', foodKey: '蝦（天婦羅）', method: 'deepfry_batter', foodType: 'meat', p: 20.0, c: 6.5, f: 10.3, C: 9.8, A: 0.5 },
+      { name: '炒高麗菜', foodKey: '高麗菜（炒）', method: 'stirfry', foodType: 'veg', p: 1.6, c: 5.9, f: 6.0, C: 5.8, A: 0.2 }
+    ];
+    for (const tc of cases) {
+      const r = one({ name: tc.name, foodKey: tc.foodKey, method: tc.method, foodType: tc.foodType },
+        { methodSets: [[tc.method], [tc.method]] });
+      near(r.p, tc.p, 0.05, `${tc.foodKey} p`);
+      near(r.c, tc.c, 0.05, `${tc.foodKey} c`);
+      near(r.f, tc.f, 0.05, `${tc.foodKey} f`);
+      near(r.src.ledger.C, tc.C, 0.05, `${tc.foodKey} ledger.C`);
+      near(r.src.ledger.A, tc.A, 0.05, `${tc.foodKey} ledger.A`);
+      near(r.src.ledger.A + r.src.ledger.C, r.f, 0.1, `${tc.foodKey} ledger sum`);
+    }
+  });
+
+  test('packaged noodle with TOPPING_RULES does not double-count sauce above packageKcal', () => {
+    const raw = [
+      item({ name: '麻醬涼麵', inPackage: true, storePackaging: true, foodType: 'starch', weight: 280, weightLow: 280, weightHigh: 280,
+        proteinPer100g: 6, carbsPer100g: 30, fatPer100g: 2 }),
+      item({ name: '無糖豆漿', inPackage: false, foodType: 'other', weight: 200, weightLow: 200, weightHigh: 200,
+        proteinPer100g: 4, carbsPer100g: 2, fatPer100g: 2 })
+    ];
+    const combined = fn('combinePrecise')(raw, { note: '7-11 涼麵' });
+    const conv = combined.find(x => x.src.kind === 'convention');
+    assert.ok(conv, 'expected conventional sesame sauce topping');
+    assert.equal(conv.src.inPackage, true, 'convention topping must inherit inPackage');
+    const beforeDrink = plain(combined).find(x => x.name === '無糖豆漿');
+    const scaled = plain(fn('scaleToPackage')(combined, 450));
+    const pkgCal = scaled.filter(x => x.src.inPackage).reduce((s, x) => s + x.cal, 0);
+    const drink = scaled.find(x => x.name === '無糖豆漿');
+    near(pkgCal, 450, 1, 'packaged meal incl. sauce must sum to packageKcal');
+    near(drink.cal, beforeDrink.cal, 0.01, 'non-package drink must remain unchanged');
+  });
+});
+

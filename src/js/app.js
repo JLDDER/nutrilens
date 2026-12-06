@@ -61,7 +61,7 @@ const STORAGE_KEYS = {
   scaleRefs: 'nutrilens_scale_refs_v1',      // [{ id, name, size }]: objects the user measured, ticked in photos for scale
   scaleRefsOn: 'nutrilens_scale_refs_on_v1', // ids ticked in the photo area; kept between meals (same table, same chopsticks)
   suggestPrefs: 'nutrilens_suggest_prefs_v1', // { places: [SUGGEST_PLACES id], diet: 'restrictions' } for meal suggestions
-  suggestCache: 'nutrilens_suggest_cache_v1', // today's last suggestion: { v, date, mealsSig, slots, note, result, avoid }
+  suggestCache: 'nutrilens_suggest_cache_v1', // today's last suggestion: { v, date, sig, slots, note, result, avoid }
   searchOff: 'nutrilens_search_off_until_v1'  // ms timestamp: Google Search is not offered to the model until then
 };
 
@@ -2001,7 +2001,7 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
     // ── Composition (A) and the cut when the photo cannot show it (spec 2.1). ──
     const clampedModel = clampMacrosPer100({ p: raw.proteinPer100g, c: raw.carbsPer100g, f: raw.fatPer100g });
     const modelPer100 = { p: clampedModel.p, c: clampedModel.c, f: clampedModel.f };
-    const base = rowOil?.keep ? rowOil.pair : food;
+    const base = food;
     let per100 = base ? { p: base.p, c: base.c, f: base.f } : modelPer100;
     let fatPer100Range = [per100.f, per100.f];
     let cut = '', uncertain = !base && !label && clampedModel.clamped, oilInModel = false;
@@ -2026,7 +2026,6 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
       }
     }
     if (rowOil && !rowOil.keep) oil = { lo: 0, mid: round1(rowOil.full * rowOil.share), hi: rowOil.full, src: food?.srcName || '' };
-    if (rowOil?.keep) oil = { lo: rowOil.full, mid: rowOil.full, hi: rowOil.full, src: '' };
     const finalSub = label ? 'plain' : forcedSub || subMethod(method, info);
     // Plain FOOD_TABLE bases (c < 5) lack batter/breading starch when coated and deep-fried: add measured MEXT coating carbs.
     const coatCPer100 = (addOil && !noOil && food && !food.asCooked && COATING_CARBS[finalSub] && per100.c < 5) ? COATING_CARBS[finalSub] : 0;
@@ -2071,10 +2070,12 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
     const extraMid = extra.B[1] + extra.D[1];
     const n = nutrientsAt(per100, oil.mid, weight, extraMid, coatCPer100);
     const oilG = round1(weight * oil.mid / 100);
+    // Keep cooked table rows' measured P/C/F intact (no oilPer100 dilution); split oil only in the fat ledger.
+    const ledgerOilG = rowOil?.keep ? round1(Math.min(Math.max(0, n.f - extraMid), weight * rowOil.full / 100)) : oilG;
     const coatingCarbG = round1(weight * coatCPer100 / 100);
-    const fatA = Math.max(0, n.f - oilG - extraMid);
+    const fatA = Math.max(0, n.f - ledgerOilG - extraMid);
     const cat = raw.fatSource === 'topping' ? 'B' : raw.fatSource === 'sauce' || soup ? 'D' : 'A';
-    const ledger = { A: 0, B: extra.B[1], C: label ? 0 : oilG, D: extra.D[1] };
+    const ledger = { A: 0, B: extra.B[1], C: label ? 0 : ledgerOilG, D: extra.D[1] };
     ledger[label ? 'A' : cat] += fatA;
     const at = (w, fPer100, o, ex) => {
       const oilAt = w * o / 100, coatAt = w * coatCPer100 / 100, foodW = Math.max(0, w - oilAt - coatAt - ex);
@@ -2083,7 +2084,7 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
     };
     const lo = at(low, fatPer100Range[0], oil.lo, extra.B[0] + extra.D[0]);
     const hi = at(high, fatPer100Range[1], oil.hi, extra.B[2] + extra.D[2]);
-    const asCooked = !!food?.asCooked && !rowOil;
+    const asCooked = !!food?.asCooked && (!rowOil || !!rowOil.keep);
     out.push({
       name, weight, ...n,
       src: { kind: fromLabel ? 'label' : label ? 'published' : food ? 'table' : 'model', key: food?.key || '', srcName: food?.srcName || '',
@@ -2125,7 +2126,7 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
         name: t(tr.label), weight: g[1], ...t1,
         src: { kind: 'convention', key: row.key, srcName: row.srcName, method: 'plain', sub: 'plain', methodVotes: [], methodSplit: false,
           context, oilG: 0, coatingCarbG: 0, ledger: { A: 0, B: round1(t1.f), C: 0, D: 0 }, fatRange: [round1(fatAt(g[0])), round1(fatAt(g[2]))],
-          convention: tr.label, parent: name, inPackage: false, portionText: '', estimates: [g[1]] },
+          convention: tr.label, parent: name, inPackage: raw.inPackage === true, portionText: '', estimates: [g[1]] },
         range: { lowCal: Math.round(kcalFromMacros(row.p * g[0] / 100, row.c * g[0] / 100, fatAt(g[0]))),
           highCal: Math.round(kcalFromMacros(row.p * g[2] / 100, row.c * g[2] / 100, fatAt(g[2]))) }
       });
@@ -2149,9 +2150,9 @@ function fatLedger(items, portion = 1) {
 }
 
 /** Item sources a printed package total may correct. FOOD_TABLE rows are lab-measured and stay; the model's own
- *  estimates and the label or published values it reported (which it sometimes assembles itself: a 336 kcal sticker
- *  came back as a 405–522 kcal "label") give way to the number printed on the package. */
-const PACKAGE_SCALABLE = ['model', 'label', 'published'];
+ *  estimates, assumed conventional toppings, and the label or published values it reported (which it sometimes assembles
+ *  itself: a 336 kcal sticker came back as a 405–522 kcal "label") give way to the number printed on the package. */
+const PACKAGE_SCALABLE = ['model', 'label', 'published', 'convention'];
 /**
  * When the packaging prints the whole product's kcal, the package's items are scaled so the package adds up to it.
  * Only items inside the package count (a drink or a banana beside a rice ball keeps its value); a lone item is the
@@ -4746,23 +4747,51 @@ function validationCsv(cases) {
  * app computes (mealTargets). A suggestion is never logged: what was actually eaten is photographed as usual. */
 const suggestPrefs = () => sanitizeSuggestPrefs(store.get(STORAGE_KEYS.suggestPrefs, {}));
 const saveSuggestPrefs = patch => store.set(STORAGE_KEYS.suggestPrefs, { ...suggestPrefs(), ...patch });
-const todayMeals = () => db.meals().filter(m => m.date === todayStr());
-/** Changes whenever today's meals change, which makes a stored suggestion out of date. */
-const todayMealsSig = () => todayMeals().map(m => `${m.id}:${m.cal}`).join(',');
-function leftToday() {
-  const goals = db.goalsFor(todayStr()), eaten = sumNutrients(todayMeals());
-  return { cal: goals.cal - eaten.cal, p: goals.p - eaten.p, c: goals.c - eaten.c, f: goals.f - eaten.f };
+const mealsOn = date => db.meals().filter(m => m.date === date);
+/** Effective day for suggestions: in 00:00–03:59 with no meals logged on the new day yet, use yesterday if it has meals. */
+function suggestContextDate(nowMin = minutesOf(nowTime())) {
+  const today = todayStr();
+  if (nowMin < 240 && !mealsOn(today).length) {
+    const prev = shiftDate(today, -1);
+    if (mealsOn(prev).length) return prev;
+  }
+  return today;
 }
-/** Today's last result, kept until a meal is added, edited or removed. */
+/** Remaining budget for suggestions; caps an empty new calendar day's single 00:00–03:59 night slot sensibly. */
+function leftForSuggest(nowMin = minutesOf(nowTime()), slots = null) {
+  const today = todayStr(), date = suggestContextDate(nowMin);
+  const goals = db.goalsFor(date), meals = mealsOn(date), eaten = sumNutrients(meals);
+  const left = { cal: goals.cal - eaten.cal, p: goals.p - eaten.p, c: goals.c - eaten.c, f: goals.f - eaten.f };
+  const onlyNight = !slots || (slots.length === 1 && slots[0] === 'night');
+  if (nowMin < 240 && date === today && !meals.length && onlyNight && left.cal > 0) {
+    const night = MEAL_SLOTS.find(s => s.id === 'night');
+    const cap = Math.min(left.cal, Math.max(night.minKcal, Math.round(goals.cal * 0.2)));
+    if (cap < left.cal) {
+      const k = cap / left.cal;
+      return { cal: cap, p: Math.round(left.p * k), c: Math.round(left.c * k), f: Math.round(left.f * k) };
+    }
+  }
+  return left;
+}
+/** Full signature of suggestion inputs: date, day phase, language, goals, per-meal macros and suggestion preferences. */
+function suggestCacheSig(nowMin = minutesOf(nowTime())) {
+  const date = suggestContextDate(nowMin), g = db.goalsFor(date);
+  const meals = mealsOn(date).map(m => `${m.id}:${m.cal}:${m.p}:${m.c}:${m.f}`).join(',');
+  const prefs = suggestPrefs(), places = [...prefs.places].sort().join(',');
+  const phase = nowMin < 240 ? 'late' : 'day';
+  return [todayStr(), date, phase, lang, `${g.cal}:${g.p}:${g.c}:${g.f}`, meals, `${places}|${prefs.diet}`].join('|');
+}
+/** Today's last result, kept until meals, goals, language or suggestion preferences change. */
 const cachedSuggestion = () => {
   const c = store.get(STORAGE_KEYS.suggestCache, null);
-  return c?.v === CONFIG.suggest.promptVersion && c.date === todayStr() && c.mealsSig === todayMealsSig() ? c : null;
+  return c?.v === CONFIG.suggest.promptVersion && c.date === todayStr() && c.sig === suggestCacheSig() ? c : null;
 };
 
 function openSuggest() {
   if (!state.suggest?.busy) {                        // a running request keeps its state when the dialog is reopened
-    const cache = cachedSuggestion();
-    state.suggest = { slots: cache?.slots || defaultSlots(nowTime(), todayMeals().map(m => m.time)),
+    const cache = cachedSuggestion(), now = nowTime();
+    const ctxMeals = mealsOn(suggestContextDate(minutesOf(now)));
+    state.suggest = { slots: cache?.slots || defaultSlots(now, ctxMeals.map(m => m.time)),
       result: cache?.result || null, avoid: cache?.avoid || [], busy: false, correcting: false, error: '', ctrl: null };
     $('#suggestNote').value = cache?.note || '';
   }
@@ -4781,13 +4810,15 @@ const suggestChip = (action, id, label, on, sub = '') => `
   </button>`;
 
 function renderSuggest() {
-  const s = state.suggest; if (!s) return;
-  const left = leftToday(), plan = mealTargets(left, s.slots), meals = todayMeals(), goals = db.goalsFor(todayStr());
+  const s = state.suggest; if (!s || !$('#suggestLeft')) return;
+  const now = nowTime(), nowMin = minutesOf(now), ctxDate = suggestContextDate(nowMin);
+  const left = leftForSuggest(nowMin, s.slots), plan = mealTargets(left, s.slots);
+  const meals = mealsOn(ctxDate), goals = db.goalsFor(ctxDate);
   $('#suggestLeft').textContent = left.cal > 0
     ? t('suggestLeft', { cal: left.cal, p: Math.max(0, left.p), c: Math.max(0, left.c), f: Math.max(0, left.f) })
     : t('suggestOver', { n: -left.cal });
   const hint = $('#suggestHint');
-  hint.classList.toggle('hidden', !looksUnderLogged(nowTime(), goals.cal - left.cal, goals.cal, meals.length));
+  hint.classList.toggle('hidden', !looksUnderLogged(now, goals.cal - left.cal, goals.cal, meals.length));
   hint.textContent = t('suggestFewLogged');
   const target = id => plan.meals.find(m => m.slot === id);
   $('#suggestSlots').innerHTML = MEAL_SLOTS.map(sl => {
@@ -4869,22 +4900,25 @@ async function runSuggest({ more = false } = {}) {
   const s = state.suggest; if (!s || s.busy || !s.slots.length) return;
   const key = db.apiKey();
   if (!key) { s.error = 'noKey'; renderSuggest(); return; }
-  const left = leftToday(), plan = mealTargets(left, s.slots), prefs = suggestPrefs();
-  const note = cleanText($('#suggestNote').value, CONFIG.suggest.noteMax), avoid = more ? s.avoid : [];
-  const prompt = buildSuggestPrompt({ lang, now: nowTime(), left, plan, note, avoid, diet: prefs.diet,
-    places: prefs.places.map(id => SUGGEST_PLACES[id]), eaten: [...new Set(todayMeals().map(m => m.name))].slice(0, 12),
+  const now = nowTime(), nowMin = minutesOf(now), ctxDate = suggestContextDate(nowMin);
+  const reqDate = todayStr(), reqSig = suggestCacheSig(nowMin), reqSlots = [...s.slots];
+  const left = leftForSuggest(nowMin, reqSlots), plan = mealTargets(left, reqSlots), prefs = suggestPrefs();
+  const note = cleanText($('#suggestNote')?.value || '', CONFIG.suggest.noteMax), avoid = more ? s.avoid : [];
+  const prompt = buildSuggestPrompt({ lang, now, left, plan, note, avoid, diet: prefs.diet,
+    places: prefs.places.map(id => SUGGEST_PLACES[id]), eaten: [...new Set(mealsOn(ctxDate).map(m => m.name))].slice(0, 12),
     favorites: db.favs().slice(0, CONFIG.suggest.maxFavorites) });
   const ctrl = new AbortController(), timer = armTimeout(() => ctrl.abort('TIMEOUT'), CONFIG.gemini.timeoutMs);
   Object.assign(s, { busy: true, correcting: false, error: '', ctrl }); renderSuggest();
   // Diagnostics like an analysis (no note or restriction text): which models answered, searches, errors.
   const rec = { id: uid().slice(0, 8), at: new Date().toISOString(), mode: 'api', analysisMode: 'suggest', model: db.model(), lang,
-    promptVersion: CONFIG.suggest.promptVersion, slots: s.slots, runs: [], outcome: 'unknown', ua: navigator.userAgent };
+    promptVersion: CONFIG.suggest.promptVersion, slots: reqSlots, runs: [], outcome: 'unknown', ua: navigator.userAgent };
   const ask = text => gemini.generateWithFallback({
     key, model: db.model(), parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec
   });
   let arrived = false;
   try {
     const first = await ask(prompt.user);
+    if (suggestCacheSig() !== reqSig) { rec.outcome = 'stale'; return; }
     let result = { ...parseSuggestions(first.parsed, plan), plan };
     if (!result.meals.length) throw new Error(t('suggestEmpty'));
     // The model sized the portions by eye; the app's numbers may show some options far from the target. Ask once to
@@ -4900,10 +4934,11 @@ async function runSuggest({ more = false } = {}) {
         if (ctrl.signal.aborted) throw err;                  // otherwise the first answer is still worth showing
       }
     }
+    if (suggestCacheSig() !== reqSig) { rec.outcome = 'stale'; return; }
     s.result = result;
     s.avoid = [...avoid, ...result.meals.flatMap(m => m.options.map(o => o.title))].slice(-CONFIG.suggest.maxAvoid);
     store.set(STORAGE_KEYS.suggestCache,
-      { v: CONFIG.suggest.promptVersion, date: todayStr(), mealsSig: todayMealsSig(), slots: s.slots, note, result, avoid: s.avoid });
+      { v: CONFIG.suggest.promptVersion, date: reqDate, sig: reqSig, slots: reqSlots, note, result, avoid: s.avoid });
     arrived = true; rec.outcome = 'ok';
   } catch (err) {
     const reason = ctrl.signal.reason;
@@ -4914,7 +4949,7 @@ async function runSuggest({ more = false } = {}) {
     clearTimeout(timer); Object.assign(s, { busy: false, correcting: false, ctrl: null }); renderSuggest();
     perfLog.push(rec);
     // The form fills the screen on a phone: bring the new options into view.
-    if (arrived && modal.isOpen('suggestModal')) $('#suggestResult').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (arrived && modal.isOpen('suggestModal')) $('#suggestResult')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }
 }
 function toggleSuggestSlot(id) {

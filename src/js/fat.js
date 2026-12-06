@@ -189,7 +189,7 @@ const ZERO_WORDS = ['生魚片', '生菜', '氣炸', '清蒸', '水煮', '燙', 
 const OIL_WORDS = [['乾煎', 'panfry'], ['煎', 'panfry'], ['炒', 'stirfry']];
 const NO_OIL = /沒放油|無油|不放油|沒加油|不加油|零油/;
 const LESS_OIL = /少油|噴油/;
-const NOT_FRIED = /沒炸|沒有炸|自己滷|自己煮/;
+const NOT_FRIED = /沒炸|沒有炸|不炸|未炸|免炸|自己滷|自己煮|自煮|在家滷|在家煮|我煮/;
 const NO_DRIZZLE = /沒淋油|不淋油|沒加油/;
 const REMOVE = /(沒加|沒有加|去掉|不要|不加)([^\s、，,；;。]{1,6})/g;
 const QTY = /[0-9０-９.]+|[一二三四五六七八九十兩半]+|(片|顆|個|碗|份|杯|塊|條|盒|根|支|隻|粒|匙|口|串|g|公克|克|ml|毫升|cc)/gi;
@@ -201,7 +201,8 @@ function parseNote(note) {
     const zero = ZERO_WORDS.find(w => seg.includes(w)) || '';
     const oil = OIL_WORDS.find(([w]) => seg.includes(w));
     let core = seg.replace(/[（(].*?[）)]/g, '');
-    const drop = ['乾煎', '煎', '炒', '少油', '噴油', '沒放油', '無油', '不放油', '沒加油', '不加油', '自己', '在家', '自煮', '買的', '外帶', '我煮'];
+    const drop = ['乾煎', '煎', '炒', '少油', '噴油', '沒放油', '無油', '不放油', '沒加油', '不加油',
+      '沒炸', '沒有炸', '不炸', '未炸', '免炸', '自己', '在家', '自煮', '買的', '外帶', '我煮'];
     for (const w of [...ZERO_WORDS, ...drop]) core = core.split(w).join('');
     core = core.replace(QTY, '').replace(/[:：]/g, '').trim();
     return { text: seg, core, zero, oil: oil ? oil[1] : '', dryFry: seg.includes('乾煎'), noOil: NO_OIL.test(seg), lessOil: LESS_OIL.test(seg),
@@ -227,8 +228,8 @@ function lcsLen(a, b) {
   }
   return best;
 }
-/** The note segment that talks about this item, or null: the core is contained in the name (or the other way round),
- *  or they share two or more characters. Pure. */
+/** The note segment that talks about this item, or null: exact match, full-segment containment (≥ 2 chars),
+ *  core containment (≥ 2 chars), generic veg word, or ≥ 2 shared characters. Pure. */
 const GENERIC_VEG = /^(青菜|蔬菜|菜|燙菜|時蔬|葉菜)$/;
 function noteSegmentFor(name, parsed, foodType = '') {
   const n = String(name || '');
@@ -236,7 +237,9 @@ function noteSegmentFor(name, parsed, foodType = '') {
   for (const s of parsed.segments) {
     if (!s.core) continue;
     const generic = foodType === 'veg' && GENERIC_VEG.test(s.core) ? 50 : 0;
-    const sc = n.includes(s.core) || s.core.includes(n) ? 100 + s.core.length : Math.max(generic, lcsLen(n, s.core));
+    const full = s.text.length >= 2 && (n.includes(s.text) || (n.length >= 2 && s.text.includes(n)));
+    const core = s.core === n || (s.core.length >= 2 && (n.includes(s.core) || (n.length >= 2 && s.core.includes(n))));
+    const sc = core || full ? 100 + Math.max(s.core.length, full ? s.text.length : 0) : Math.max(generic, lcsLen(n, s.core));
     if (sc >= 2 && sc > score) { best = s; score = sc; }
   }
   return best;

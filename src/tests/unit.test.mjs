@@ -277,6 +277,112 @@ describe('meal suggestions: planning', () => {
     assert.equal(f('16:00', 300, 2000, 1), false);
     assert.equal(f('18:00', 700, 2000, 1), false);
   });
+  test('late night 00:30 suggestion with empty new calendar day caps night slot sensibly (does not assign 100% daily kcal)', () => {
+    const a = loadApp();
+    const today = a.get('todayStr')(), prev = a.get('shiftDate')(today, -1);
+    a.get('db').resetGoals({ cal: 2000, p: 130, c: 240, f: 55 }, prev);
+    a.get('db').saveMeals([]);
+    const slots = plain(a.get('defaultSlots')('00:30', []));
+    assert.deepEqual(slots, ['night']);
+
+    // Empty new day + empty previous day → cap single night slot at max(minKcal, round(goal.cal * 0.2)) = 400 kcal.
+    const leftEmpty = plain(a.get('leftForSuggest')(30, slots));
+    assert.equal(leftEmpty.cal, 400);
+    const planEmpty = plain(a.get('mealTargets')(leftEmpty, slots));
+    assert.equal(planEmpty.meals.length, 1);
+    assert.equal(planEmpty.meals[0].slot, 'night');
+    assert.ok(planEmpty.meals[0].cal >= 150 && planEmpty.meals[0].cal <= 420, JSON.stringify(planEmpty));
+    adds(planEmpty.meals[0]);
+
+    // Tiny daily goal still respects night.minKcal (150 kcal).
+    a.get('db').resetGoals({ cal: 600, p: 50, c: 60, f: 18 }, prev);
+    assert.equal(a.get('leftForSuggest')(30, ['night']).cal, 150);
+
+    // Manual multi-slot planning at 00:30 is not capped to a single night snack.
+    a.get('db').resetGoals({ cal: 2000, p: 130, c: 240, f: 55 }, prev);
+    assert.equal(a.get('leftForSuggest')(30, ['breakfast', 'lunch', 'dinner']).cal, 2000);
+
+    // Previous day has meals → use previous day's remaining budget (2000 - 1700 = 300 kcal).
+    a.get('db').saveMeals([{ id: 'p1', date: prev, time: '19:00', name: '晚餐', cal: 1700, p: 110, c: 200, f: 50, items: [] }]);
+    const leftPrev = plain(a.get('leftForSuggest')(30, ['night']));
+    assert.equal(leftPrev.cal, 300);
+    assert.equal(leftPrev.p, 20);
+    assert.notEqual(a.get('suggestCacheSig')(30), a.get('suggestCacheSig')(480));
+  });
+  test('suggestCache invalidates on goal/macro/lang/diet-pref change and ignores stale in-flight result', async () => {
+    const mkEl = () => ({ value: '', textContent: '', innerHTML: '', disabled: false,
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      querySelector: () => ({ textContent: '' }), scrollIntoView() {} });
+    const els = Object.fromEntries(['#suggestModal', '#suggestNote', '#suggestLeft', '#suggestHint', '#suggestSlots', '#suggestPlaces',
+      '#dietPrefsSummary', '#suggestRunBtn', '#suggestResult'].map(k => [k, mkEl()]));
+    const doc = { addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [],
+      getElementById: id => els['#' + id] || mkEl(), createElement: mkEl, hidden: false, title: '' };
+    const a = loadApp({ storage: { nutrilens_apikey_v1: 'TEST-KEY' }, globals: { document: doc } });
+    const today = a.get('todayStr')();
+    a.get('db').resetGoals({ cal: 2000, p: 130, c: 240, f: 55 }, today);
+    a.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '便當', cal: 700, p: 40, c: 80, f: 24, items: [] }]);
+    a.get('webSearch').turnOff();
+
+    const makeReply = title => JSON.stringify({
+      meals: [{ slot: 'dinner', options: [{ title, place: '便當店', why: '補蛋白',
+        foods: [{ name: '雞胸', portion: '1 片', grams: 150, published: false, foodKey: '', method: 'plain', foodType: 'meat',
+          proteinPer100g: 25, carbsPer100g: 0, fatPer100g: 2 },
+        { name: '白飯', portion: '1 碗', grams: 200, published: false, foodKey: '白飯', method: 'plain', foodType: 'starch',
+          proteinPer100g: 3, carbsPer100g: 41, fatPer100g: 0.3 }] }] }],
+      tip: 'ok'
+    });
+    const okResp = text => ({ ok: true, status: 200, headers: { get: () => null },
+      json: async () => ({ candidates: [{ content: { parts: [{ text }] }, finishReason: 'STOP' }], usageMetadata: {} }) });
+
+    a.run('state.suggest = { slots: ["dinner"], result: null, avoid: [], busy: false, correcting: false, error: "", ctrl: null }');
+    a.setFetch(async () => okResp(makeReply('初版選項')));
+    await a.get('runSuggest')();
+    assert.ok(a.get('cachedSuggestion')(), 'cache should be populated after runSuggest');
+
+    // 1. Goal change invalidates cache.
+    a.get('db').saveGoals({ cal: 1800, p: 130, c: 190, f: 55 }, today);
+    assert.equal(a.get('cachedSuggestion')(), null, 'goal change must invalidate cache');
+    a.get('db').saveGoals({ cal: 2000, p: 130, c: 240, f: 55 }, today);
+    assert.ok(a.get('cachedSuggestion')());
+
+    // 2. Macro-only edit on a meal (same id and same kcal) invalidates cache.
+    a.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '便當', cal: 700, p: 50, c: 70, f: 24, items: [] }]);
+    assert.equal(a.get('cachedSuggestion')(), null, 'meal macro change must invalidate cache');
+    a.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '便當', cal: 700, p: 40, c: 80, f: 24, items: [] }]);
+    assert.ok(a.get('cachedSuggestion')());
+
+    // 3. Language change invalidates cache.
+    a.run("lang = 'en'");
+    assert.equal(a.get('cachedSuggestion')(), null, 'lang change must invalidate cache');
+    a.run("lang = 'zh'");
+    assert.ok(a.get('cachedSuggestion')());
+
+    // 4. Diet pref & places change invalidate cache.
+    a.get('saveSuggestPrefs')({ diet: '不吃蝦' });
+    assert.equal(a.get('cachedSuggestion')(), null, 'diet pref change must invalidate cache');
+    a.get('saveSuggestPrefs')({ diet: '' });
+    assert.ok(a.get('cachedSuggestion')());
+    a.get('saveSuggestPrefs')({ places: ['bento'] });
+    assert.equal(a.get('cachedSuggestion')(), null, 'places change must invalidate cache');
+
+    // 5. Stale in-flight request must NOT write to cache or overwrite state.suggest.result.
+    a.get('store').del(a.get('STORAGE_KEYS').suggestCache);
+    a.run('state.suggest = { slots: ["dinner"], result: null, avoid: [], busy: false, correcting: false, error: "", ctrl: null }');
+    let releaseFetch, fetchStarted;
+    const started = new Promise(r => { fetchStarted = r; });
+    a.setFetch(() => new Promise(resolve => { fetchStarted(); releaseFetch = () => resolve(okResp(makeReply('過期選項'))); }));
+    const pending = a.get('runSuggest')();
+    await started;
+    // Mutate diet preference while the request is in flight.
+    a.get('saveSuggestPrefs')({ diet: '不吃花生' });
+    releaseFetch();
+    await pending;
+    assert.equal(a.get('cachedSuggestion')(), null, 'stale in-flight result must not populate cachedSuggestion');
+    assert.equal(a.get('store').get(a.get('STORAGE_KEYS').suggestCache, null), null, 'stale in-flight result must not write suggestCache');
+    assert.equal(a.get('state').suggest.result, null, 'stale in-flight result must not overwrite state.suggest.result');
+  });
 });
 
 describe('meal suggestions: parsing and correction', () => {

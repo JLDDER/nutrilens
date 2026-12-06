@@ -97,6 +97,18 @@ describe('the note (spec 3.1)', () => {
     assert.ok(one({ name: '生炒花枝', method: 'plain' }, { note: '生炒花枝' }).src.oilG > 0);
     assert.ok(one({ name: '烤肉飯的烤肉', method: 'plain' }, { note: '烤肉飯' }).src.oilG > 0);
   });
+  test('noteSegmentFor does not match 1-char core 蛋 from 在家 水煮蛋 onto 起司蛋餅', () => {
+    const parsed = fn('parseNote')('在家 水煮蛋');
+    assert.equal(fn('noteSegmentFor')('起司蛋餅', parsed, 'starch'), null);
+    assert.equal(fn('noteSegmentFor')('蛋', parsed, 'other')?.text, '水煮蛋');
+    assert.equal(fn('noteSegmentFor')('水煮蛋', parsed, 'other')?.text, '水煮蛋');
+    const r = one({ name: '起司蛋餅', method: 'panfry', foodType: 'starch', fatPer100g: 2 }, { note: '在家 水煮蛋' });
+    assert.equal(r.src.method, 'panfry');
+    assert.equal(r.src.methodFromNote, false);
+    assert.ok(r.src.oilG > 0);
+    assert.equal(one({ name: '滷排骨', method: 'plain' }, { note: '自煮滷排骨' }).src.oilG, 0);
+    assert.equal(one({ name: '滷排骨', method: 'plain' }, { note: '在家滷排骨' }).src.oilG, 0);
+  });
 });
 
 describe('context (spec 3.1-4)', () => {
