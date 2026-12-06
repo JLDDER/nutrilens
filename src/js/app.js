@@ -3564,16 +3564,23 @@ async function runJob(job) {
   }
 }
 const cancelJob = id => liveJobs.get(id)?.abort('USER');
+const retryingJobs = new Set();
 async function retryJob(id) {
-  const job = findJob(id); if (!job || job.status === 'running') return;
-  if (!job.images?.length && typeof photoStore !== 'undefined') {
-    try {
-      const rec = await photoStore.get(job.id);
-      if (Array.isArray(rec?.images) && rec.images.length) job.images = [...rec.images];
-    } catch { /* photoStore unavailable: continue with whatever metadata/note remains */ }
+  const job = findJob(id); if (!job || job.status === 'running' || retryingJobs.has(id)) return;
+  retryingJobs.add(id);
+  try {
+    if (!job.images?.length && typeof photoStore !== 'undefined') {
+      try {
+        const rec = await photoStore.get(job.id);
+        if (Array.isArray(rec?.images) && rec.images.length) job.images = [...rec.images];
+      } catch { /* photoStore unavailable: continue with whatever metadata/note remains */ }
+    }
+    if (findJob(id) !== job || job.status === 'running') return;
+    if (job.imageInfo?.length && !job.images?.length && !job.note) return toast(t('photoGone'), 'error');
+    return runJob(job);
+  } finally {
+    retryingJobs.delete(id);
   }
-  if (job.imageInfo?.length && !job.images?.length && !job.note) return toast(t('photoGone'), 'error');
-  return runJob(job);
 }
 function dismissJob(id) { state.jobs = state.jobs.filter(j => j.id !== id); persistJobs(); renderJobs(); }
 

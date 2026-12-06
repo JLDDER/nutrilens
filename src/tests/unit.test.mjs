@@ -878,6 +878,38 @@ describe('storage, uid, import validation & abort robustness', () => {
     assert.equal(plain(b.get('globalThis.__toasts')).at(-1)?.msg, b.get('t')('mealSaved'));
   });
 
+  test('retryJob blocks concurrent duplicate retries and aborts if job is dismissed while loading from photoStore', async () => {
+    const a = loadApp();
+    a.run(`renderJobs = () => {}; persistJobs = () => {};
+      globalThis.__runCalls = [];
+      globalThis.__getCalls = 0;
+      globalThis.__resolvers = [];
+      photoStore.get = id => {
+        globalThis.__getCalls++;
+        return new Promise(res => { globalThis.__resolvers.push({ id, res }); });
+      };
+      runJob = async job => { globalThis.__runCalls.push(job.id); job.status = 'running'; };
+      state.jobs = [
+        { id: 'j-dup', date: '2026-10-01', time: '12:00', note: '', images: [], imageInfo: [{ w: 1024, h: 768 }], lang: 'zh', status: 'interrupted' },
+        { id: 'j-dis', date: '2026-10-01', time: '12:05', note: '', images: [], imageInfo: [{ w: 1024, h: 768 }], lang: 'zh', status: 'interrupted' }
+      ];`);
+
+    // Rapid double-tap on Retry must only load photoStore once and call runJob once.
+    const r1 = a.get('retryJob')('j-dup');
+    const r2 = a.get('retryJob')('j-dup');
+    a.run(`globalThis.__resolvers.filter(x => x.id === 'j-dup').forEach(x => x.res({ id: 'j-dup', images: ['data:image/jpeg;base64,OK'] }));`);
+    await Promise.all([r1, r2]);
+    assert.equal(a.get('globalThis.__getCalls'), 1, 'duplicate retryJob must not re-query photoStore');
+    assert.deepEqual(plain(a.get('globalThis.__runCalls')), ['j-dup'], 'duplicate retryJob must only invoke runJob once');
+
+    // Dismissing a job while photoStore.get is pending must prevent runJob from starting on the removed job.
+    const rDis = a.get('retryJob')('j-dis');
+    a.get('dismissJob')('j-dis');
+    a.run(`globalThis.__resolvers.filter(x => x.id === 'j-dis').forEach(x => x.res({ id: 'j-dis', images: ['data:image/jpeg;base64,LATE'] }));`);
+    await rDis;
+    assert.deepEqual(plain(a.get('globalThis.__runCalls')), ['j-dup'], 'dismissed job must not launch runJob after photoStore resolves');
+  });
+
   test('db.meals()/db.weights() guard corrupt non-array storage and db.favs() applies sanitizeFavorite', () => {
     const a = loadApp({ storage: {
       nutrilens_meals_v1: '{"not":"an array"}',

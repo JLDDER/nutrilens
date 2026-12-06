@@ -161,6 +161,58 @@ describe('photos.js robustness', () => {
     assert.equal(photoCache.has('lru-1'), false, 'oldest untouched lru-1 must be evicted');
   });
 
+  test('loadPhotos does not cache [] on Claude IDB error + cloud miss, and photos.clear() drops stale inFlight requests', async () => {
+    const idb = makeFakeIDB([{ id: 'local-only', date: '2026-10-01', images: [JPEG] }]);
+    const app = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude', indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    const loadPhotos = app.get('loadPhotos');
+    const photoCache = app.get('photoCache');
+    const photoStore = app.get('photoStore');
+    const photos = app.get('photos');
+    const cloud = app.get('cloud');
+
+    // 1. On Claude build, IDB error + cloud miss must NOT cache [] in photoCache.
+    const docs = new Map([['cloud-hit', { src: PNG, date: '2026-10-01' }]]);
+    cloud.photoCol = {
+      doc: id => ({ get: async () => ({ exists: docs.has(id), data: () => docs.get(id) }) })
+    };
+    const origGet = photoStore.get.bind(photoStore);
+    let failIdb = true;
+    photoStore.get = async id => {
+      if (failIdb) throw new Error('IDB temporarily unavailable');
+      return origGet(id);
+    };
+
+    assert.deepEqual(plain(await loadPhotos('local-only')), []);
+    assert.equal(photoCache.has('local-only'), false, 'IDB error + cloud miss on Claude build must NOT cache []');
+
+    // Cloud hit still caches even when local IDB failed.
+    assert.deepEqual(plain(await loadPhotos('cloud-hit')), [PNG]);
+    assert.equal(photoCache.has('cloud-hit'), true, 'cloud hit should still be cached when local IDB failed');
+
+    // Once IDB recovers, local-only photo loads cleanly.
+    failIdb = false;
+    assert.deepEqual(plain(await loadPhotos('local-only')), [JPEG]);
+    assert.equal(photoCache.has('local-only'), true);
+
+    // 2. photos.clear() clears inFlight so a subsequent loadPhotos never inherits a pre-clear pending promise.
+    let resolveStale;
+    let calls = 0;
+    photoStore.get = id => {
+      calls++;
+      if (calls === 1) return new Promise(res => { resolveStale = () => res({ id, images: [JPEG] }); });
+      return origGet(id);
+    };
+    const pOld = loadPhotos('stale1');
+    await photos.clear();
+    const pNew = loadPhotos('stale1');
+    assert.notEqual(pNew, pOld, 'loadPhotos after photos.clear() must not reuse pre-clear inFlight promise');
+    assert.deepEqual(plain(await pNew), []);
+    resolveStale();
+    await pOld;
+    assert.deepEqual(plain(photoCache.get('stale1')), [], 'stale pre-clear promise must not overwrite post-clear cache');
+    clearTimeout(app.get('cloudPhotos').timer);
+  });
+
   test('cloudPhotos.sync keeps pending photo on set() failure and deletes only after set() succeeds', async () => {
     const app = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude' } });
     const cloud = app.get('cloud');

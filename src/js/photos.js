@@ -169,9 +169,8 @@ async function loadPhotos(id) {
       const fetched = await cloudPhotos.fetch(id);
       if (fetched === null) return [];                                 // fetch error: never cache []
       images = fetched;
-    } else if (idbFailed) {
-      return [];                                                       // IndexedDB error: never cache []
     }
+    if (!images.length && idbFailed) return [];                        // IndexedDB error + no cloud hit: never cache []
     if (gen === cacheGen) cachePhoto(id, images);
     return images;
   })().finally(() => { if (inFlight.get(id) === p) inFlight.delete(id); });
@@ -271,7 +270,7 @@ const photos = {
 
   /** "Delete all data" (not undoable: the cloud photos go at once). */
   clear() {
-    cacheGen++; photoCache.clear();
+    cacheGen++; photoCache.clear(); inFlight.clear();
     if (IS_CLAUDE) { cloudPhotos.ids().forEach(id => cloudPhotos.goneSince.set(id, 0)); photos.scheduleCloudSync(); }
     return photoStore.clear().catch(() => {});
   },
