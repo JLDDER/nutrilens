@@ -352,7 +352,25 @@
       <div class="grid grid-cols-2 gap-3 mb-3" id="uploadSlots"></div>
 
       <!-- Measured scale references in the photo (js: renderRefRow); shown once there is a photo -->
-      <div id="refRow" class="hidden mb-3"></div>
+      <div id="refRow" class="hidden mb-2.5"></div>
+
+      <!-- Nutrition facts label hint (js: renderUploadSlots); shown once there is a photo -->
+      <div id="labelHintRow" class="hidden mb-3">
+        <label
+          for="hasNutritionLabel"
+          class="flex items-center gap-2.5 min-h-[44px] px-3 py-1.5 rounded-xl border border-slate-200
+                 dark:border-night-border bg-slate-50/80 dark:bg-night-panel/60 cursor-pointer select-none
+                 hover:border-emerald-400 dark:hover:border-emerald-600 transition
+                 has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50/70
+                 dark:has-[:checked]:border-emerald-500/70 dark:has-[:checked]:bg-emerald-950/35
+                 focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
+          <input
+            type="checkbox"
+            id="hasNutritionLabel"
+            class="w-4 h-4 shrink-0 rounded accent-emerald-600 dark:accent-emerald-400 cursor-pointer" />
+          <span class="text-sm font-medium text-slate-700 dark:text-slate-200" data-i18n="hasNutritionLabel"></span>
+        </label>
+      </div>
 
       <div class="flex flex-col sm:flex-row gap-2.5">
         <input
@@ -955,6 +973,28 @@
           <span data-i18n="btnVerifyKey"></span>
         </button>
         <div id="apiVerifyStatus" class="text-xs hidden items-center gap-1.5 font-medium"></div>
+        <div
+          id="apiTierBox"
+          class="panel p-2.5 flex items-center justify-between gap-2 text-xs">
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span
+                id="apiTierBadge"
+                class="inline-flex items-center px-2 py-0.5 rounded-full font-semibold border
+                       bg-slate-100 dark:bg-night-track text-slate-600 dark:text-slate-300
+                       border-slate-200 dark:border-night-border"></span>
+            </div>
+            <p id="apiTierDesc" class="text-xs text-slate-600 dark:text-slate-300 leading-snug"></p>
+          </div>
+          <button
+            type="button"
+            id="redetectTierBtn"
+            data-action="redetect-tier"
+            class="btn btn-soft text-xs px-2.5 py-1.5 shrink-0">
+            <svg class="icon" id="redetectTierIcon" aria-hidden="true"><use href="#i-refresh"/></svg>
+            <span data-i18n="btnRedetectTier"></span>
+          </button>
+        </div>
         <div class="text-xs text-slate-400 flex items-center justify-between">
           <span data-i18n="apiStorageNote"></span>
           <button

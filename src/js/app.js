@@ -44,6 +44,7 @@ const STORAGE_KEYS = {
   perfLog: 'nutrilens_perf_log_v1',
   apiKey: 'nutrilens_apikey_v1',
   model: 'nutrilens_apimodel_v1',
+  keyTier: 'nutrilens_key_tier_v1',         // { hash, tier, freeFlash, checkedAt }: Gemini paid/free tier cache (never backed up)
   claudeModel: 'nutrilens_claude_model_v1', // Claude build: 'tier:default' or a Claude model id
   theme: 'nutrilens_theme_v1',             // also read by the inline theme script in <head>
   lang: 'nutrilens_lang_v1',
@@ -65,15 +66,24 @@ const STORAGE_KEYS = {
   searchOff: 'nutrilens_search_off_until_v1'  // ms timestamp: Google Search is not offered to the model until then
 };
 
+const AUTO_MODEL = 'auto';
+
 const CONFIG = {
   gemini: {
     apiBase: 'https://generativelanguage.googleapis.com/v1beta',
     /** Most accurate free-tier model (20 requests/day); the backups below cover quota
      *  and peak-hour stalls. If the API answers 404, use "Verify & load models". */
     defaultModel: 'gemini-3.8-flash',
+    /** Automatic tier-based routing when STORAGE_KEYS.model is empty or 'auto'. */
+    autoRoutes: {
+      paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'high', timeoutMs: 90_000 },
+      paidNoLabel: { model: 'gemini-4-neon', thinkingLevel: 'medium', timeoutMs: 60_000 },
+      freeFlashPattern: /^gemini-(\d+(?:\.\d+)?)-flash$/
+    },
     /** Shown in the model picker even before the key has been verified. */
-    modelOptions: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash',
-      'gemini-3-flash-preview', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'],
+    modelOptions: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash',
+      'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview',
+      'gemini-2.5-flash-lite', 'gemini-2.5-flash'],
     /** Tried in order ONLY after the selected model fails (429 / 5xx / network / no answer
      *  within modelTimeoutMs). A request answered in time costs exactly one request. */
     backupModels: ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
@@ -88,6 +98,8 @@ const CONFIG = {
     timeoutMs: 125_000,
     /** Timeout for verifying the API key and listing available models. */
     listModelsTimeoutMs: 15_000,
+    /** Timeout for the minimal paid-tier probe against gemini-4-neon. */
+    probeTimeoutMs: 10_000,
     /** A fetch that fails after this long is a dropped connection rather than a
      *  CORS/CSP block, so retrying with ?key= would only waste more time. */
     stallMs: 5_000,
@@ -305,6 +317,55 @@ const uid = () => {
   }
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 };
+const SHA256_K = [
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+];
+/** Synchronous FIPS 180-4 SHA-256 hex digest (works on file://, insecure origins and Node). Pure. */
+function sha256Hex(input) {
+  const bytes = new TextEncoder().encode(String(input ?? ''));
+  const bitLen = bytes.length * 8;
+  const total = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buf = new Uint8Array(total);
+  buf.set(bytes);
+  buf[bytes.length] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(total - 8, Math.floor(bitLen / 0x100000000), false);
+  dv.setUint32(total - 4, bitLen >>> 0, false);
+  const h = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+  const w = new Uint32Array(64);
+  const ror = (x, n) => (x >>> n) | (x << (32 - n));
+  for (let off = 0; off < total; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = ror(w[i - 15], 7) ^ ror(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = ror(w[i - 2], 17) ^ ror(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let [a, b, c, d, e, f, g, k] = h;
+    for (let i = 0; i < 64; i++) {
+      const S1 = ror(e, 6) ^ ror(e, 11) ^ ror(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (k + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ror(a, 2) ^ ror(a, 13) ^ ror(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      k = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    const v = [a, b, c, d, e, f, g, k];
+    for (let i = 0; i < 8; i++) h[i] = (h[i] + v[i]) >>> 0;
+  }
+  return h.map(x => x.toString(16).padStart(8, '0')).join('');
+}
+/** First 12 hex characters of the API key's SHA-256 digest, used to bind cached key-tier metadata. */
+const keyHash = key => { const s = String(key ?? '').trim(); return s ? sha256Hex(s).slice(0, 12) : ''; };
+
 const icon = (name, cls = '') => `<svg class="icon ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 /** Offers a file to the viewer. Resolves true when it was handed over (always on the plain site), false otherwise. */
 function download(blob, filename) {
@@ -402,7 +463,7 @@ const cloud = {
   where: new Map(),              // meal id → id of the cloud document that holds it (or its tombstone)
   meta: null,
   skip: () => new Set([STORAGE_KEYS.jobs, STORAGE_KEYS.perfLog, STORAGE_KEYS.apiKey, STORAGE_KEYS.model,
-    STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff]),
+    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff]),
   syncs(key) { return key.startsWith('nutrilens_') && !key.startsWith('nutrilens_cloud') && !this.skip().has(key); },
 
   /** { keys: {key: ts}, meals: {id: ts}, dels: {id: ts}, pend: [key], pendMeals: [id], seen } */
@@ -831,6 +892,39 @@ const sanitizeSuggestPrefs = v => ({
 });
 const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.weight, NaN));
 
+const MODEL_ID_RE = /^[a-zA-Z0-9._:-]{1,100}$/;
+const normalizeModel = raw => {
+  const id = String(raw ?? '').trim().replace(/^models\//i, '');
+  return MODEL_ID_RE.test(id) ? id : CONFIG.gemini.defaultModel;
+};
+
+/** Per-API-key tier cache ({ hash, tier, freeFlash, checkedAt }) stored in STORAGE_KEYS.keyTier. */
+const keyTierCache = {
+  get(key = db.apiKey()) {
+    if (IS_CLAUDE) return null;
+    const hash = keyHash(key);
+    if (!hash) return null;
+    const v = store.get(STORAGE_KEYS.keyTier, null);
+    if (!v || typeof v !== 'object' || v.hash !== hash) return null;
+    const tier = ['paid', 'free', 'unknown'].includes(v.tier) ? v.tier : 'unknown';
+    const freeFlash = typeof v.freeFlash === 'string' && MODEL_ID_RE.test(v.freeFlash) ? v.freeFlash : CONFIG.gemini.defaultModel;
+    return { hash, tier, freeFlash, checkedAt: Number(v.checkedAt) || 0 };
+  },
+  set(key, { tier = 'unknown', freeFlash, checkedAt = Date.now() } = {}) {
+    if (IS_CLAUDE) return null;
+    const hash = keyHash(key);
+    if (!hash) return null;
+    const prev = this.get(key);
+    const validTier = ['paid', 'free', 'unknown'].includes(tier) ? tier : 'unknown';
+    const nextFree = typeof freeFlash === 'string' && MODEL_ID_RE.test(freeFlash)
+      ? freeFlash : (prev?.freeFlash || CONFIG.gemini.defaultModel);
+    const entry = { hash, tier: validTier, freeFlash: nextFree, checkedAt };
+    store.set(STORAGE_KEYS.keyTier, entry);
+    return entry;
+  },
+  clear() { store.del(STORAGE_KEYS.keyTier); }
+};
+
 /** Repository: the only place that knows how each collection is stored. */
 const db = {
   meals: () => { const v = store.get(STORAGE_KEYS.meals, []); return Array.isArray(v) ? v.map(sanitizeMeal) : []; },
@@ -890,11 +984,26 @@ const db = {
 
   /** The Claude build needs no key: a fixed stand-in keeps every "is a key set?" check true. */
   apiKey: () => (IS_CLAUDE ? 'claude' : store.str(STORAGE_KEYS.apiKey).trim()),
-  model: () => (IS_CLAUDE ? claudeAI.validModel(store.str(STORAGE_KEYS.claudeModel))
-    : normalizeModel(store.str(STORAGE_KEYS.model, CONFIG.gemini.defaultModel))),
+  /** User's model preference: 'auto' (default when unset) or a concrete pinned model ID. */
+  modelSetting: () => {
+    if (IS_CLAUDE) return claudeAI.validModel(store.str(STORAGE_KEYS.claudeModel));
+    const raw = store.str(STORAGE_KEYS.model).trim();
+    if (!raw || raw === AUTO_MODEL) return AUTO_MODEL;
+    return normalizeModel(raw);
+  },
+  /** Concrete model ID for callers that need a single model (validation, suggestions, backward compat). */
+  model: () => {
+    if (IS_CLAUDE) return claudeAI.validModel(store.str(STORAGE_KEYS.claudeModel));
+    const setting = db.modelSetting();
+    if (setting !== AUTO_MODEL) return setting;
+    const cached = keyTierCache.get();
+    if (cached?.tier === 'paid') return CONFIG.gemini.autoRoutes.paidNoLabel.model;
+    return cached?.freeFlash || CONFIG.gemini.defaultModel;
+  },
   /** Precise is the default (validation: ~89% vs ~77% kcal accuracy); only an explicit choice selects standard. */
   analysisMode: () => (store.str(STORAGE_KEYS.analysisMode) === 'standard' ? 'standard' : 'precise')
 };
+const isAutoModel = () => !IS_CLAUDE && db.modelSetting() === AUTO_MODEL;
 
 /** Local-only diagnostics, one record per analysis. Never contains the API key, photos or note text. */
 const perfLog = {
@@ -1230,11 +1339,99 @@ const refTexts = (refs, onIds) => refs.filter(r => onIds.includes(r.id)).map(r =
 
 /* ── 6. Gemini service ──────────────────────────────────────────────── */
 
-const MODEL_ID_RE = /^[a-zA-Z0-9._:-]{1,100}$/;
-const normalizeModel = raw => {
-  const id = String(raw ?? '').trim().replace(/^models\//i, '');
-  return MODEL_ID_RE.test(id) ? id : CONFIG.gemini.defaultModel;
+/** Picks the highest-version stable non-lite >= 3.x Flash model from a model catalog; falls back to defaultModel. Pure. */
+function pickLatestFreeFlash(models = []) {
+  const pattern = CONFIG.gemini.autoRoutes.freeFlashPattern;
+  const list = Array.isArray(models) ? models : [];
+  const candidates = [];
+  for (const entry of list) {
+    const rawId = typeof entry === 'string' ? entry : entry?.id || entry?.name || '';
+    const id = String(rawId).trim().replace(/^models\//i, '');
+    if (/preview|exp|lite|live|tts|image/i.test(id)) continue;
+    const m = id.match(pattern);
+    if (!m) continue;
+    const [major, minor = 0] = m[1].split('.').map(Number);
+    if (!Number.isFinite(major) || major < 3) continue;
+    candidates.push({ id, major, minor: Number.isFinite(minor) ? minor : 0 });
+  }
+  candidates.sort((a, b) => (b.major - a.major) || (b.minor - a.minor));
+  return candidates[0]?.id || CONFIG.gemini.defaultModel;
+}
+
+/** True for paid-only Gemini 4 routing targets (gemini-4-hydrogen / gemini-4-neon). Pure. */
+const isPaidOnlyModel = model => {
+  const id = String(model || '').trim();
+  const { paidWithLabel, paidNoLabel } = CONFIG.gemini.autoRoutes;
+  return id === paidWithLabel.model || id === paidNoLabel.model || /^gemini-4-(?:neon|hydrogen)\b/i.test(id);
 };
+
+/** True when an API error signals a free-tier / non-billing key calling a paid-only model. Pure. */
+function isPaidOnlyQuotaError(err) {
+  if (!err) return false;
+  const text = `${err.message || ''} ${err.details ? JSON.stringify(err.details) : ''}`;
+  if (err.status === 429) return /limit:\s*0|free[_ -]?tier/i.test(text);
+  if (err.status === 403) return !/API_KEY_INVALID|API key not valid/i.test(text);
+  if (err.status === 400) return /billing|paid|free[_ -]?tier/i.test(text);
+  return false;
+}
+
+/**
+ * Resolves model, thinkingLevel, per-model timeoutMs and backup chain for one analysis job.
+ * Auto-routing applies ONLY when STORAGE_KEYS.model is empty/'auto' and !isClaude; a user-pinned model is never overridden.
+ * Pure when all options are passed.
+ */
+function resolveAnalysisRoute({ setting, tier, freeFlash, hasNutritionLabel = false, isClaude = IS_CLAUDE } = {}) {
+  const effSetting = setting ?? db.modelSetting();
+  if (isClaude) {
+    return { model: claudeAI.validModel(effSetting), thinkingLevel: null, timeoutMs: null, auto: false, routeKind: 'claude', backups: [] };
+  }
+  const freeModel = typeof freeFlash === 'string' && MODEL_ID_RE.test(freeFlash) ? freeFlash : CONFIG.gemini.defaultModel;
+  if (effSetting && effSetting !== AUTO_MODEL) {
+    const pinned = normalizeModel(effSetting);
+    return { model: pinned, thinkingLevel: null, timeoutMs: CONFIG.gemini.modelTimeoutMs, auto: false, routeKind: 'pinned',
+      freeModel, backups: CONFIG.gemini.backupModels };
+  }
+  const freeBackups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])];
+  if (tier === 'paid') {
+    const { paidWithLabel, paidNoLabel } = CONFIG.gemini.autoRoutes;
+    if (hasNutritionLabel) {
+      return { model: paidWithLabel.model, thinkingLevel: paidWithLabel.thinkingLevel, timeoutMs: paidWithLabel.timeoutMs,
+        auto: true, routeKind: 'paidWithLabel', freeModel,
+        backups: [paidNoLabel.model, ...freeBackups].filter(m => m !== paidWithLabel.model) };
+    }
+    return { model: paidNoLabel.model, thinkingLevel: paidNoLabel.thinkingLevel, timeoutMs: paidNoLabel.timeoutMs,
+      auto: true, routeKind: 'paidNoLabel', freeModel,
+      backups: freeBackups.filter(m => m !== paidNoLabel.model) };
+  }
+  return { model: freeModel, thinkingLevel: null, timeoutMs: CONFIG.gemini.modelTimeoutMs, auto: true, routeKind: 'free',
+    freeModel, backups: freeBackups.filter(m => m !== freeModel) };
+}
+
+/** Returns cached paid/free tier for `key` if available, else probes gemini-4-neon once. */
+async function ensureKeyTier(key, { models = null, force = false, signal = null } = {}) {
+  if (IS_CLAUDE || !key) return { hash: '', tier: 'unknown', freeFlash: CONFIG.gemini.defaultModel, checkedAt: Date.now() };
+  const freeFlash = Array.isArray(models) && models.length ? pickLatestFreeFlash(models) : undefined;
+  const cached = keyTierCache.get(key);
+  if (!force && cached && (cached.tier === 'paid' || cached.tier === 'free')) {
+    if (freeFlash && freeFlash !== cached.freeFlash) return keyTierCache.set(key, { tier: cached.tier, freeFlash, checkedAt: cached.checkedAt });
+    return cached;
+  }
+  return gemini.probePaidTier(key, { models, signal });
+}
+
+/** Resolves the route for an analysis job, lazily probing the key tier once when in Auto mode. */
+async function resolveJobRoute(apiKey, job, { signal = null } = {}) {
+  if (IS_CLAUDE) return resolveAnalysisRoute({ setting: db.model(), isClaude: true });
+  const hasLabel = Boolean(job?.hasNutritionLabel);
+  if (!apiKey) return resolveAnalysisRoute({ setting: db.model(), hasNutritionLabel: hasLabel });
+  const setting = db.modelSetting();
+  if (setting !== AUTO_MODEL) {
+    const cached = keyTierCache.get(apiKey);
+    return resolveAnalysisRoute({ setting, tier: cached?.tier, freeFlash: cached?.freeFlash, hasNutritionLabel: hasLabel });
+  }
+  const tierInfo = await ensureKeyTier(apiKey, { signal });
+  return resolveAnalysisRoute({ setting: AUTO_MODEL, tier: tierInfo.tier, freeFlash: tierInfo.freeFlash, hasNutritionLabel: hasLabel });
+}
 
 /**
  * Structured-output schema (prompt v4).
@@ -1324,10 +1521,18 @@ const DRINK_GUIDE = `Drinks: 1 ml ≈ 1 g; 中杯 ≈ 500 ml, 大杯 ≈ 700 ml,
 /** Measured references go to the model as plain facts, inside <scale_references> (see promptData). */
 const refsLine = refs => (refs.length ? `<scale_references>${refs.map(promptData).join('; ')}</scale_references>` : '');
 const noteLine = note => `<user_note>${promptData(note) || 'None'}</user_note>`;
+/** Extra instruction injected when the user ticks "Photo includes nutrition facts label". */
+const labelHintLine = (hasLabel, precise = false) => (!hasLabel ? ''
+  : '<nutrition_label_hint>The user indicated that a nutrition facts label is visible in the photo(s). '
+    + 'Read every figure verbatim: distinguish per-serving (每份) vs per-100 g / per-100 ml (每 100 公克／毫升), '
+    + 'check servings per package (本包裝含幾份) and net weight (淨重), and convert per-serving figures to per-100 g accurately'
+    + (precise ? '; set fromLabel = true and method = plain on every item read from the label.' : '.')
+    + '</nutrition_label_hint>');
 
-/** The user turn of both prompts: which photo is which (plus the references the user ticked), or, without photos, the description. */
-const promptUserText = (imageCount, note, refs = []) => (imageCount > 0
-  ? [`${imageCount} photo(s): 1st top view, 2nd ~45° side view, 3rd scale reference or nutrition label.`, refsLine(refs), noteLine(note)]
+/** The user turn of both prompts: which photo is which (plus label hint and references), or, without photos, the description. */
+const promptUserText = (imageCount, note, refs = [], hasNutritionLabel = false, precise = false) => (imageCount > 0
+  ? [`${imageCount} photo(s): 1st top view, 2nd ~45° side view, 3rd scale reference or nutrition label.`,
+    labelHintLine(hasNutritionLabel, precise), refsLine(refs), noteLine(note)]
     .filter(Boolean).join('\n')
   : `No photo. The user describes what they ate in <user_note>; estimate from this description alone: one usual Taiwanese serving `
     + 'of each food unless it says otherwise (brands and chain menus at their usual size); name the serving you assumed in reasoning.\n'
@@ -1342,7 +1547,7 @@ const promptUserText = (imageCount, note, refs = []) => (imageCount > 0
  *  - user: the per-request facts (photo count, note), placed before the images
  *    as the current Gemini image-understanding guide recommends.
  */
-function buildNutritionPrompt({ lang: replyLang, imageCount, note, refs = [] }) {
+function buildNutritionPrompt({ lang: replyLang, imageCount, note, refs = [], hasNutritionLabel = false }) {
   const system = `You estimate nutrition from meal photos, usually Taiwanese food (便當/自助餐, 夜市, 手搖飲, 早餐店, 超商, 火鍋, 麵食). Reply in ${replyLang === 'zh' ? 'Traditional Chinese (繁體中文)' : 'English'}.
 Apply these rules the same way every time:
 1. Items: list each distinct food and drink. Name it the way a Taiwanese menu would, with the cooking method in its natural position (e.g. 香煎雞腿排, 清炒高麗菜, 清蒸魚片, 滷排骨, 水煮蛋); never write alternatives such as "A/B" — choose the most likely one. If the method is unclear, choose the plainest one consistent with the photo (no browning or oil sheen → 清蒸/水煮). Countable foods: add the count (e.g. 高麗菜水餃 ×10). Drinks: add size, sugar and ice when known (e.g. 珍珠奶茶 大杯 半糖少冰). List rice/noodles, soup broth, dipping sauces and drink toppings (珍珠, 椰果) as separate items. Skip garnishes under 5 g.
@@ -1357,7 +1562,7 @@ ${PORTION_GUIDE}
  - 沙茶醬 ≈ 60 g fat, 美乃滋 ≈ 70 g fat; noodle-soup broth 1–4 g fat.
  ${DRINK_GUIDE}
 6. Write "reasoning" first: under 60 words naming the reference used, the key weight assumptions and any adjustment made from <user_note>.`;
-  return { system, user: promptUserText(imageCount, note, refs) };
+  return { system, user: promptUserText(imageCount, note, refs, hasNutritionLabel, false) };
 }
 
 const dataUrlToPart = url => {
@@ -1367,19 +1572,25 @@ const dataUrlToPart = url => {
 
 /**
  * Thinking settings to try, in order. Default "dynamic thinking" adds tens of
- * seconds and this task gains nothing from it, so request the minimum:
+ * seconds, so request a bounded level (or the routed overrideLevel for Gemini 4):
  *  - 2.5 family uses thinkingBudget (2.5 Pro cannot go below 128);
- *  - 3.x uses thinkingLevel ('minimal' is not accepted by 3.8 / Pro, so 'low').
+ *  - 4.x / 3.8 / Pro use thinkingLevel ('low' | 'medium' | 'high' | 'xhigh'; NEVER 'minimal' or thinkingBudget);
+ *  - other 3.x models default to 'minimal' then 'low'.
  * If a setting is rejected with 400, the next entry is tried; `null` = omit thinkingConfig.
  */
-function thinkingAttemptsFor(model) {
-  let primary = null;
-  if (/gemini-2\.5-pro/.test(model)) primary = { thinkingBudget: 128 };
-  else if (/gemini-2\.5/.test(model)) primary = { thinkingBudget: 0 };
-  else if (/gemini-3\.8|gemini-4|gemini-3(\.1)?-pro/.test(model)) primary = { thinkingLevel: 'low' };
-  else if (/gemini-3/.test(model)) primary = { thinkingLevel: 'minimal' };
-  if (!primary) return [null];
-  return primary.thinkingLevel === 'minimal' ? [primary, { thinkingLevel: 'low' }, null] : [primary, null];
+function thinkingAttemptsFor(model, overrideLevel = null) {
+  const level = typeof overrideLevel === 'string' && ['low', 'medium', 'high', 'xhigh'].includes(overrideLevel) ? overrideLevel : null;
+  if (/gemini-2\.5-pro/.test(model)) return [{ thinkingBudget: 128 }, null];
+  if (/gemini-2\.5/.test(model)) return [{ thinkingBudget: 0 }, null];
+  if (/gemini-4|gemini-3\.8|gemini-3(\.1)?-pro/.test(model)) {
+    const primary = { thinkingLevel: level || 'low' };
+    return primary.thinkingLevel !== 'low' ? [primary, { thinkingLevel: 'low' }, null] : [primary, null];
+  }
+  if (/gemini-3/.test(model)) {
+    return level ? [{ thinkingLevel: level }, { thinkingLevel: 'low' }, null]
+      : [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
+  }
+  return [null];
 }
 
 /** Errors that switching models cannot fix: bad request (400) and key problems (401/403).
@@ -1559,13 +1770,59 @@ const gemini = {
     } finally { clearTimeout(timer); }
   },
 
+  /**
+   * Minimal paid-tier probe against paid-only gemini-4-neon (maxOutputTokens: 1, thinkingLevel: 'low', 10 s timeout).
+   * Maps 200 -> 'paid' (unless x-gemini-service-tier is 'free'), 429 limit:0/free_tier or 403/400 billing -> 'free',
+   * and 503/network/general-429 -> 'unknown'. Caches per key SHA-256 prefix in STORAGE_KEYS.keyTier.
+   */
+  async probePaidTier(key, { models = null, signal = null } = {}) {
+    const cleanKey = String(key ?? '').trim();
+    const freeFlash = Array.isArray(models) && models.length ? pickLatestFreeFlash(models) : undefined;
+    if (IS_CLAUDE || !cleanKey) {
+      return { hash: '', tier: 'unknown', freeFlash: freeFlash || CONFIG.gemini.defaultModel, serviceTier: null, checkedAt: Date.now() };
+    }
+    const probeModel = CONFIG.gemini.autoRoutes.paidNoLabel.model;
+    const url = `${CONFIG.gemini.apiBase}/models/${encodeURIComponent(probeModel)}:generateContent`;
+    const ctrl = new AbortController();
+    const forward = () => ctrl.abort(signal.reason);
+    if (signal?.aborted) forward();
+    else signal?.addEventListener('abort', forward, { once: true });
+    const timer = setTimeout(() => ctrl.abort('PROBE_TIMEOUT'), CONFIG.gemini.probeTimeoutMs);
+    let tier = 'unknown', serviceTier = null;
+    try {
+      const body = {
+        contents: [{ role: 'user', parts: [{ text: '1' }] }],
+        generationConfig: { maxOutputTokens: 1, thinkingConfig: { thinkingLevel: 'low' } }
+      };
+      const { res } = await this.request(url, cleanKey, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal, body: JSON.stringify(body)
+      });
+      serviceTier = res.headers?.get?.('x-gemini-service-tier') || null;
+      if (res.ok) {
+        tier = String(serviceTier || '').trim().toLowerCase() === 'free' ? 'free' : 'paid';
+      } else {
+        const err = await apiError(res);
+        tier = isPaidOnlyQuotaError(err) ? 'free' : 'unknown';
+      }
+    } catch (e) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      tier = 'unknown';
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', forward);
+    }
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const saved = keyTierCache.set(cleanKey, { tier, freeFlash });
+    return { ...saved, serviceTier };
+  },
+
   /** One model, one logical request. Only a 400 that names the thinking setting triggers a re-send. */
-  async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK }) {
+  async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK, thinkingLevel = null }) {
     if (IS_CLAUDE) return claudeAI.generate({ model, parts, system, signal, run, task });
     const startedAt = Date.now();
     const generationConfig = { responseMimeType: 'application/json', temperature: CONFIG.gemini.temperature, responseSchema: task.schema };
     const url = `${CONFIG.gemini.apiBase}/models/${encodeURIComponent(model)}:generateContent`;
-    const attempts = task.thinking ? task.thinking(model) : thinkingAttemptsFor(model);
+    const attempts = task.thinking ? task.thinking(model, thinkingLevel) : thinkingAttemptsFor(model, thinkingLevel);
     // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Free keys often may not use
     // it: the answer is then 429 (as "quota exceeded", even with plenty of requests left) or a 400/403 naming it. The same
     // request goes again without it, and search stays off for a while so later requests do not waste a call.
@@ -1593,6 +1850,7 @@ const gemini = {
       }
       if (res.status !== 400 && !(tools && (res.status === 429 || res.status === 403))) break;
       const err = await apiError(res);
+      if (isPaidOnlyModel(model) && isPaidOnlyQuotaError(err)) throw err;
       if (tools && (res.status === 429 || /search|tool|ground/i.test(err.message))) {
         tools = null; webSearch.turnOff(); if (run) run.searchOff = res.status;
         continue;
@@ -1621,9 +1879,12 @@ const gemini = {
   /**
    * Tries the selected model, then CONFIG.gemini.backupModels one at a time —
    * never in parallel — so free-tier quota is only spent again after a failure.
+   * In Auto mode, a paid-only quota error (429 limit:0 / free_tier, 403, 400 billing)
+   * downgrades the cached tier to 'free' and retries seamlessly on the latest free Flash.
    * Rejects with the first error if every model fails.
    */
-  async generateWithFallback({ key, model, parts, system, signal, rec, task, backups = CONFIG.gemini.backupModels }) {
+  async generateWithFallback({ key, model, parts, system, signal, rec, task, backups = CONFIG.gemini.backupModels,
+    thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null }) {
     if (IS_CLAUDE) {                       // one call: a named model already falls back to its tier inside the platform
       const run = { model, startMs: 0, attempts: [] };
       rec?.runs.push(run);
@@ -1636,10 +1897,17 @@ const gemini = {
         throw err;
       }
     }
-    const chain = [model, ...backups.filter(m => m !== model)];
+    const queue = [model, ...backups.filter(m => m !== model)];
+    const tried = new Set();
     const startedAt = Date.now();
     const errors = [];
-    for (const m of chain) {
+    while (queue.length) {
+      const m = queue.shift();
+      if (tried.has(m)) continue;
+      tried.add(m);
+      const isPrimary = m === model;
+      const perModelTimeout = isPrimary && timeoutMs > 0 ? timeoutMs : CONFIG.gemini.modelTimeoutMs;
+      const modelThinking = isPrimary ? thinkingLevel : null;
       const run = { model: m, startMs: Date.now() - startedAt, attempts: [] };
       rec?.runs.push(run);
       // Each model gets its own controller: cancelled by the job (user / overall timeout)
@@ -1648,19 +1916,33 @@ const gemini = {
       const forwardAbort = () => modelCtrl.abort(signal.reason);
       if (signal.aborted) forwardAbort();
       else signal.addEventListener('abort', forwardAbort, { once: true });
-      const timer = setTimeout(() => modelCtrl.abort('MODEL_TIMEOUT'), CONFIG.gemini.modelTimeoutMs);
+      const timer = setTimeout(() => modelCtrl.abort('MODEL_TIMEOUT'), perModelTimeout);
       try {
-        const result = await this.generate({ key, model: m, parts, system, signal: modelCtrl.signal, run, task });
+        const result = await this.generate({ key, model: m, parts, system, signal: modelCtrl.signal, run, task,
+          thinkingLevel: modelThinking });
         Object.assign(run, { endMs: Date.now() - startedAt, result: 'ok' });
         if (rec) rec.winner = m;
         return { ...result, modelUsed: m };
       } catch (caught) {
         let err = caught;
         const modelTimedOut = !signal.aborted && modelCtrl.signal.reason === 'MODEL_TIMEOUT';
-        if (modelTimedOut) err = Object.assign(new Error(`No answer within ${CONFIG.gemini.modelTimeoutMs / 1000}s`), { status: 'timeout' });
+        if (modelTimedOut) err = Object.assign(new Error(`No answer within ${perModelTimeout / 1000}s`), { status: 'timeout' });
         Object.assign(run, { endMs: Date.now() - startedAt, result: signal.aborted ? 'aborted' : modelTimedOut ? 'timeout' : 'error',
           error: String(err.message || err).slice(0, 400), status: err.status });
         if (err.details) run.details = JSON.stringify(err.details).slice(0, 700);
+        if (!signal.aborted && autoMode && isPaidOnlyModel(m) && isPaidOnlyQuotaError(err)) {
+          const fallbackFree = freeModel || keyTierCache.get(key)?.freeFlash || CONFIG.gemini.defaultModel;
+          keyTierCache.set(key, { tier: 'free', freeFlash: fallbackFree });
+          run.downgradedTo = fallbackFree;
+          for (let j = queue.length - 1; j >= 0; j--) if (isPaidOnlyModel(queue[j])) queue.splice(j, 1);
+          if (!tried.has(fallbackFree)) {
+            const idx = queue.indexOf(fallbackFree);
+            if (idx >= 0) queue.splice(idx, 1);
+            queue.unshift(fallbackFree);
+          }
+          errors.push(err);
+          continue;
+        }
         if (signal.aborted || !isRetryableError(err)) throw err;
         errors.push(err);
       } finally {
@@ -1669,7 +1951,7 @@ const gemini = {
     }
     // Every model failed. If they were all busy (no answer, 503, 429), say so plainly.
     const allBusy = errors.every(e => e.status === 'timeout' || e.status === 429 || e.status >= 500);
-    if (allBusy && errors.some(e => e.status === 'timeout')) throw Object.assign(new Error(t('allModelsBusy', { n: chain.length })), { status: 'busy' });
+    if (allBusy && errors.some(e => e.status === 'timeout')) throw Object.assign(new Error(t('allModelsBusy', { n: tried.size })), { status: 'busy' });
     throw errors[0];
   }
 };
@@ -1755,7 +2037,7 @@ const PRECISE_SCHEMA = {
  *       fromLabel weight lock; FOOD_TABLE group/rowMethod/alias fixes + boiled chicken
  *       breast & drained tuna; no-pairKey asCooked row preservation; lean-meat #29 oil guard; fried coating carbs;
  *       p+c+f <= 100 physical ceiling; 1024 px photo resolution; validation refs forwarding. */
-function buildPrecisePrompt({ lang: replyLang, imageCount, note, refs = [] }) {
+function buildPrecisePrompt({ lang: replyLang, imageCount, note, refs = [], hasNutritionLabel = false }) {
   const keys = FOOD_TABLE.map(f => f.key).join('、');
   const system = `You estimate nutrition from meal photos, usually Taiwanese food (便當/自助餐, 夜市, 手搖飲, 早餐店, 超商, 火鍋, 麵食). Reply in ${replyLang === 'zh' ? 'Traditional Chinese (繁體中文)' : 'English'}.
 Apply these rules the same way every time:
@@ -1774,7 +2056,7 @@ ${PORTION_GUIDE}
 9. Hidden food: rice or noodles are often hidden under toppings in 丼飯, bowls and boxed meals. If the dish type or container depth implies a base that is not visible, include it as an item and estimate it from the container depth; say so in reasoning.
 10. ${DRINK_GUIDE}
 11. Write "reasoning" first: under 70 words naming the reference used, the portion reasoning and any adjustment from <user_note>.`;
-  return { system, user: promptUserText(imageCount, note, refs) };
+  return { system, user: promptUserText(imageCount, note, refs, hasNutritionLabel, true) };
 }
 
 function parseJsonText(data) {
@@ -1793,7 +2075,10 @@ const PRECISE_TASK = {
     return { name: parsed.name, reasoning: parsed.reasoning, rawItems: parsed.items, packageKcal: num(parsed.packageKcal, 0), responseChars: chars };
   },
   /** Precise mode gives every model at least 'low' thinking: with 'minimal', Flash-Lite answered the same photo with 28 g and 112 g carbs. */
-  thinking: model => { const a = thinkingAttemptsFor(model); return a[0]?.thinkingLevel === 'minimal' ? a.slice(1) : a; },
+  thinking: (model, overrideLevel) => {
+    const a = thinkingAttemptsFor(model, overrideLevel);
+    return a[0]?.thinkingLevel === 'minimal' ? a.slice(1) : a;
+  },
   summarize: r => ({
     responseChars: r.responseChars, packageKcal: r.packageKcal,
     items: r.rawItems.map(i => ({ n: i.name, key: i.foodKey, m: i.method, t: i.foodType, u: i.portionText,
@@ -2238,11 +2523,14 @@ function scaleToPackage(items, packageKcal) {
 }
 
 /** Precise pipeline: main analysis (with fallback), then two light weight re-estimates in parallel. */
-async function analyzePrecise({ key, model, job, signal, rec, backups, onStage }) {
-  const prompt = buildPrecisePrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [] });
+async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, thinkingLevel = null, timeoutMs = null,
+  autoMode = false, freeModel = null }) {
+  const prompt = buildPrecisePrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
+    hasNutritionLabel: Boolean(job.hasNutritionLabel) });
   const images = job.images.map(dataUrlToPart);
   const main = await gemini.generateWithFallback({
-    key, model, parts: [{ text: prompt.user }, ...images], system: prompt.system, signal, rec, task: PRECISE_TASK, backups
+    key, model, parts: [{ text: prompt.user }, ...images], system: prompt.system, signal, rec, task: PRECISE_TASK, backups,
+    thinkingLevel, timeoutMs, autoMode, freeModel
   });
 
   // Skip Stage 2 if there are no photos OR every item already came straight from a visible nutrition label.
@@ -2466,6 +2754,7 @@ Apply these rules every time:
 const state = {
   images: [null, null, null],        // compressed data URLs as sent to the model, one per upload slot
   keptImages: [null, null, null],    // the copies kept on the device (smaller for the label slot, see CONFIG.image)
+  imageFiles: [null, null, null],    // original File refs in memory (re-downscaled to 1280px if label checkbox is ticked after upload)
   thumbs: [null, null, null],        // tiny 96 px previews for the persisted job card
   imageInfo: [null, null, null],     // size info for diagnostics
   /** The analysis result currently open in the editor, or null. `dirty` = edited since opening. */
@@ -3083,10 +3372,13 @@ const uploadSlotTemplate = (s, i) => `
              hover:bg-rose-600 text-white rounded-full items-center justify-center
              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
   </div>`;
-/** Optional slots (side view, reference) are offered once there is a photo. */
+/** Optional slots (side view, reference) and the nutrition-label hint are offered once there is a photo. */
 function renderUploadSlots() {
   const anyPhoto = state.images.some(Boolean);
   UPLOAD_SLOTS.forEach((s, i) => { if (!s.main) $(`[data-slot="${i}"]`).classList.toggle('hidden', !anyPhoto); });
+  const labelRow = $('#labelHintRow');
+  if (labelRow) labelRow.classList.toggle('hidden', !anyPhoto);
+  if (!anyPhoto) { const cb = $('#hasNutritionLabel'); if (cb) cb.checked = false; }
   renderRefRow();
 }
 
@@ -3777,6 +4069,7 @@ function applyLanguage(next) {
   store.setStr(STORAGE_KEYS.lang, lang);
   applyI18n(); renderAll(); renderAnalysis(); renderCalc();
   renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest();
+  if (modal.isOpen('apiModal')) { fillModelSelect([], modalModel()); renderTierStatus(); }
   if (!$('#onboarding').classList.contains('hidden')) {
     const step = $('#obBack').dataset.step;
     showOnboardingStep(step === 'welcome' ? 'welcome' : Number(step));
@@ -3796,8 +4089,9 @@ function encodeImage(img, maxDim, quality) {
   return { data: canvas.toDataURL('image/jpeg', quality), w: canvas.width, h: canvas.height };
 }
 /** Resolves { data, kept, thumb, info }: `data` is sent to the model, `kept` is stored with the meal (the same image
- *  except for the label slot, which is sent larger), `thumb` is a tiny preview; null if unreadable or unsupported. */
-function downscaleImage(file, slot) {
+ *  except for the label slot or when forceLabelRes is set, which is sent at labelMaxDim), `thumb` is a tiny preview;
+ *  null if unreadable or unsupported. */
+function downscaleImage(file, slot, { forceLabelRes = false } = {}) {
   return new Promise(resolve => {
     const type = String(file?.type || '').toLowerCase();
     if (!file || !type.startsWith('image/') || /^image\/svg/.test(type)) return resolve(null);
@@ -3808,7 +4102,7 @@ function downscaleImage(file, slot) {
       try {
         const { maxDim, jpegQuality, labelSlot, labelMaxDim, labelJpegQuality } = CONFIG.image;
         const kept = encodeImage(img, maxDim, jpegQuality);
-        const sent = slot === labelSlot ? encodeImage(img, labelMaxDim, labelJpegQuality) : kept;
+        const sent = (forceLabelRes || slot === labelSlot) ? encodeImage(img, labelMaxDim, labelJpegQuality) : kept;
         const thumb = encodeImage(img, 96, 0.55).data;
         URL.revokeObjectURL(url);
         resolve({ data: sent.data, kept: kept.data, thumb, info: { w: sent.w, h: sent.h, origW: iw, origH: ih,
@@ -3821,7 +4115,8 @@ function downscaleImage(file, slot) {
 }
 async function handleImage(file, idx, inputEl = null) {
   if (!file) return;
-  const out = await downscaleImage(file, idx);
+  const forceLabelRes = Boolean($('#hasNutritionLabel')?.checked);
+  const out = await downscaleImage(file, idx, { forceLabelRes });
   if (!out) {
     const input = inputEl || $(`[data-upload="${idx}"]`); if (input) input.value = '';
     toast(t('photoInvalid'), 'error');
@@ -3829,6 +4124,7 @@ async function handleImage(file, idx, inputEl = null) {
   }
   state.images[idx] = out.data;
   state.keptImages[idx] = out.kept;
+  state.imageFiles[idx] = file;
   state.thumbs[idx] = out.thumb || null;
   state.imageInfo[idx] = out.info;
   const preview = $('#preview' + idx);
@@ -3838,7 +4134,8 @@ async function handleImage(file, idx, inputEl = null) {
   renderUploadSlots();
 }
 function clearImage(idx) {
-  state.images[idx] = null; state.keptImages[idx] = null; state.thumbs[idx] = null; state.imageInfo[idx] = null;
+  state.images[idx] = null; state.keptImages[idx] = null; state.imageFiles[idx] = null;
+  state.thumbs[idx] = null; state.imageInfo[idx] = null;
   const preview = $('#preview' + idx);
   preview.removeAttribute('src'); preview.classList.add('hidden');
   $('#placeholder' + idx).classList.remove('hidden');
@@ -3874,16 +4171,44 @@ function restoreJobs() {
 const findJob = id => state.jobs.find(j => j.id === id);
 const friendlyError = err => err.status === 429 ? t('quotaExceeded') : err.status >= 500 ? t('overloaded') : String(err.message || err);
 
-function submitAnalysis() {
-  const images = state.images.filter(Boolean), note = $('#mealNoteInput').value.trim();
-  if (db.apiKey() && images.length === 0 && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
+async function submitAnalysis() {
+  const activeSlots = state.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
+  const note = $('#mealNoteInput').value.trim();
+  if (db.apiKey() && activeSlots.length === 0 && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
+  const hasNutritionLabel = Boolean(activeSlots.length && $('#hasNutritionLabel')?.checked);
+  const snapImages = activeSlots.map(i => state.images[i]);
+  const snapKept = activeSlots.map(i => state.keptImages[i]);
+  const snapInfo = activeSlots.map(i => state.imageInfo[i]);
+  const snapFiles = activeSlots.map(i => state.imageFiles[i]);
+  const snapThumb = state.thumbs.find(Boolean) || '';
+  const date = selectedDate(), time = mealTime.current();
+  const refs = activeSlots.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [];
+
+  $('#mealNoteInput').value = '';
+  const labelCb = $('#hasNutritionLabel');
+  if (labelCb) labelCb.checked = false;
+  clearAllImages(); mealTime.reset();
+
+  // If the user ticked "nutrition facts label" after choosing photos, re-downscale any 1024px slot up to labelMaxDim.
+  const images = [...snapImages];
+  const imageInfo = [...snapInfo];
+  if (hasNutritionLabel) {
+    const { labelMaxDim } = CONFIG.image;
+    await Promise.all(activeSlots.map(async (slot, k) => {
+      const info = imageInfo[k], file = snapFiles[k];
+      const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
+      if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
+      const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
+      if (upgraded) { images[k] = upgraded.data; imageInfo[k] = upgraded.info; }
+    }));
+  }
+
   /** @type {AnalysisJob} */
-  const job = { id: uid().slice(0, 8), at: Date.now(), date: selectedDate(), time: mealTime.current(),
-    note, images, thumb: state.thumbs.find(Boolean) || '', imageInfo: state.imageInfo.filter(Boolean), lang, status: 'running', startedAt: Date.now(),
-    refs: images.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [] };   // references only make sense with a photo
+  const job = { id: uid().slice(0, 8), at: Date.now(), date, time,
+    note, images, thumb: snapThumb, imageInfo: imageInfo.filter(Boolean), lang, status: 'running', startedAt: Date.now(),
+    refs, hasNutritionLabel };   // references & label hint only apply with a photo
   state.jobs.push(job);
-  photos.saveForJob(job, state.keptImages.filter(Boolean));
-  $('#mealNoteInput').value = ''; clearAllImages(); mealTime.reset();
+  photos.saveForJob(job, snapKept.filter(Boolean));
   persistJobs(); renderJobs(); if (!IS_CLAUDE) toast(t('jobQueued'));   // the Claude build's card says it already
   runJob(job);
 }
@@ -3893,6 +4218,7 @@ function createDiagnosticRecord(job, model, mode, analysisMode = 'standard') {
   const conn = navigator.connection || {};
   return {
     id: job.id, at: new Date().toISOString(), mode, analysisMode, model, lang: job.lang,
+    hasNutritionLabel: Boolean(job.hasNutritionLabel),
     promptVersion: analysisMode === 'precise' ? CONFIG.precise.promptVersion : CONFIG.gemini.promptVersion,
     images: job.imageInfo, refs: job.refs || [], payloadKB: (job.imageInfo || []).reduce((a, i) => a + (i.sentKB || 0), 0), noteChars: job.note.length,
     net: { type: conn.effectiveType, rttMs: conn.rtt, downlinkMbps: conn.downlink, saveData: conn.saveData, online: navigator.onLine },
@@ -3921,21 +4247,39 @@ const abortableDelay = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', onAbort, { once: true });
 });
 
-async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', backups, onStage }) {
+async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', backups, onStage,
+  thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null }) {
   if (!apiKey) {
     await abortableDelay(650, signal);
     return demoAnalysis(job.note, Math.max(1, job.images.length));
   }
-  if (mode === 'precise') return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage });
-  const prompt = buildNutritionPrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [] });
+  if (!IS_CLAUDE && (!model || model === AUTO_MODEL)) {
+    const route = await resolveJobRoute(apiKey, job, { signal });
+    model = route.model;
+    thinkingLevel = thinkingLevel ?? route.thinkingLevel;
+    timeoutMs = timeoutMs ?? route.timeoutMs;
+    autoMode = route.auto;
+    freeModel = freeModel ?? route.freeModel;
+    backups = backups ?? route.backups;
+  }
+  if (mode === 'precise') {
+    return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, thinkingLevel, timeoutMs, autoMode, freeModel });
+  }
+  const prompt = buildNutritionPrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
+    hasNutritionLabel: Boolean(job.hasNutritionLabel) });
   const parts = [{ text: prompt.user }, ...job.images.map(dataUrlToPart)];
-  return gemini.generateWithFallback({ key: apiKey, model, parts, system: prompt.system, signal, rec, backups });
+  return gemini.generateWithFallback({ key: apiKey, model, parts, system: prompt.system, signal, rec, backups,
+    thinkingLevel, timeoutMs, autoMode, freeModel });
 }
-/** Whole-job timeout: precise mode adds the weight step after the main chain. */
-const jobTimeoutMs = mode => CONFIG.gemini.timeoutMs + (mode === 'precise' ? CONFIG.precise.weightTimeoutMs + 5_000 : 0);
+/** Whole-job timeout: precise mode adds the weight step; Gemini 4 medium/high thinking expands overall limit to 180 s. */
+const jobTimeoutMs = (mode, thinkingLevel = null) => {
+  const base = CONFIG.gemini.timeoutMs + (mode === 'precise' ? CONFIG.precise.weightTimeoutMs + 5_000 : 0);
+  return thinkingLevel === 'medium' || thinkingLevel === 'high' ? Math.max(base, 180_000) : base;
+};
 
 async function runJob(job) {
-  const apiKey = db.apiKey(), model = db.model(), mode = db.analysisMode();
+  const apiKey = db.apiKey(), mode = db.analysisMode();
+  let model = db.model(), totalTimeoutMs = jobTimeoutMs(mode), timeout = null;
   Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode });
   persistJobs(); renderJobs();
 
@@ -3944,10 +4288,23 @@ async function runJob(job) {
   const onVisibility = () => rec.visibility.push({ atMs: Date.now() - startedAt, state: document.visibilityState });
   document.addEventListener('visibilitychange', onVisibility);
   const ctrl = new AbortController(); liveJobs.set(job.id, ctrl);
-  const timeout = armTimeout(() => ctrl.abort('TIMEOUT'), jobTimeoutMs(mode));
 
   try {
-    const result = await analyzeJob(job, { apiKey, model, signal: ctrl.signal, rec, mode, onStage: n => { job.stage = n; renderJobs(); } });
+    const route = apiKey ? await resolveJobRoute(apiKey, job, { signal: ctrl.signal }) : null;
+    if (route) {
+      model = route.model;
+      job.model = model;
+      rec.model = model;
+      rec.route = route.routeKind;
+      totalTimeoutMs = jobTimeoutMs(mode, route.thinkingLevel);
+    }
+    timeout = armTimeout(() => ctrl.abort('TIMEOUT'), totalTimeoutMs);
+    const result = await analyzeJob(job, {
+      apiKey, model, signal: ctrl.signal, rec, mode,
+      backups: route?.backups, thinkingLevel: route?.thinkingLevel ?? null, timeoutMs: route?.timeoutMs ?? null,
+      autoMode: !!route?.auto, freeModel: route?.freeModel ?? null,
+      onStage: n => { job.stage = n; renderJobs(); }
+    });
     job.result = {
       name: String(result.name || '').slice(0, 120), reasoning: String(result.reasoning || ''), angleCount: job.images.length,
       refCount: job.refs?.length || 0,
@@ -3962,7 +4319,7 @@ async function runJob(job) {
     const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
     const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
     job.status = aborted && !timedOut ? 'cancelled' : 'error';
-    job.error = timedOut ? t('analysisTimeout', { n: jobTimeoutMs(mode) / 1000 })
+    job.error = timedOut ? t('analysisTimeout', { n: totalTimeoutMs / 1000 })
       : aborted ? t('analysisCancelled') : friendlyError(err);
     rec.outcome = timedOut ? 'timeout' : aborted ? 'cancelled' : 'error';
     rec.error = String(err.message || err).slice(0, 300);
@@ -4658,10 +5015,40 @@ async function copyDiagnostics() {
 
 /* 10.9 API settings */
 const CUSTOM_MODEL = '__custom__';
+const TIER_BADGE_CLASSES = {
+  paid: 'inline-flex items-center px-2 py-0.5 rounded-full font-semibold border bg-emerald-50 dark:bg-emerald-950/60 '
+    + 'text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50',
+  free: 'inline-flex items-center px-2 py-0.5 rounded-full font-semibold border bg-sky-50 dark:bg-sky-950/60 '
+    + 'text-sky-700 dark:text-sky-300 border-sky-200/60 dark:border-sky-800/50',
+  unknown: 'inline-flex items-center px-2 py-0.5 rounded-full font-semibold border bg-slate-100 dark:bg-night-track '
+    + 'text-slate-600 dark:text-slate-300 border-slate-200 dark:border-night-border'
+};
+const modalModelTagText = val => (IS_CLAUDE ? claudeAI.label(val) : (val === AUTO_MODEL ? t('modelAutoTag') : val));
 function modalModel() {
   const sel = $('#apiModelSelect');
   if (IS_CLAUDE) return claudeAI.validModel(sel.value);
+  if (sel.value === AUTO_MODEL) return AUTO_MODEL;
   return normalizeModel(sel.value === CUSTOM_MODEL ? $('#customModelInput').value : sel.value);
+}
+function renderTierStatus({ detecting = false } = {}) {
+  const box = $('#apiTierBox'), badge = $('#apiTierBadge'), desc = $('#apiTierDesc');
+  if (!box || !badge || !desc) return;
+  box.classList.toggle('hidden', IS_CLAUDE);
+  if (IS_CLAUDE) return;
+  const keyInput = $('#apiKeyInput');
+  const key = (keyInput ? keyInput.value : store.str(STORAGE_KEYS.apiKey)).trim();
+  const cached = key ? keyTierCache.get(key) : null;
+  const tier = detecting ? 'unknown' : (cached?.tier || 'unknown');
+  const freeFlash = cached?.freeFlash || CONFIG.gemini.defaultModel;
+  const badgeKey = detecting ? 'tierDetecting' : tier === 'paid' ? 'tierPaidBadge' : tier === 'free' ? 'tierFreeBadge' : 'tierUnknownBadge';
+  badge.className = TIER_BADGE_CLASSES[tier] || TIER_BADGE_CLASSES.unknown;
+  badge.textContent = t(badgeKey);
+  const selected = $('#apiModelSelect')?.value ? modalModel() : db.modelSetting();
+  if (detecting) desc.textContent = t('tierDetecting');
+  else if (selected !== AUTO_MODEL) desc.textContent = t('tierPinnedDesc', { m: selected });
+  else if (tier === 'paid') desc.textContent = t('tierPaidDesc');
+  else if (tier === 'free') desc.textContent = t('tierFreeDesc', { m: freeFlash });
+  else desc.textContent = t('tierUnknownDesc', { m: freeFlash });
 }
 function fillModelSelect(models, current) {
   const sel = $('#apiModelSelect');
@@ -4673,31 +5060,37 @@ function fillModelSelect(models, current) {
   }
   const options = new Map(CONFIG.gemini.modelOptions.map(id => [id, id]));
   models.forEach(m => options.set(m.id, m.displayName && m.displayName !== m.id ? `${m.id} — ${m.displayName}` : m.id));
-  const star = id => (id === CONFIG.gemini.defaultModel ? ` ⭐ ${t('recommended')}` : '');
-  sel.innerHTML = [...options].map(([id, label]) => `<option value="${esc(id)}">${esc(label)}${star(id)}</option>`).join('')
+  const star = id => (id === CONFIG.gemini.defaultModel ? ` (${t('recommended')})` : '');
+  sel.innerHTML = `<option value="${AUTO_MODEL}">${esc(t('modelAuto'))}</option>`
+    + [...options].map(([id, label]) => `<option value="${esc(id)}">${esc(label)}${star(id)}</option>`).join('')
     + `<option value="${CUSTOM_MODEL}">${t('customModel')}</option>`;
-  const known = options.has(current);
+  const known = current === AUTO_MODEL || options.has(current);
   sel.value = known ? current : CUSTOM_MODEL;
   $('#customModelWrap').classList.toggle('hidden', known);
   if (!known) $('#customModelInput').value = current;
-  $('#currentModelTag').textContent = modalModel();
+  $('#currentModelTag').textContent = modalModelTagText(modalModel());
+  renderTierStatus();
 }
 function onModelSelectInput(el) {
   if (IS_CLAUDE) { $('#currentModelTag').textContent = claudeAI.label(el.value); return; }
   const custom = el.value === CUSTOM_MODEL;
   $('#customModelWrap').classList.toggle('hidden', !custom);
   if (custom && !$('#customModelInput').value) $('#customModelInput').value = CONFIG.gemini.defaultModel;
-  $('#currentModelTag').textContent = modalModel();
+  $('#currentModelTag').textContent = modalModelTagText(modalModel());
+  renderTierStatus();
 }
 function openApiModal() {
   const key = store.str(STORAGE_KEYS.apiKey);
   $('#apiKeyInput').value = key; $('#apiVerifyStatus').classList.add('hidden');
   setPasswordVisible($('#apiKeyInput'), $('#apiKeyEyeBtn'), false);
-  fillModelSelect([], db.model());
+  fillModelSelect([], db.modelSetting());
   $('#analysisModeSelect').value = db.analysisMode();
   if (IS_CLAUDE) {                                   // no key: the model choice is the whole dialog
     $('#apiKeySection').classList.add('hidden'); $('#claudeModelHint').classList.remove('hidden');
+    $('#apiTierBox')?.classList.add('hidden');
     $('#apiAdvanced').open = true; $('#customModelWrap').classList.add('hidden');
+  } else {
+    renderTierStatus();
   }
   modal.open('apiModal');
   if (!IS_CLAUDE && key.trim().length > 10) verifyKey(true);
@@ -4710,12 +5103,36 @@ async function verifyKey(silent = false) {
   try {
     const models = await gemini.listModels(key);
     fillModelSelect(models, modalModel());
+    await ensureKeyTier(key, { models, force: !silent });
+    renderTierStatus();
     setStatus(status, 'text-emerald-600 dark:text-emerald-400', `${icon('circle-check')}<span>${esc(t('verifyOk', { n: models.length }))}</span>`);
     if (!silent) toast(t('modelListUpdated'));
   } catch (err) {
     setStatus(status, 'text-rose-600 dark:text-rose-300', `${icon('circle-alert')}<span>${esc(t('verifyFail', { m: err.message }))}</span>`);
     if (!silent) toast(err.message, 'error');
   } finally { spinner.classList.remove('animate-spin'); }
+}
+async function redetectTier() {
+  if (IS_CLAUDE) return;
+  const key = $('#apiKeyInput').value.trim();
+  if (!key) { toast(t('needKey'), 'error'); return; }
+  const btn = $('#redetectTierBtn'), spinner = $('#redetectTierIcon');
+  if (btn) btn.disabled = true;
+  spinner?.classList.add('animate-spin');
+  renderTierStatus({ detecting: true });
+  try {
+    const models = await gemini.listModels(key).catch(() => null);
+    if (Array.isArray(models) && models.length) fillModelSelect(models, modalModel());
+    const res = await gemini.probePaidTier(key, { models });
+    renderTierStatus();
+    const freeFlash = res?.freeFlash || CONFIG.gemini.defaultModel;
+    toast(res?.tier === 'paid' ? t('tierUpdatedPaid')
+      : res?.tier === 'free' ? t('tierUpdatedFree', { m: freeFlash })
+      : t('tierUpdatedUnknown', { m: freeFlash }));
+  } finally {
+    spinner?.classList.remove('animate-spin');
+    if (btn) btn.disabled = false;
+  }
 }
 function saveApiSettings() {
   const model = modalModel();
@@ -4724,13 +5141,17 @@ function saveApiSettings() {
     store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
     modal.close(); toast(t('keySaved', { m: claudeAI.label(model) })); return;
   }
-  store.setStr(STORAGE_KEYS.apiKey, $('#apiKeyInput').value.trim()); store.setStr(STORAGE_KEYS.model, model);
+  const key = $('#apiKeyInput').value.trim();
+  store.setStr(STORAGE_KEYS.apiKey, key); store.setStr(STORAGE_KEYS.model, model);
   store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
-  updateApiDot(); modal.close(); renderBanner(); toast(t('keySaved', { m: model }));
+  if (key && !keyTierCache.get(key)) ensureKeyTier(key).then(() => renderTierStatus()).catch(() => {});
+  updateApiDot(); modal.close(); renderBanner();
+  toast(t('keySaved', { m: model === AUTO_MODEL ? t('modelAutoTag') : model }));
 }
 function clearApiKey() {
-  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model);
+  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear();
   $('#apiKeyInput').value = ''; $('#apiVerifyStatus').classList.add('hidden');
+  renderTierStatus();
   updateApiDot(); modal.close(); renderBanner(); toast(t('keyCleared'));
 }
 
@@ -5055,9 +5476,10 @@ async function onboardingVerifyKey() {
   btn.disabled = true;
   status.innerHTML = `<span class="text-slate-500 flex items-center gap-1.5">${icon('loader', 'animate-spin')}${t('verifying')}</span>`;
   try {
-    await gemini.listModels(key);
+    const models = await gemini.listModels(key);
     store.setStr(STORAGE_KEYS.apiKey, key);
-    if (!store.has(STORAGE_KEYS.model)) store.setStr(STORAGE_KEYS.model, CONFIG.gemini.defaultModel);
+    if (!store.has(STORAGE_KEYS.model)) store.setStr(STORAGE_KEYS.model, AUTO_MODEL);
+    await ensureKeyTier(key, { models, force: true });
     onboarding.form.keyStatus = 'ok'; updateApiDot();
     status.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">${icon('circle-check')}${t('obKeyOk')}</span>`;
     $('#obKeyNext').disabled = false; $('#obKeyNext').focus();
@@ -5533,7 +5955,8 @@ async function runSuggest({ more = false } = {}) {
   const rec = { id: uid().slice(0, 8), at: new Date().toISOString(), mode: 'api', analysisMode: 'suggest', model: db.model(), lang,
     promptVersion: CONFIG.suggest.promptVersion, slots: reqSlots, runs: [], outcome: 'unknown', ua: navigator.userAgent };
   const ask = text => gemini.generateWithFallback({
-    key, model: db.model(), parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec
+    key, model: db.model(), parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec,
+    autoMode: isAutoModel(), freeModel: keyTierCache.get(key)?.freeFlash || CONFIG.gemini.defaultModel
   });
   let arrived = false;
   try {
@@ -5688,6 +6111,7 @@ const ACTIONS = {
   'dismiss-hint': () => { store.setStr(STORAGE_KEYS.hintResult, '1'); $('#firstResultHint').classList.add('hidden'); },
   // API settings
   'verify-key': () => verifyKey(false),
+  'redetect-tier': redetectTier,
   'save-api': saveApiSettings,
   'clear-key': clearApiKey
 };
@@ -5696,8 +6120,8 @@ const ACTIONS = {
 const INPUT_HANDLERS = {
   portionSlider: onPortionInput,
   apiModelSelect: onModelSelectInput,
-  customModelInput: () => { $('#currentModelTag').textContent = modalModel(); },
-  apiKeyInput: () => $('#apiVerifyStatus').classList.add('hidden'),
+  customModelInput: () => { $('#currentModelTag').textContent = modalModelTagText(modalModel()); renderTierStatus(); },
+  apiKeyInput: () => { $('#apiVerifyStatus').classList.add('hidden'); renderTierStatus(); },
   obKey: () => { onboarding.form.keyStatus = null; $('#obKeyStatus').innerHTML = ''; },
   dailyWeightInput: el => setFieldError(el, $('#weightError'), ''),
   newRefName: el => setFieldError(el, $('#refError'), ''),

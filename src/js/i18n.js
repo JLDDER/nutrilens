@@ -562,7 +562,22 @@ const I18N = {
     showKey: '顯示金鑰',
     hideKey: '隱藏金鑰',
     unsavedCloseHint: '尚有未儲存的修改，再按一次即可捨棄並關閉',
-    btnDiscard: '捨棄修改'
+    btnDiscard: '捨棄修改',
+    hasNutritionLabel: '圖中有營養成分標示',
+    modelAuto: '自動：依金鑰與營養標示切換',
+    modelAutoTag: '自動路由',
+    tierPaidBadge: '付費層級',
+    tierFreeBadge: '免費層級',
+    tierUnknownBadge: '未偵測',
+    tierDetecting: '正在偵測金鑰層級…',
+    tierPaidDesc: '自動偵測：付費層級（將依標示使用 gemini-4-hydrogen / gemini-4-neon）',
+    tierFreeDesc: '自動偵測：免費層級（使用最新免費 Flash：{m}）',
+    tierUnknownDesc: '尚未偵測層級（暫用 {m}，可點右側重新偵測）',
+    tierPinnedDesc: '已固定使用 {m}（改選「自動」可依層級切換）',
+    btnRedetectTier: '重新偵測',
+    tierUpdatedPaid: '已偵測為付費層級',
+    tierUpdatedFree: '已偵測為免費層級（使用 {m}）',
+    tierUpdatedUnknown: '暫時無法偵測層級，將先使用 {m}'
   },
   en: {
     appTitle: 'NutriLens AI Meal Tracker',
@@ -1117,7 +1132,22 @@ const I18N = {
     showKey: 'Show key',
     hideKey: 'Hide key',
     unsavedCloseHint: 'Unsaved changes — press again to discard and close',
-    btnDiscard: 'Discard'
+    btnDiscard: 'Discard',
+    hasNutritionLabel: 'Photo includes nutrition facts label',
+    modelAuto: 'Auto (by API tier & nutrition label)',
+    modelAutoTag: 'Auto',
+    tierPaidBadge: 'Paid tier',
+    tierFreeBadge: 'Free tier',
+    tierUnknownBadge: 'Not detected',
+    tierDetecting: 'Detecting API tier…',
+    tierPaidDesc: 'Detected: paid tier (uses gemini-4-hydrogen / gemini-4-neon by label)',
+    tierFreeDesc: 'Detected: free tier (uses latest free Flash: {m})',
+    tierUnknownDesc: 'Tier not detected yet (using {m}; tap Re-detect to check)',
+    tierPinnedDesc: 'Pinned to {m} (select Auto to route by tier)',
+    btnRedetectTier: 'Re-detect',
+    tierUpdatedPaid: 'Detected paid API tier',
+    tierUpdatedFree: 'Detected free API tier (using {m})',
+    tierUpdatedUnknown: 'Could not detect tier right now; using {m} for now'
   }
 };
 
