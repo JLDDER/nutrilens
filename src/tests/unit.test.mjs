@@ -1440,8 +1440,57 @@ describe('swipe-to-dismiss toast engine', () => {
     const css = fs.readFileSync(path.join(srcDir, 'css', 'app.css'), 'utf8');
     const containerTag = html.match(/<div[\s\S]*?id="toastContainer"[\s\S]*?>/)?.[0] || '';
     assert.doesNotMatch(containerTag, /\b(?:sm:)?top-[35]\b/, '#toastContainer must not use top-3/sm:top-5');
+    assert.doesNotMatch(containerTag, /\baria-live=/, '#toastContainer must not declare nested aria-live');
     assert.match(css, /#toastContainer\s*\{[^}]*top:\s*calc\(env\(safe-area-inset-top\)\s*\+\s*4\.25rem\)/);
     assert.match(css, /\.toast-item\s*\{[^}]*touch-action:\s*none/);
   });
+
+  test('new routine toast during stacked routine .is-closing preserves active Undo toast and clearToasts cancels exitTimers', () => {
+    const { app: a, box, tick, pendingTimers } = makeToastEnv();
+    a.get('toast')('已刪除這筆紀錄', 'success', { label: '復原', run() {} });
+    a.get('toast')('第一則通知');
+    assert.equal(box.children.length, 2);
+
+    // Put the stacked routine toast into its 220ms .is-closing animation phase via close button.
+    const r1 = box.children[1];
+    r1.querySelectorAll('button').find(b => b.getAttribute('aria-label')).dispatch('click');
+    assert.equal(r1.classList.contains('is-closing'), true);
+    assert.equal(box.children.length, 2, 'closing toast still in DOM during 220ms exit');
+
+    // Triggering a second routine toast before exit finishes must remove r1 immediately and KEEP the active Undo toast.
+    a.get('toast')('第二則通知');
+    assert.equal(box.children.length, 2, 'should stack active Undo + new routine toast');
+    assert.ok(box.children[0].querySelectorAll('button').some(b => b.textContent === '復原'), 'active Undo toast must be preserved');
+    assert.equal(box.children[1].children.find(c => c.tagName === 'SPAN')?.textContent, '第二則通知');
+    assert.equal(r1.parentNode, null, 'closing routine toast must be disposed immediately');
+
+    // clearToasts() during .is-closing must remove closing toasts immediately and cancel pending exitTimers.
+    const r2 = box.children[1];
+    r2.querySelectorAll('button').find(b => b.getAttribute('aria-label')).dispatch('click');
+    assert.equal(r2.classList.contains('is-closing'), true);
+    a.get('clearToasts')();
+    assert.equal(box.children.length, 0, 'clearToasts must remove .is-closing toasts immediately');
+    assert.equal(pendingTimers(), 0, 'clearToasts must cancel pending auto and exit timers');
+    tick(500);
+    assert.equal(box.children.length, 0);
+  });
+
+  test('touch tap followed by synthesized mouseenter does not freeze auto-dismiss', () => {
+    const { app: a, box, tick } = makeToastEnv();
+    a.get('toast')('觸控輕點測試');
+    const el = box.children[0];
+
+    // Touch tap (< 8px movement) followed by browser-synthesized mouseenter.
+    el.dispatch('pointerdown', { pointerType: 'touch', pointerId: 21, clientX: 100, clientY: 20 });
+    tick(40);
+    el.dispatch('pointerup', { pointerType: 'touch', pointerId: 21, clientX: 102, clientY: 20 });
+    tick(50);
+    el.dispatch('mouseenter');
+
+    // Toast must still auto-dismiss after its remaining time (not stalled forever by synthesized hover).
+    tick(a.get('CONFIG').ui.toastMs + 500);
+    assert.equal(box.children.length, 0, 'synthesized touch mouseenter must not freeze auto-dismiss');
+  });
 });
+
 

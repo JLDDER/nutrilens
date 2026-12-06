@@ -2479,7 +2479,7 @@ const state = {
 const liveJobs = new Map();
 
 /* ── 8. UI primitives ───────────────────────────────────────────────── */
-const TOAST_SWIPE = { lockPx: 8, dismissX: 72, dismissY: 36, flickV: 0.45, resumeMinMs: 1500, exitMs: 220 };
+const TOAST_SWIPE = { lockPx: 8, dismissX: 72, dismissY: 36, flickV: 0.45, resumeMinMs: 1500, exitMs: 220, touchHoverGuardMs: 600 };
 const prefersReducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 const toastHandles = new WeakMap();
 
@@ -2538,9 +2538,10 @@ function toast(message, type = 'success', action = null) {
 
   let timer = null, exitTimer = null, startedAt = 0;
   let remainingMs = sticky ? Infinity : (isAction ? CONFIG.ui.undoToastMs : CONFIG.ui.toastMs);
-  let hovered = false, focused = false, drag = null, closed = false;
+  let hovered = false, focused = false, drag = null, closed = false, lastTouchAt = -Infinity;
 
   const isPaused = () => hovered || focused || !!drag;
+  const noteTouch = e => { if (e?.pointerType === 'touch') lastTouchAt = Date.now(); };
   const eventTime = e => (typeof e?.timeStamp === 'number' && e.timeStamp > 0 ? e.timeStamp : Date.now());
   const isInteractive = target => {
     if (!target) return false;
@@ -2553,7 +2554,6 @@ function toast(message, type = 'success', action = null) {
   };
 
   function dispose() {
-    if (closed) return;
     closed = true;
     if (timer !== null) { clearTimeout(timer); timer = null; }
     if (exitTimer !== null) { clearTimeout(exitTimer); exitTimer = null; }
@@ -2612,8 +2612,17 @@ function toast(message, type = 'success', action = null) {
   closeBtn.addEventListener('click', () => dismiss('close'), { once: true });
   el.append(closeBtn);
 
-  el.addEventListener('mouseenter', () => { hovered = true; pauseTimer(); });
-  el.addEventListener('mouseleave', () => { hovered = false; scheduleTimer(TOAST_SWIPE.resumeMinMs); });
+  el.addEventListener('pointerenter', noteTouch);
+  el.addEventListener('mouseenter', () => {
+    if (Date.now() - lastTouchAt < TOAST_SWIPE.touchHoverGuardMs) return;
+    hovered = true;
+    pauseTimer();
+  });
+  el.addEventListener('mouseleave', () => {
+    if (!hovered) return;
+    hovered = false;
+    scheduleTimer(TOAST_SWIPE.resumeMinMs);
+  });
   el.addEventListener('focusin', () => { focused = true; pauseTimer(); });
   el.addEventListener('focusout', e => {
     if (e.relatedTarget && el.contains?.(e.relatedTarget)) return;
@@ -2622,6 +2631,7 @@ function toast(message, type = 'success', action = null) {
   });
 
   el.addEventListener('pointerdown', e => {
+    noteTouch(e);
     if (closed || drag) return;
     if (typeof e.button === 'number' && e.button !== 0) return;
     if (isInteractive(e.target)) return;
@@ -2665,6 +2675,7 @@ function toast(message, type = 'success', action = null) {
   });
 
   const endDrag = (e, cancelled) => {
+    noteTouch(e);
     if (!drag) return;
     if (drag.id !== null && typeof e?.pointerId === 'number' && e.pointerId !== drag.id) return;
     const d = drag;
