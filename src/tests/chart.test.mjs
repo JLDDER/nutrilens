@@ -173,7 +173,16 @@ describe('inline SVG weight chart: pure helpers & degenerate edges', () => {
     assert.equal(res.xLabels.at(-1).index, 179);
     for (let i = 1; i < res.xLabels.length; i++) {
       const gap = res.xLabels[i].x - res.xLabels[i - 1].x;
-      assert.ok(gap >= 40, `X labels ${i - 1} and ${i} too close: ${gap.toFixed(1)}px`);
+      assert.ok(gap >= 60, `X labels ${i - 1} and ${i} too close: ${gap.toFixed(1)}px`);
+    }
+
+    // Mobile width (~318px container inside 390px viewport) with 6 demo entries must not crowd the last two dates
+    const mobile6 = plain(fn('buildWeightChartSvg')(makeWeights([73.5, 73.1, 72.8, 72.5, 72.2, 72.0], '2026-11-26'), 14, {}, { width: 318, height: 224 }));
+    assert.equal(mobile6.xLabels[0].index, 0);
+    assert.equal(mobile6.xLabels.at(-1).index, 5);
+    for (let i = 1; i < mobile6.xLabels.length; i++) {
+      const gap = mobile6.xLabels[i].x - mobile6.xLabels[i - 1].x;
+      assert.ok(gap >= 60, `mobile X labels ${i - 1} and ${i} too close: ${gap.toFixed(1)}px`);
     }
   });
 });

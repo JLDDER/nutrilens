@@ -7,6 +7,11 @@
  */
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadApp, plain, SCRIPTS } from './load.mjs';
 
 describe('Task 12: scripts.json & photoHooks decoupling', () => {
@@ -176,5 +181,108 @@ describe('Task 12: combinePrecise decomposed pure helpers', () => {
     const led = noConv[0].src.ledger;
     assert.ok(led.A >= 0 && led.B >= 0 && led.C >= 0 && led.D >= 0);
     assert.ok(noConv[0].src.fatRange[0] <= noConv[0].f && noConv[0].src.fatRange[1] >= noConv[0].f);
+  });
+});
+
+describe('Task 13: build.mjs hardening, escape guards, and --claude logging', () => {
+  const srcDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const buildScript = path.join(srcDir, 'build.mjs');
+  const baseHtml = fs.readFileSync(path.join(srcDir, 'index.html'), 'utf8');
+  const baseCss = fs.readFileSync(path.join(srcDir, 'css', 'app.css'), 'utf8');
+
+  function runIsolatedBuild({ html = baseHtml, appCss = baseCss, tailwindCss = '/* tw */', jsPatch = null, args = [] } = {}) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-build-'));
+    try {
+      fs.writeFileSync(path.join(tmp, 'index.html'), html);
+      fs.writeFileSync(path.join(tmp, 'tailwind.out.css'), tailwindCss);
+      fs.mkdirSync(path.join(tmp, 'css'));
+      fs.writeFileSync(path.join(tmp, 'css', 'app.css'), appCss);
+      fs.copyFileSync(path.join(srcDir, 'scripts.json'), path.join(tmp, 'scripts.json'));
+      fs.copyFileSync(path.join(srcDir, 'manifest.webmanifest'), path.join(tmp, 'manifest.webmanifest'));
+      fs.cpSync(path.join(srcDir, 'icons'), path.join(tmp, 'icons'), { recursive: true });
+      fs.cpSync(path.join(srcDir, 'images'), path.join(tmp, 'images'), { recursive: true });
+      if (jsPatch) {
+        fs.cpSync(path.join(srcDir, 'js'), path.join(tmp, 'js'), { recursive: true });
+        for (const [name, content] of Object.entries(jsPatch)) {
+          fs.writeFileSync(path.join(tmp, name), content);
+        }
+      } else {
+        fs.symlinkSync(path.join(srcDir, 'js'), path.join(tmp, 'js'));
+      }
+      const res = spawnSync(process.execPath, [buildScript, ...args], {
+        cwd: tmp, env: { ...process.env, SKIP_TAILWIND: '1' }, encoding: 'utf8'
+      });
+      const outDir = args.includes('--claude') ? 'dist-claude' : 'dist';
+      const outHtmlPath = path.join(tmp, outDir, 'index.html');
+      const outManifestPath = path.join(tmp, outDir, 'manifest.webmanifest');
+      return {
+        status: res.status,
+        stdout: res.stdout || '',
+        stderr: res.stderr || '',
+        outHtml: fs.existsSync(outHtmlPath) ? fs.readFileSync(outHtmlPath, 'utf8') : null,
+        hasManifest: fs.existsSync(outManifestPath)
+      };
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  test('fails loudly when CSP markers, TAILWIND markers, or css/app.css link are missing', () => {
+    const noCsp = runIsolatedBuild({ html: baseHtml.replace(/<!-- CSP:BEGIN[\s\S]*?CSP:END -->/, '') });
+    assert.notEqual(noCsp.status, 0);
+    assert.match(noCsp.stderr, /CSP:BEGIN/);
+
+    const noTw = runIsolatedBuild({ html: baseHtml.replace(/<!-- TAILWIND:BEGIN[\s\S]*?<!-- TAILWIND:END -->/, '') });
+    assert.notEqual(noTw.status, 0);
+    assert.match(noTw.stderr, /TAILWIND:BEGIN/);
+
+    const noCss = runIsolatedBuild({ html: baseHtml.replace(/<link rel="stylesheet" href="css\/app\.css"\s*\/?>/, '') });
+    assert.notEqual(noCss.status, 0);
+    assert.match(noCss.stderr, /css\/app\.css/);
+  });
+
+  test('fails loudly when CSS contains </style (case-insensitive) or JS contains </script', () => {
+    const badAppCss = runIsolatedBuild({ appCss: `${baseCss}\n/* </STYLE> */` });
+    assert.notEqual(badAppCss.status, 0);
+    assert.match(badAppCss.stderr, /<\/style/i);
+
+    const badTwCss = runIsolatedBuild({ tailwindCss: '.a{content:"</style>"}' });
+    assert.notEqual(badTwCss.status, 0);
+    assert.match(badTwCss.stderr, /<\/style/i);
+
+    const badJs = runIsolatedBuild({ jsPatch: { 'js/chart.js': 'const x = "</ScRiPt>";\n' } });
+    assert.notEqual(badJs.status, 0);
+    assert.match(badJs.stderr, /<\/script/i);
+  });
+
+  test('fails loudly in --claude mode when manifest link or </head> anchor is missing', () => {
+    const noManifest = runIsolatedBuild({
+      html: baseHtml.replace(/[ \t]*<link rel="manifest"[^>]*>\r?\n?/, ''),
+      args: ['--claude']
+    });
+    assert.notEqual(noManifest.status, 0);
+    assert.match(noManifest.stderr, /manifest/i);
+
+    const noHeadClose = runIsolatedBuild({
+      html: baseHtml.replace(/<\/head>/i, ''),
+      args: ['--claude']
+    });
+    assert.notEqual(noHeadClose.status, 0);
+    assert.match(noHeadClose.stderr, /NUTRILENS_PROVIDER/);
+  });
+
+  test('--claude build omits manifest file and does not falsely log manifest.webmanifest; standard build includes it', () => {
+    const claudeRes = runIsolatedBuild({ args: ['--claude'] });
+    assert.equal(claudeRes.status, 0, claudeRes.stderr);
+    assert.equal(claudeRes.hasManifest, false, '--claude must not copy manifest.webmanifest');
+    assert.doesNotMatch(claudeRes.stdout, /manifest\.webmanifest/, '--claude log must not claim manifest.webmanifest was copied');
+    assert.doesNotMatch(claudeRes.outHtml, /<link rel="manifest"/);
+    assert.match(claudeRes.outHtml, /<script>window\.NUTRILENS_PROVIDER = 'claude';<\/script>\s*<\/head>/);
+
+    const stdRes = runIsolatedBuild({ args: [] });
+    assert.equal(stdRes.status, 0, stdRes.stderr);
+    assert.equal(stdRes.hasManifest, true, 'standard build must copy manifest.webmanifest');
+    assert.match(stdRes.stdout, /manifest\.webmanifest/);
+    assert.doesNotMatch(stdRes.outHtml, /window\.NUTRILENS_PROVIDER = 'claude'/);
   });
 });

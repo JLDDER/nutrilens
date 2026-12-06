@@ -84,7 +84,7 @@ function computeWeightYScale(values) {
 }
 
 /** Selects non-overlapping X-axis label indices, always keeping first and last entries. */
-function pickXLabelIndices(n, plotW, minGap = 58) {
+function pickXLabelIndices(n, plotW, minGap = 62) {
   if (n <= 0) return [];
   if (n === 1) return [0];
   const maxLabels = Math.max(2, Math.floor(plotW / minGap) + 1);
@@ -93,7 +93,7 @@ function pickXLabelIndices(n, plotW, minGap = 58) {
   const out = [];
   for (let i = 0; i < n - 1; i += stride) out.push(i);
   const pxPerIdx = plotW / (n - 1);
-  if (out.length > 1 && (n - 1 - out.at(-1)) * pxPerIdx < minGap * 0.75) out.pop();
+  if (out.length > 1 && (n - 1 - out.at(-1)) * pxPerIdx < minGap) out.pop();
   out.push(n - 1);
   return out;
 }

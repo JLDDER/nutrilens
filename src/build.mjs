@@ -39,21 +39,36 @@ const read = file => {
   if (!fs.existsSync(file)) fail(`${file} not found — run build.mjs from the project folder. (找不到 ${file}，請在專案資料夾執行)`);
   return fs.readFileSync(file, 'utf8');
 };
+/** Replaces `pattern` and fails loudly if the match count is zero or differs from `expected`. */
+const replaceRequired = (str, pattern, replacer, label, { expected } = {}) => {
+  let count = 0;
+  const out = str.replace(pattern, (...args) => {
+    count++;
+    return typeof replacer === 'function' ? replacer(...args) : replacer;
+  });
+  if (count === 0) fail(`Required build replacement failed (${label}): pattern not found. (找不到必備標記：${label})`);
+  if (expected != null && count !== expected) {
+    fail(`Required build replacement mismatch (${label}): expected ${expected}, replaced ${count}.`);
+  }
+  return out;
+};
 
 let html = read('index.html');
 
 // 0. Content-Security-Policy (active in dist/index.html; omitted in dev for Tailwind Play CDN and in --claude for the artifact host)
-const cspBlock = /[ \t]*<!-- CSP:BEGIN[\s\S]*?CSP:END -->\r?\n?/;
-if (!cspBlock.test(html)) fail('CSP:BEGIN / CSP:END markers not found. (找不到 CSP 標記)');
-const cspMeta = html.match(cspBlock)[0].match(/^[ \t]*<meta\s+http-equiv="Content-Security-Policy"[^>]*>/m)?.[0]?.trim();
+const cspBlock = /[ \t]*<!-- CSP:BEGIN[\s\S]*?CSP:END -->\r?\n?/g;
+const cspMatches = html.match(cspBlock);
+if (!cspMatches) fail('CSP:BEGIN / CSP:END markers not found. (找不到 CSP 標記)');
+const cspMeta = cspMatches[0].match(/^[ \t]*<meta\s+http-equiv="Content-Security-Policy"[^>]*>/m)?.[0]?.trim();
 if (!cspMeta) fail('CSP <meta> tag not found inside CSP markers. (CSP 標記中找不到 meta 標籤)');
-html = html.replace(cspBlock, () => (CLAUDE ? '' : `  ${cspMeta}\n`));
+html = replaceRequired(html, cspBlock, () => (CLAUDE ? '' : `  ${cspMeta}\n`), 'CSP block', { expected: 1 });
 
 // 1–2. Tailwind
-const block = /[ \t]*<!-- TAILWIND:BEGIN[\s\S]*?<!-- TAILWIND:END -->\r?\n?/;
-if (!block.test(html)) fail('TAILWIND:BEGIN / TAILWIND:END markers not found. (找不到 TAILWIND 標記)');
+const block = /[ \t]*<!-- TAILWIND:BEGIN[\s\S]*?<!-- TAILWIND:END -->\r?\n?/g;
+const twMatches = html.match(block);
+if (!twMatches) fail('TAILWIND:BEGIN / TAILWIND:END markers not found. (找不到 TAILWIND 標記)');
 // Anchored to the start of a line so a mention of the tag inside a comment is never matched.
-const components = html.match(block)[0].match(/^[ \t]*<style type="text\/tailwindcss">([\s\S]*?)<\/style>/m)?.[1] ?? '';
+const components = twMatches[0].match(/^[ \t]*<style type="text\/tailwindcss">([\s\S]*?)<\/style>/m)?.[1] ?? '';
 if (/<[a-z!\/]/i.test(components)) fail('The text/tailwindcss style block contains HTML; check the TAILWIND markers. (樣式區塊中混入了 HTML)');
 
 fs.writeFileSync(TMP_IN, `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n${components}\n`);
@@ -72,32 +87,57 @@ try {
   fs.rmSync(TMP_IN, { force: true });
   if (!process.env.SKIP_TAILWIND) fs.rmSync(TMP_OUT, { force: true });
 }
-html = html.replace(block, () => `  <style>${css}</style>\n`);
+if (/<\/style/i.test(css)) fail('Compiled Tailwind CSS contains "</style", which cannot be inlined.');
+html = replaceRequired(html, block, () => `  <style>${css}</style>\n`, 'TAILWIND block', { expected: 1 });
 
-// 3. Inline local stylesheets and scripts (a "</script" inside a script would end the tag early)
+// 3. Inline local stylesheets (a "</style" inside CSS would end the tag early)
+const cssLinkRe = /<link rel="stylesheet" href="(css\/[^"]+)"\s*\/?>/g;
+const cssLinks = [...html.matchAll(cssLinkRe)].map(m => m[1]);
+if (!cssLinks.includes('css/app.css')) fail('index.html is missing <link rel="stylesheet" href="css/app.css" />.');
+html = replaceRequired(html, cssLinkRe, (_, file) => {
+  const styles = read(file);
+  if (/<\/style/i.test(styles)) fail(`${file} contains "</style", which cannot be inlined.`);
+  return `<style>\n${styles}</style>`;
+}, 'local stylesheet <link href="css/...">', { expected: cssLinks.length });
+
+// 4. Claude artifact adjustments (before inlining JS so anchors can never collide with script strings)
+if (CLAUDE) {
+  html = replaceRequired(html, /[ \t]*<link rel="manifest"[^>]*>\r?\n?/g, '', 'manifest <link> removal (--claude)', { expected: 1 });
+  html = replaceRequired(html, /<\/head>/gi, () => "  <script>window.NUTRILENS_PROVIDER = 'claude';</script>\n</head>",
+    'NUTRILENS_PROVIDER injection (--claude)', { expected: 1 });
+}
+
+// 5. Inline local scripts in exact scripts.json order (a "</script" inside JS would end the tag early)
 const scripts = JSON.parse(read('scripts.json'));
-const htmlScripts = [...html.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)].map(m => m[1]);
+if (!Array.isArray(scripts) || scripts.length === 0) fail('scripts.json must be a non-empty array of js/* paths.');
+const scriptTagRe = /<script src="(js\/[^"]+)"><\/script>/g;
+const htmlScripts = [...html.matchAll(scriptTagRe)].map(m => m[1]);
 if (JSON.stringify(htmlScripts) !== JSON.stringify(scripts)) {
   fail(`index.html <script src="js/..."> order does not match scripts.json.\n  index.html:   ${htmlScripts.join(', ')}\n  scripts.json: ${scripts.join(', ')}`);
 }
-html = html.replace(/<link rel="stylesheet" href="(css\/[^"]+)" \/>/g, (_, file) => `<style>\n${read(file)}</style>`);
-html = html.replace(/<script src="(js\/[^"]+)"><\/script>/g, (_, file) => {
+html = replaceRequired(html, scriptTagRe, (_, file) => {
   const code = read(file);
   if (/<\/script/i.test(code)) fail(`${file} contains "</script", which cannot be inlined.`);
   return `<script>\n${code}</script>`;
-});
+}, 'local scripts <script src="js/...">', { expected: scripts.length });
 
-if (CLAUDE) {
-  html = html.replace(/[ \t]*<link rel="manifest"[^>]*>\r?\n?/, '');
-  html = html.replace('<script>', "<script>window.NUTRILENS_PROVIDER = 'claude';</script>\n  <script>");
+if (/<!--\s*(?:TAILWIND|CSP):(?:BEGIN|END)\b/.test(html)) {
+  fail('Unreplaced build markers remain in compiled HTML.');
 }
 
 fs.rmSync(OUT_DIR, { recursive: true, force: true });
 fs.mkdirSync(OUT_DIR);
 fs.writeFileSync(path.join(OUT_DIR, 'index.html'), html);
-for (const dir of COPY_DIRS) if (fs.existsSync(dir)) fs.cpSync(dir, path.join(OUT_DIR, dir), { recursive: true });
-for (const file of CLAUDE ? [] : COPY_FILES) if (fs.existsSync(file)) fs.copyFileSync(file, path.join(OUT_DIR, file));
+const copiedDirs = COPY_DIRS.filter(dir => fs.existsSync(dir));
+for (const dir of copiedDirs) fs.cpSync(dir, path.join(OUT_DIR, dir), { recursive: true });
+const copiedFiles = (CLAUDE ? [] : COPY_FILES).filter(file => fs.existsSync(file));
+for (const file of copiedFiles) fs.copyFileSync(file, path.join(OUT_DIR, file));
 
 const kb = f => Math.round(fs.statSync(f).size / 1024);
-console.log(`✔ Done -> ${OUT_DIR}/index.html (${kb(path.join(OUT_DIR, 'index.html'))} KB) + ${COPY_DIRS.join('/, ')}/, ${COPY_FILES.join(', ')}`);
-console.log('  Upload the CONTENTS of the dist folder to GitHub. (把 dist 資料夾「裡面」的檔案上傳到 GitHub)');
+const extras = [...copiedDirs.map(d => `${d}/`), ...copiedFiles];
+console.log(`✔ Done -> ${OUT_DIR}/index.html (${kb(path.join(OUT_DIR, 'index.html'))} KB)${extras.length ? ` + ${extras.join(', ')}` : ''}`);
+if (CLAUDE) {
+  console.log('  Claude artifact build ready in dist-claude/index.html (no manifest or CSP).');
+} else {
+  console.log('  Upload the CONTENTS of the dist folder to GitHub. (把 dist 資料夾「裡面」的檔案上傳到 GitHub)');
+}

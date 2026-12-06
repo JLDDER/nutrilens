@@ -49,8 +49,10 @@ export function loadApp({ storage = {}, fetch, jsDir = JS_DIR, globals = {}, scr
     ...globals          // e.g. the Claude build: { NUTRILENS_PROVIDER: 'claude', claude: { use } }
   };
   const ctx = vm.createContext(sandbox);
-  const source = scripts.map(f => readFileSync(path.join(jsDir, f.replace(/^js\//, '')), 'utf8')).join('\n;\n');
-  vm.runInContext(source, ctx, { filename: 'nutrilens-bundle.js' });
+  for (const f of scripts) {
+    const code = readFileSync(path.join(jsDir, f.replace(/^js\//, '')), 'utf8');
+    vm.runInContext(code, ctx, { filename: f });
+  }
   return {
     ctx, localStorage,
     /** Any top-level binding (const, let, function) of the scripts, by name. */

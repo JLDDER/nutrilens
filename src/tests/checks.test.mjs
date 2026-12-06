@@ -4,12 +4,13 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadApp } from './load.mjs';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = path.join(SRC, '..');
 const read = f => readFileSync(path.join(SRC, f), 'utf8');
 const html = read('index.html');
 const JS_FILES = JSON.parse(read('scripts.json'));
@@ -34,10 +35,11 @@ test('index.html <script src="js/..."> order matches scripts.json 100%', () => {
 test('non-photos modules never directly reference photos.* or photoStore.* (use photoHooks)', () => {
   const stripComments = s => s.replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
   const violations = [];
+  const directRefRe = /(?<!\.)\b(photos|photoStore)(?:\?\.(?:[A-Za-z_$][\w$]*|\[)|\.[A-Za-z_$][\w$]*|\[)/g;
   for (const [file, text] of Object.entries(js)) {
     if (file === 'js/photos.js' || file === 'js/i18n.js' || file === 'js/foods.js') continue;
     const stripped = stripComments(text);
-    for (const m of stripped.matchAll(/(?<!\.)\b(photos|photoStore)\.[A-Za-z_$][\w$]*/g)) {
+    for (const m of stripped.matchAll(directRefRe)) {
       violations.push(`${file}: ${m[0]}`);
     }
   }
@@ -357,4 +359,52 @@ test(`lines are at most ${MAX_LINE} characters (prompt text and schema descripti
     });
   }
   assert.deepEqual(long, []);
+});
+
+test('root production artifacts stay in sync with src/ (index.html, manifest.webmanifest, icons, images)', () => {
+  const rootHtml = readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const stripHtmlComments = s => s.replace(/<!--[\s\S]*?-->/g, '');
+  const activeRoot = stripHtmlComments(rootHtml);
+
+  // Active CSP meta tag present before scripts; zero legacy CDN, zero unreplaced build markers, zero external src/href for local js/css
+  const cspMatch = activeRoot.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"\s*\/?>/i);
+  assert.ok(cspMatch, 'root index.html must contain an active Content-Security-Policy meta tag');
+  assert.ok(activeRoot.indexOf(cspMatch[0]) < activeRoot.indexOf('<script'), 'CSP meta must precede scripts in root index.html');
+  assert.doesNotMatch(rootHtml, /cdnjs\.cloudflare\.com|chart\.umd\.js|cdn\.tailwindcss\.com/,
+    'root index.html must not reference Chart.js or Tailwind Play CDN');
+  assert.doesNotMatch(rootHtml, /<!--\s*(?:TAILWIND|CSP):(?:BEGIN|END)\b/,
+    'root index.html must not contain unreplaced TAILWIND or CSP markers');
+  assert.doesNotMatch(rootHtml, /<script\s+src="js\/|<link\s+rel="stylesheet"\s+href="css\//,
+    'root index.html must inline all local js/* and css/* assets');
+  assert.doesNotMatch(rootHtml, /window\.NUTRILENS_PROVIDER\s*=\s*'claude'/,
+    'root index.html must be the standard GitHub Pages build, not the Claude artifact build');
+
+  // Inlined css/app.css must match src/css/app.css verbatim
+  const expectedCssBlock = `<style>\n${read('css/app.css')}</style>`;
+  assert.ok(rootHtml.includes(expectedCssBlock), 'root index.html inlined app.css is out of sync with src/css/app.css');
+
+  // Every script in src/scripts.json must be inlined verbatim in exact order
+  let prevIdx = -1;
+  for (const file of JS_FILES) {
+    const expectedScriptBlock = `<script>\n${js[file]}</script>`;
+    const idx = rootHtml.indexOf(expectedScriptBlock, prevIdx + 1);
+    assert.ok(idx > prevIdx, `root index.html is missing or out of sync with ${file} (run cd src && node build.mjs and sync dist/)`);
+    prevIdx = idx;
+  }
+
+  // manifest.webmanifest and icons/icon.svg (plus all icons/* and images/*) must match src/
+  assert.equal(readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'), read('manifest.webmanifest'),
+    'root manifest.webmanifest is out of sync with src/manifest.webmanifest');
+  assert.equal(readFileSync(path.join(ROOT, 'icons', 'icon.svg'), 'utf8'), read('icons/icon.svg'),
+    'root icons/icon.svg is out of sync with src/icons/icon.svg');
+  for (const dir of ['icons', 'images']) {
+    const srcFiles = readdirSync(path.join(SRC, dir)).sort();
+    const rootFiles = readdirSync(path.join(ROOT, dir)).sort();
+    assert.deepEqual(rootFiles, srcFiles, `root ${dir}/ file list must match src/${dir}/`);
+    for (const f of srcFiles) {
+      const a = readFileSync(path.join(ROOT, dir, f));
+      const b = readFileSync(path.join(SRC, dir, f));
+      assert.equal(Buffer.compare(a, b), 0, `root ${dir}/${f} is out of sync with src/${dir}/${f}`);
+    }
+  }
 });
