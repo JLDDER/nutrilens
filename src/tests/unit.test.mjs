@@ -1493,4 +1493,525 @@ describe('swipe-to-dismiss toast engine', () => {
   });
 });
 
+describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang detection, photo viewer & form validation', () => {
+  function makeA11yEnv({ storage = {}, navigator: nav } = {}) {
+    const docListeners = new Map();
+    const winListeners = new Map();
+    let activeElement = null;
 
+    const matchesPart = (el, part) => {
+      part = part.trim();
+      if (!part) return false;
+      // Handle comma-separated OR compound selectors like button:not([disabled]), .modal.open, [role="tab"], #id
+      const notRe = /:not\(([^)]+)\)/g;
+      const negs = [];
+      let base = part.replace(notRe, (_, inner) => { negs.push(inner); return ''; });
+      for (const neg of negs) { if (matchesPart(el, neg)) return false; }
+      if (base.includes(':checked')) { if (!el.checked) return false; base = base.replace(/:checked/g, ''); }
+      const tokens = base.match(/#[\w-]+|\.[\w-]+|\[[^\]]+\]|[a-z][a-z0-9]*/gi) || [];
+      if (!tokens.length) return false;
+      return tokens.every(tok => {
+        if (tok.startsWith('#')) return el.id === tok.slice(1);
+        if (tok.startsWith('.')) return el.classList.contains(tok.slice(1));
+        if (tok.startsWith('[')) {
+          const m = tok.match(/^\[([a-z0-9-]+)(?:="([^"]*)")?\]$/i);
+          if (!m) return false;
+          const val = m[1] === 'disabled' ? (el.disabled ? '' : null)
+            : m[1] === 'type' ? (el.type || el.getAttribute('type'))
+            : m[1] === 'href' ? (el.href || el.getAttribute('href'))
+            : m[1] === 'tabindex' ? el.getAttribute('tabindex')
+            : el.getAttribute(m[1]);
+          return m[2] === undefined ? val !== null : val === m[2];
+        }
+        return el.tagName === tok.toUpperCase();
+      });
+    };
+    const matchesSel = (el, sel) => sel.split(',').some(p => matchesPart(el, p));
+
+    function mkEl(tag = 'div', opts = {}) {
+      const attrs = new Map();
+      const classes = new Set((opts.classes || []));
+      const listeners = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: opts.id || '',
+        parentNode: null,
+        children: [],
+        style: {},
+        dataset: { ...(opts.dataset || {}) },
+        type: opts.type || '',
+        value: opts.value ?? '',
+        checked: !!opts.checked,
+        disabled: !!opts.disabled,
+        inert: false,
+        open: opts.open ?? false,
+        textContent: opts.textContent || '',
+        innerHTML: '',
+        title: '',
+        alt: '',
+        src: '',
+        href: opts.href || '',
+        placeholder: opts.placeholder || '',
+        isConnected: true,
+        focusCount: 0,
+        scrollTo() {},
+        scrollIntoView() {},
+        select() {},
+        get className() { return [...classes].join(' '); },
+        set className(v) { classes.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach(c => classes.add(c)); },
+        classList: {
+          add: (...cs) => cs.forEach(c => classes.add(c)),
+          remove: (...cs) => cs.forEach(c => classes.delete(c)),
+          replace: (a, b) => { classes.delete(a); classes.add(b); },
+          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: c => classes.has(c)
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === 'id') el.id = String(v);
+          if (k === 'type') el.type = String(v);
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            el.dataset[dk] = String(v);
+          }
+        },
+        getAttribute(k) {
+          if (k === 'id') return el.id || null;
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            if (el.dataset[dk] !== undefined) return String(el.dataset[dk]);
+          }
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        hasAttribute(k) { return el.getAttribute(k) !== null; },
+        removeAttribute(k) { attrs.delete(k); if (k === 'src') el.src = ''; },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (!n || typeof n !== 'object') continue;
+            n.parentNode = el;
+            el.children.push(n);
+          }
+          return el;
+        },
+        remove() {
+          if (!el.parentNode) return;
+          el.parentNode.children = el.parentNode.children.filter(c => c !== el);
+          el.parentNode = null;
+        },
+        contains(other) {
+          for (let cur = other; cur; cur = cur.parentNode) if (cur === el) return true;
+          return false;
+        },
+        closest(sel) {
+          for (let cur = el; cur; cur = cur.parentNode) if (matchesSel(cur, sel)) return cur;
+          return null;
+        },
+        querySelectorAll(sel) {
+          const out = [];
+          const walk = node => {
+            for (const c of node.children) {
+              if (matchesSel(c, sel)) out.push(c);
+              walk(c);
+            }
+          };
+          walk(el);
+          return out;
+        },
+        querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+        focus() { activeElement = el; el.focusCount++; },
+        addEventListener(type, fn) {
+          const list = listeners.get(type) || [];
+          list.push(fn);
+          listeners.set(type, list);
+        },
+        removeEventListener(type, fn) {
+          const list = listeners.get(type) || [];
+          listeners.set(type, list.filter(x => x !== fn));
+        }
+      };
+      for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
+      return el;
+    }
+
+    const body = mkEl('body');
+    const doc = {
+      body,
+      documentElement: mkEl('html', { attrs: { lang: 'zh-TW' } }),
+      get activeElement() { return activeElement; },
+      set activeElement(v) { activeElement = v; },
+      hidden: false,
+      title: 'NutriLens AI',
+      querySelector: sel => body.querySelector(sel),
+      querySelectorAll: sel => body.querySelectorAll(sel),
+      getElementById: id => body.querySelector('#' + id),
+      createElement: tag => mkEl(tag),
+      addEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
+      removeEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        docListeners.set(type, list.filter(x => x !== fn));
+      },
+      dispatch(type, init = {}) {
+        let prevented = false;
+        const ev = { type, target: body, key: '', shiftKey: false, detail: 1,
+          preventDefault() { prevented = true; }, stopPropagation() {}, ...init,
+          get defaultPrevented() { return prevented; } };
+        for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
+        return ev;
+      }
+    };
+    const win = {
+      scrollY: 0,
+      scrollTo() {},
+      addEventListener(type, fn) {
+        const list = winListeners.get(type) || [];
+        list.push(fn);
+        winListeners.set(type, list);
+      },
+      removeEventListener(type, fn) {
+        const list = winListeners.get(type) || [];
+        winListeners.set(type, list.filter(x => x !== fn));
+      },
+      dispatch(type, init = {}) {
+        let prevented = false;
+        const ev = { type, returnValue: undefined, preventDefault() { prevented = true; }, ...init,
+          get defaultPrevented() { return prevented; } };
+        for (const fn of [...(winListeners.get(type) || [])]) fn(ev);
+        return ev;
+      }
+    };
+    const globals = { document: doc, window: win };
+    if (nav) globals.navigator = nav;
+    const a = loadApp({ storage, globals });
+    return { app: a, doc, win, body, mkEl };
+  }
+
+  test('dialogA11y manages background inert (stack-aware), focus-trap Tab/Shift+Tab, initial focus on title, and focus restore', () => {
+    const { app: a, doc, body, mkEl } = makeA11yEnv();
+    const header = mkEl('header');
+    const menuBtn = mkEl('button', { id: 'menuBtn', type: 'button', attrs: { 'aria-expanded': 'false' } });
+    const appMenuEl = mkEl('div', { id: 'appMenu', classes: ['hidden'], attrs: { role: 'menu' } });
+    header.append(menuBtn, appMenuEl);
+    const appBanner = mkEl('div', { id: 'appBanner' });
+    const main = mkEl('main', { id: 'main' });
+
+    const goalModal = mkEl('div', { id: 'goalModal', classes: ['modal'], attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'goalModalTitle' } });
+    const goalTitle = mkEl('h3', { id: 'goalModalTitle', attrs: { tabindex: '-1' } });
+    const resetBtn = mkEl('button', { type: 'button', dataset: { action: 'calc-reset' } });
+    const closeBtn = mkEl('button', { type: 'button', dataset: { action: 'close-modal' } });
+    const applyBtn = mkEl('button', { type: 'button', dataset: { action: 'save-goals' } });
+    goalModal.append(goalTitle, resetBtn, closeBtn, applyBtn);
+
+    const onboarding = mkEl('div', { id: 'onboarding', classes: ['hidden'], attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'obTitle' } });
+    const obBack = mkEl('button', { id: 'obBack', type: 'button', classes: ['invisible'] });
+    const obDots = mkEl('div', { id: 'obDots' });
+    const obBody = mkEl('div', { id: 'obBody' });
+    const obTitle = mkEl('h2', { id: 'obTitle', attrs: { tabindex: '-1', 'data-ob-focus': '' } });
+    const openGuideBtn = mkEl('button', { id: 'openGuideBtn', type: 'button', dataset: { action: 'open-guide' } });
+    obBody.append(obTitle, openGuideBtn);
+    onboarding.append(obBack, obDots, obBody);
+
+    const keyGuide = mkEl('div', { id: 'keyGuide', classes: ['hidden'], attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'guideTitle' } });
+    const guideTitle = mkEl('h3', { id: 'guideTitle', attrs: { tabindex: '-1' } });
+    const guideSteps = mkEl('ol', { id: 'guideSteps' });
+    const guideClose = mkEl('button', { type: 'button', dataset: { action: 'close-guide' } });
+    const guideBack = mkEl('button', { type: 'button', dataset: { action: 'close-guide' } });
+    keyGuide.append(guideTitle, guideSteps, guideClose, guideBack);
+
+    body.append(header, appBanner, main, goalModal, onboarding, keyGuide);
+    a.run('renderAll = () => {}; showOnboardingStep = () => { document.querySelector("#obTitle")?.focus(); };');
+    a.get('bindEvents')();
+
+    // 1. Open #goalModal from #menuBtn -> background inert, focus on #goalModalTitle (not Reset/Close).
+    menuBtn.focus();
+    a.get('modal').open('goalModal');
+    assert.equal(header.inert, true, '<header> must be inert while modal is open');
+    assert.equal(main.inert, true, '<main> must be inert while modal is open');
+    assert.equal(appBanner.inert, true, '#appBanner must be inert while modal is open');
+    assert.equal(doc.activeElement, goalTitle, 'initial focus must land on dialog title, not Reset/Close');
+
+    // 2. Focus-trap: Tab from last wraps to first; Shift+Tab from first wraps to last.
+    applyBtn.focus();
+    const tabFwd = doc.dispatch('keydown', { key: 'Tab', shiftKey: false, target: applyBtn });
+    assert.equal(tabFwd.defaultPrevented, true);
+    assert.equal(doc.activeElement, resetBtn, 'Tab from last focusable must wrap to first');
+
+    resetBtn.focus();
+    const tabBack = doc.dispatch('keydown', { key: 'Tab', shiftKey: true, target: resetBtn });
+    assert.equal(tabBack.defaultPrevented, true);
+    assert.equal(doc.activeElement, applyBtn, 'Shift+Tab from first focusable must wrap to last');
+
+    // 3. Closing #goalModal clears inert and restores focus to #menuBtn.
+    a.get('modal').close();
+    assert.equal(header.inert, false);
+    assert.equal(main.inert, false);
+    assert.equal(doc.activeElement, menuBtn, 'closing modal must restore focus to trigger');
+
+    // 4. Stacked #onboarding + #keyGuide: closing #keyGuide keeps background inert until #onboarding also closes.
+    a.get('openOnboarding')('welcome');
+    assert.equal(header.inert, true);
+    assert.equal(main.inert, true);
+    assert.equal(onboarding.inert, false);
+
+    openGuideBtn.focus();
+    a.get('openKeyGuide')();
+    assert.equal(onboarding.inert, true, 'underlying #onboarding must be inert while #keyGuide is stacked above it');
+    assert.equal(keyGuide.inert, false);
+    assert.equal(doc.activeElement, guideTitle);
+
+    a.get('closeKeyGuide')();
+    assert.equal(onboarding.inert, false, 'underlying #onboarding must become active again after #keyGuide closes');
+    assert.equal(header.inert, true, '<header> must stay inert while #onboarding is still open');
+    assert.equal(main.inert, true, '<main> must stay inert while #onboarding is still open');
+    assert.equal(doc.activeElement, openGuideBtn, 'closing #keyGuide must restore focus to trigger');
+
+    a.get('closeOnboarding')();
+    assert.equal(header.inert, false, '<header> must unlock inert when all dialogs close');
+    assert.equal(main.inert, false, '<main> must unlock inert when all dialogs close');
+    assert.equal(doc.activeElement, menuBtn);
+  });
+
+  test('#appMenu arrow/Home/End/Escape navigation and role="tablist" ArrowLeft/ArrowRight roving tabindex', () => {
+    const { app: a, doc, body, mkEl } = makeA11yEnv();
+    const menuBtn = mkEl('button', { id: 'menuBtn', type: 'button', attrs: { 'aria-expanded': 'false' } });
+    const appMenuEl = mkEl('div', { id: 'appMenu', classes: ['hidden'], attrs: { role: 'menu' } });
+    const m1 = mkEl('button', { type: 'button', attrs: { role: 'menuitem' } });
+    const m2 = mkEl('button', { type: 'button', attrs: { role: 'menuitem' } });
+    const m3 = mkEl('button', { type: 'button', attrs: { role: 'menuitem' } });
+    appMenuEl.append(m1, m2, m3);
+
+    const tablist = mkEl('div', { attrs: { role: 'tablist' } });
+    const tabToday = mkEl('button', { id: 'tab-today', type: 'button', dataset: { action: 'switch-tab', tab: 'today' },
+      attrs: { role: 'tab', 'aria-selected': 'true', tabindex: '0' } });
+    const tabHistory = mkEl('button', { id: 'tab-history', type: 'button', dataset: { action: 'switch-tab', tab: 'history' },
+      attrs: { role: 'tab', 'aria-selected': 'false', tabindex: '-1' } });
+    tablist.append(tabToday, tabHistory);
+    const timeline = mkEl('div', { id: 'timeline' });
+    const historyWrap = mkEl('div', { id: 'historyWrap', classes: ['hidden'] });
+    const keyGuide = mkEl('div', { id: 'keyGuide', classes: ['hidden'] });
+    body.append(menuBtn, appMenuEl, tablist, timeline, historyWrap, keyGuide);
+
+    a.get('bindEvents')();
+
+    // Menu keyboard navigation
+    a.get('appMenu').set(true, { focus: 'first' });
+    assert.equal(doc.activeElement, m1);
+    doc.dispatch('keydown', { key: 'ArrowDown', target: m1 });
+    assert.equal(doc.activeElement, m2);
+    doc.dispatch('keydown', { key: 'End', target: m2 });
+    assert.equal(doc.activeElement, m3);
+    doc.dispatch('keydown', { key: 'ArrowDown', target: m3 });
+    assert.equal(doc.activeElement, m1, 'ArrowDown wraps from last menuitem to first');
+    doc.dispatch('keydown', { key: 'ArrowUp', target: m1 });
+    assert.equal(doc.activeElement, m3, 'ArrowUp wraps from first menuitem to last');
+    doc.dispatch('keydown', { key: 'Home', target: m3 });
+    assert.equal(doc.activeElement, m1);
+    doc.dispatch('keydown', { key: 'Escape', target: m1 });
+    assert.equal(a.get('appMenu').isOpen(), false);
+    assert.equal(doc.activeElement, menuBtn, 'Escape must return focus to #menuBtn');
+
+    // Tablist ArrowRight / ArrowLeft + roving tabindex
+    tabToday.focus();
+    doc.dispatch('keydown', { key: 'ArrowRight', target: tabToday });
+    assert.equal(a.get('state').tab, 'history');
+    assert.equal(tabHistory.getAttribute('aria-selected'), 'true');
+    assert.equal(tabHistory.getAttribute('tabindex'), '0');
+    assert.equal(tabToday.getAttribute('aria-selected'), 'false');
+    assert.equal(tabToday.getAttribute('tabindex'), '-1');
+    assert.equal(doc.activeElement, tabHistory);
+
+    doc.dispatch('keydown', { key: 'ArrowLeft', target: tabHistory });
+    assert.equal(a.get('state').tab, 'today');
+    assert.equal(tabToday.getAttribute('tabindex'), '0');
+    assert.equal(tabHistory.getAttribute('tabindex'), '-1');
+    assert.equal(doc.activeElement, tabToday);
+  });
+
+  test('dirtyGuard blocks accidental Escape/backdrop close on dirty #mealModal and #goalModal, and allows second press', () => {
+    const { app: a, doc, body, mkEl } = makeA11yEnv();
+    const appMenuEl = mkEl('div', { id: 'appMenu', classes: ['hidden'] });
+    const keyGuide = mkEl('div', { id: 'keyGuide', classes: ['hidden'] });
+    const mealModal = mkEl('div', { id: 'mealModal', classes: ['modal'], attrs: { role: 'dialog', 'aria-labelledby': 'mealModalTitle' } });
+    const mealTitle = mkEl('h3', { id: 'mealModalTitle', attrs: { tabindex: '-1' } });
+    const editName = mkEl('input', { id: 'editMealName', value: '雞胸便當' });
+    mealModal.append(mealTitle, editName);
+    const goalModal = mkEl('div', { id: 'goalModal', classes: ['modal'], attrs: { role: 'dialog', 'aria-labelledby': 'goalModalTitle' } });
+    const goalTitle = mkEl('h3', { id: 'goalModalTitle', attrs: { tabindex: '-1' } });
+    goalModal.append(goalTitle);
+    body.append(appMenuEl, keyGuide, mealModal, goalModal);
+
+    a.run('globalThis.__toasts = []; toast = (msg, type = "success", action = null) => { globalThis.__toasts.push({ msg, type, hasAction: !!action }); };');
+    a.get('bindEvents')();
+
+    // 1. Clean #mealModal closes on first Escape.
+    a.run('state.editing = { mealId: "m1", items: [] };');
+    a.get('modal').open('mealModal');
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(mealModal.classList.contains('open'), false, 'clean #mealModal must close on first Escape');
+
+    // 2. Dirty #mealModal blocks first Escape with warning toast, closes on second Escape.
+    a.run('state.editing = { mealId: "m1", items: [] };');
+    a.get('modal').open('mealModal');
+    a.get('dirtyGuard').mark('mealModal');
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(mealModal.classList.contains('open'), true, 'dirty #mealModal must block first Escape');
+    assert.ok(plain(a.get('globalThis.__toasts')).length >= 1, 'blocked Escape must prompt user');
+
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(mealModal.classList.contains('open'), false, 'second Escape must confirm discard and close #mealModal');
+
+    // 3. Dirty #goalModal blocks first backdrop click, closes on second backdrop click.
+    a.get('modal').open('goalModal');
+    a.get('dirtyGuard').mark('goalModal');
+    doc.dispatch('click', { target: goalModal });
+    assert.equal(goalModal.classList.contains('open'), true, 'dirty #goalModal must block first backdrop click');
+    doc.dispatch('click', { target: goalModal });
+    assert.equal(goalModal.classList.contains('open'), false, 'second backdrop click must confirm discard and close #goalModal');
+  });
+
+  test('beforeunload calls preventDefault when liveJobs.size > 0, analysis is dirty, or a modal is dirty', () => {
+    const { app: a, win, body, mkEl } = makeA11yEnv();
+    const mealModal = mkEl('div', { id: 'mealModal', classes: ['modal'] });
+    body.append(mealModal);
+    a.get('bindEvents')();
+
+    // Clean -> not prevented
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, false);
+
+    // liveJobs active -> prevented
+    a.run('liveJobs.set("j1", new AbortController());');
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, true, 'active liveJobs must guard beforeunload');
+    a.run('liveJobs.clear();');
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, false);
+
+    // state.analysis.dirty -> prevented
+    a.run('state.analysis = { dirty: true };');
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, true, 'dirty analysis must guard beforeunload');
+    a.run('state.analysis = null;');
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, false);
+
+    // Dirty open modal -> prevented; closing modal clears guard
+    a.get('modal').open('mealModal');
+    a.get('dirtyGuard').mark('mealModal');
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, true, 'dirty modal must guard beforeunload');
+    a.get('modal').close();
+    assert.equal(win.dispatch('beforeunload').defaultPrevented, false, 'closing modal must clear beforeunload guard');
+  });
+
+  test('detectInitialLang chooses zh/en from navigator.languages and respects saved preference', () => {
+    assert.equal(makeA11yEnv({ navigator: { languages: ['en-US', 'zh-TW'] } }).app.get('lang'), 'en');
+    assert.equal(makeA11yEnv({ navigator: { languages: ['zh-TW', 'en-US'] } }).app.get('lang'), 'zh');
+    assert.equal(makeA11yEnv({ navigator: { languages: ['zh-Hans'] } }).app.get('lang'), 'zh');
+    assert.equal(makeA11yEnv({ navigator: { languages: ['ja-JP'] } }).app.get('lang'), 'en');
+    assert.equal(makeA11yEnv({ storage: { nutrilens_lang_v1: 'zh' }, navigator: { languages: ['en-US'] } }).app.get('lang'), 'zh');
+    assert.equal(makeA11yEnv({ storage: { nutrilens_lang_v1: 'en' }, navigator: { languages: ['zh-TW'] } }).app.get('lang'), 'en');
+  });
+
+  test('#photoModal zoom button, +/- keyboard toggle, and dynamic img.alt with meal name + angle', async () => {
+    const { app: a, doc, body, mkEl } = makeA11yEnv({ storage: { nutrilens_lang_v1: 'zh' } });
+    const photoModal = mkEl('div', { id: 'photoModal', classes: ['modal'], attrs: { role: 'dialog', 'aria-labelledby': 'photoTitle' } });
+    const photoTitle = mkEl('h3', { id: 'photoTitle', attrs: { tabindex: '-1' } });
+    const photoCounter = mkEl('p', { id: 'photoCounter' });
+    const photoZoomBtn = mkEl('button', { id: 'photoZoomBtn', type: 'button', dataset: { action: 'photo-zoom' }, attrs: { 'aria-pressed': 'false' } });
+    const zoomUse = mkEl('use');
+    photoZoomBtn.append(zoomUse);
+    const photoScroller = mkEl('div', { id: 'photoScroller' });
+    const photoImg = mkEl('img', { id: 'photoImg', dataset: { action: 'photo-zoom' } });
+    photoScroller.append(photoImg);
+    photoModal.append(photoTitle, photoCounter, photoZoomBtn, photoScroller);
+    body.append(photoModal);
+
+    const today = a.get('todayStr')();
+    a.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '鮭魚便當', cal: 600, p: 40, c: 60, f: 20, items: [], photoId: 'p1' }]);
+    a.run('loadPhotos = async () => ["data:image/jpeg;base64,AAA", "data:image/jpeg;base64,BBB"];');
+    a.get('bindEvents')();
+
+    await a.get('openPhotoViewer')('m1');
+    assert.ok(photoImg.alt.includes('鮭魚便當'), `img.alt must include meal name, got: ${photoImg.alt}`);
+    assert.ok(photoImg.alt.includes('正上方'), `img.alt must include angle, got: ${photoImg.alt}`);
+    assert.equal(photoZoomBtn.getAttribute('aria-pressed'), 'false');
+
+    // Toggle zoom via action button
+    a.get('ACTIONS')['photo-zoom']();
+    assert.equal(photoImg.classList.contains('zoomed'), true);
+    assert.equal(photoZoomBtn.getAttribute('aria-pressed'), 'true');
+
+    // Keyboard '-' zooms out, '+' zooms in
+    doc.dispatch('keydown', { key: '-' });
+    assert.equal(photoImg.classList.contains('zoomed'), false);
+    assert.equal(photoZoomBtn.getAttribute('aria-pressed'), 'false');
+    doc.dispatch('keydown', { key: '+' });
+    assert.equal(photoImg.classList.contains('zoomed'), true);
+    assert.equal(photoZoomBtn.getAttribute('aria-pressed'), 'true');
+
+    // Stepping to angle 2 resets zoom and updates alt text
+    a.get('stepPhoto')(1);
+    assert.equal(photoImg.classList.contains('zoomed'), false);
+    assert.equal(photoZoomBtn.getAttribute('aria-pressed'), 'false');
+    assert.ok(photoImg.alt.includes('鮭魚便當') && photoImg.alt.includes('側面'), `angle 2 alt: ${photoImg.alt}`);
+  });
+
+  test('form UX a11y: password visibility toggle and validation aria-invalid + aria-describedby + focus first invalid field', () => {
+    const { app: a, doc, body, mkEl } = makeA11yEnv({ storage: { nutrilens_lang_v1: 'zh' } });
+    // Password toggle
+    const apiKeyInput = mkEl('input', { id: 'apiKeyInput', type: 'password', value: 'AIzaTest' });
+    const eyeBtn = mkEl('button', { type: 'button', dataset: { action: 'toggle-password', target: 'apiKeyInput' }, attrs: { 'aria-pressed': 'false' } });
+    eyeBtn.append(mkEl('use'));
+    // Weight form
+    const selectedDate = mkEl('input', { id: 'selectedDate', value: a.get('todayStr')() });
+    const weightInput = mkEl('input', { id: 'dailyWeightInput', value: '999' });
+    const weightError = mkEl('p', { id: 'weightError', classes: ['hidden'] });
+    // Ref form
+    const refName = mkEl('input', { id: 'newRefName', value: '' });
+    const refSize = mkEl('input', { id: 'newRefSize', value: 'no-digits' });
+    const refError = mkEl('p', { id: 'refError', classes: ['hidden'] });
+    // Onboarding step 2
+    const obGender = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'male' });
+    const obAge = mkEl('input', { id: 'obAge', value: '10' });
+    const obHeight = mkEl('input', { id: 'obHeight', value: '170' });
+    const obWeight = mkEl('input', { id: 'obWeight', value: '70' });
+    const obGoalError = mkEl('p', { id: 'obGoalError', classes: ['hidden'] });
+    body.append(apiKeyInput, eyeBtn, selectedDate, weightInput, weightError, refName, refSize, refError, obGender, obAge, obHeight, obWeight, obGoalError);
+
+    a.run('renderAll = () => {}; toast = () => {};');
+
+    // 1. Password eye toggle
+    a.get('ACTIONS')['toggle-password'](eyeBtn);
+    assert.equal(apiKeyInput.type, 'text');
+    assert.equal(eyeBtn.getAttribute('aria-pressed'), 'true');
+    a.get('ACTIONS')['toggle-password'](eyeBtn);
+    assert.equal(apiKeyInput.type, 'password');
+    assert.equal(eyeBtn.getAttribute('aria-pressed'), 'false');
+
+    // 2. Weight validation
+    a.get('logWeightFromForm')();
+    assert.equal(weightInput.getAttribute('aria-invalid'), 'true');
+    assert.ok((weightInput.getAttribute('aria-describedby') || '').includes('weightError'));
+    assert.equal(weightError.classList.contains('hidden'), false);
+    assert.ok(weightError.textContent.length > 0);
+    assert.equal(doc.activeElement, weightInput);
+
+    weightInput.value = '68.5';
+    a.get('logWeightFromForm')();
+    assert.equal(weightInput.getAttribute('aria-invalid'), null);
+    assert.equal(weightError.classList.contains('hidden'), true);
+
+    // 3. Scale ref validation focuses first invalid field (#newRefName)
+    a.get('addRefFromForm')();
+    assert.equal(refName.getAttribute('aria-invalid'), 'true');
+    assert.equal(refSize.getAttribute('aria-invalid'), 'true');
+    assert.equal(refError.classList.contains('hidden'), false);
+    assert.equal(doc.activeElement, refName);
+
+    // 4. Onboarding step 2 validation focuses first invalid field (gender or obAge)
+    obGender.checked = true;
+    a.get('onboardingSaveGoals')();
+    assert.equal(obAge.getAttribute('aria-invalid'), 'true');
+    assert.equal(obGoalError.classList.contains('hidden'), false);
+    assert.equal(doc.activeElement, obAge);
+  });
+});

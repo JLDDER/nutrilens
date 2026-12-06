@@ -944,7 +944,17 @@ function runMigrations() {
 
 /* ── 4. I18N ────────────────────────────────────────────────────────── */
 /* The I18N table lives in js/i18n.js (loaded first). */
-let lang = store.str(STORAGE_KEYS.lang, 'zh') === 'en' ? 'en' : 'zh';
+function detectInitialLang(nav = typeof navigator !== 'undefined' ? navigator : null) {
+  const saved = store.str(STORAGE_KEYS.lang);
+  if (saved === 'en' || saved === 'zh') return saved;
+  const langs = Array.isArray(nav?.languages) && nav.languages.length
+    ? nav.languages
+    : (nav?.language ? [nav.language] : []);
+  if (!langs.length) return 'zh';
+  const first = langs.find(l => /^(zh|en)\b/i.test(String(l)));
+  return first ? (/^zh/i.test(String(first)) ? 'zh' : 'en') : 'en';
+}
+let lang = detectInitialLang();
 /** Translates `key`, replacing {name} placeholders from `vars`. Falls back to zh, then the key itself. */
 function t(key, vars) {
   let s = I18N[lang][key] ?? I18N.zh[key] ?? key;
@@ -2727,8 +2737,183 @@ const scrollLock = {
   }
 };
 
+/** Unified dialog accessibility manager shared by .modal, #onboarding and #keyGuide:
+ *  stack-aware background `inert`, Tab / Shift+Tab focus-trap, sensible initial focus, and trigger focus restore. */
+const FOCUSABLE_SEL = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), '
+  + 'select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
+const dialogA11y = {
+  stack: [],
+  bgRoots() { return [$('header'), $('#appBanner'), $('main')].filter(Boolean); },
+  isVisible(el, root) {
+    if (!el || el.disabled || el.getAttribute?.('aria-hidden') === 'true') return false;
+    for (let cur = el; cur && cur !== root; cur = cur.parentNode) {
+      if (cur.hasAttribute?.('hidden') || cur.classList?.contains('hidden') || cur.classList?.contains('invisible')) return false;
+      if (cur.style?.display === 'none' || cur.style?.visibility === 'hidden') return false;
+      if (cur.parentNode?.tagName === 'DETAILS' && !cur.parentNode.open && cur.tagName !== 'SUMMARY') return false;
+    }
+    return true;
+  },
+  focusables(root) {
+    if (!root?.querySelectorAll) return [];
+    return $$(FOCUSABLE_SEL, root).filter(el => dialogA11y.isVisible(el, root));
+  },
+  syncInert() {
+    const hasOpen = dialogA11y.stack.length > 0;
+    dialogA11y.bgRoots().forEach(r => { r.inert = hasOpen; });
+    dialogA11y.stack.forEach((entry, idx) => {
+      if (entry.el) entry.el.inert = idx < dialogA11y.stack.length - 1;
+    });
+  },
+  top() { return dialogA11y.stack.at(-1) || null; },
+  initialTarget(root, preferred = null) {
+    if (preferred && typeof preferred.focus === 'function') return preferred;
+    const explicit = root.querySelector?.('[data-dialog-focus]');
+    if (explicit && dialogA11y.isVisible(explicit, root)) return explicit;
+    const labelledBy = root.getAttribute?.('aria-labelledby');
+    if (labelledBy) {
+      const heading = $('#' + labelledBy);
+      if (heading && typeof heading.focus === 'function') {
+        if (!heading.hasAttribute?.('tabindex')) heading.setAttribute?.('tabindex', '-1');
+        return heading;
+      }
+    }
+    const list = dialogA11y.focusables(root);
+    const safe = list.find(el => !['close-modal', 'close-guide', 'calc-reset'].includes(el.dataset?.action));
+    return safe || list[0] || root;
+  },
+  activate(el, { initialFocus = null, trigger = null } = {}) {
+    if (!el) return;
+    const existing = dialogA11y.stack.find(x => x.el === el);
+    if (!existing) {
+      let prev = trigger || document.activeElement || null;
+      const menu = $('#appMenu');
+      if (prev && menu?.contains?.(prev) && menu.classList?.contains('hidden')) prev = $('#menuBtn') || prev;
+      dialogA11y.stack.push({ el, trigger: prev });
+      dialogA11y.syncInert();
+    }
+    dialogA11y.initialTarget(el, initialFocus)?.focus?.();
+  },
+  deactivate(el, { restoreFocus = true } = {}) {
+    if (!el) return false;
+    const idx = dialogA11y.stack.findIndex(x => x.el === el);
+    const entry = idx >= 0 ? dialogA11y.stack.splice(idx, 1)[0] : null;
+    el.inert = false;
+    dialogA11y.syncInert();
+    if (restoreFocus && entry?.trigger && entry.trigger.isConnected !== false) {
+      const menu = $('#appMenu');
+      const target = menu?.contains?.(entry.trigger) && menu.classList?.contains('hidden') ? ($('#menuBtn') || entry.trigger) : entry.trigger;
+      target.focus?.();
+      return true;
+    }
+    return false;
+  },
+  handleTab(e) {
+    if (e.key !== 'Tab') return false;
+    const top = dialogA11y.top(); if (!top?.el) return false;
+    const root = top.el, list = dialogA11y.focusables(root);
+    if (!list.length) { e.preventDefault(); root.focus?.(); return true; }
+    const first = list[0], last = list.at(-1), active = document.activeElement;
+    const inside = !!root.contains?.(active);
+    if (e.shiftKey) {
+      const atOrBeforeFirst = !inside || active === first || (!list.includes(active) && (
+        typeof active?.compareDocumentPosition !== 'function' || !!(active.compareDocumentPosition(first) & 4)
+      ));
+      if (atOrBeforeFirst) { e.preventDefault(); last.focus?.(); return true; }
+    } else if (!inside || active === last) {
+      e.preventDefault(); first.focus?.(); return true;
+    }
+    return false;
+  }
+};
+
+/** Guards unsaved edits in #mealModal and #goalModal against accidental Escape / backdrop dismissal. */
+const dirtyGuard = {
+  dirty: new Set(),
+  baselines: new Map(),
+  armed: null,
+  timer: null,
+  reset(id, baseline = null) {
+    dirtyGuard.dirty.delete(id);
+    if (baseline !== null) dirtyGuard.baselines.set(id, JSON.stringify(baseline));
+    else dirtyGuard.baselines.delete(id);
+    if (dirtyGuard.armed === id) dirtyGuard.disarm();
+  },
+  mark(id) {
+    dirtyGuard.dirty.add(id);
+    if (dirtyGuard.armed === id) dirtyGuard.disarm();
+  },
+  syncBaseline(id, current) {
+    if (!dirtyGuard.baselines.has(id)) return dirtyGuard.mark(id);
+    if (JSON.stringify(current) === dirtyGuard.baselines.get(id)) dirtyGuard.dirty.delete(id);
+    else dirtyGuard.mark(id);
+  },
+  clear(id) {
+    dirtyGuard.dirty.delete(id);
+    dirtyGuard.baselines.delete(id);
+    if (dirtyGuard.armed === id) dirtyGuard.disarm();
+  },
+  disarm() {
+    clearTimeout(dirtyGuard.timer);
+    dirtyGuard.timer = null;
+    dirtyGuard.armed = null;
+  },
+  isDirty(id) { return dirtyGuard.dirty.has(id); },
+  anyDirty() { return dirtyGuard.dirty.size > 0; },
+  canClose(id) {
+    if (!dirtyGuard.isDirty(id)) return true;
+    if (dirtyGuard.armed === id) { dirtyGuard.clear(id); return true; }
+    dirtyGuard.disarm();
+    dirtyGuard.armed = id;
+    dirtyGuard.timer = setTimeout(dirtyGuard.disarm, CONFIG.ui.confirmWindowMs);
+    toast(t('unsavedCloseHint'), 'error', {
+      label: t('btnDiscard'),
+      run: () => { dirtyGuard.clear(id); modal.close(); }
+    });
+    return false;
+  }
+};
+const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysisDirty || dirtyGuard.anyDirty();
+function onBeforeUnload(e) {
+  if (!hasUnsavedWork()) return;
+  e.preventDefault();
+  e.returnValue = '';
+}
+
+/** Sets or clears aria-invalid, inline error message, and aria-describedby linkage on a form field. */
+function setFieldError(input, errorEl, message = '') {
+  if (input) {
+    if (message) { input.setAttribute('aria-invalid', 'true'); input.classList?.add('invalid'); }
+    else { input.removeAttribute('aria-invalid'); input.classList?.remove('invalid'); }
+    if (errorEl?.id) {
+      const tokens = (input.getAttribute?.('aria-describedby') || '').split(/\s+/).filter(Boolean);
+      const next = message ? [...new Set([...tokens, errorEl.id])] : tokens.filter(x => x !== errorEl.id);
+      if (next.length) input.setAttribute('aria-describedby', next.join(' '));
+      else input.removeAttribute('aria-describedby');
+    }
+  }
+  if (errorEl) {
+    errorEl.textContent = message;
+    errorEl.classList?.toggle('hidden', !message);
+  }
+}
+
+function setPasswordVisible(input, btn, visible) {
+  if (!input || !btn) return;
+  input.type = visible ? 'text' : 'password';
+  const key = visible ? 'hideKey' : 'showKey';
+  btn.setAttribute('aria-pressed', String(visible));
+  btn.setAttribute('aria-label', t(key));
+  btn.title = t(key);
+  if (btn.dataset && 'i18nAriaLabel' in btn.dataset) btn.dataset.i18nAriaLabel = key;
+  if (btn.dataset && 'i18nTitle' in btn.dataset) btn.dataset.i18nTitle = key;
+  btn.querySelector?.('use')?.setAttribute?.('href', visible ? '#i-eye-off' : '#i-eye');
+}
+function togglePasswordVisibility(btn) {
+  const input = $('#' + btn?.dataset?.target); if (!input) return;
+  setPasswordVisible(input, btn, input.type === 'password');
+}
+
 const modal = {
-  lastFocus: null,
   seq: 0,
   /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
   onClose: {
@@ -2739,21 +2924,32 @@ const modal = {
     }
   },
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
-  open(id, { keepToast = false } = {}) {
+  open(id, { keepToast = false, initialFocus = null } = {}) {
     modal.seq++;
     if (!keepToast) clearToasts();                              // a stale toast must not cover the dialog
-    modal.lastFocus = document.activeElement;
-    const el = $('#' + id);
+    const el = $('#' + id); if (!el) return;
     if (!el.classList.contains('open')) { el.classList.add('open'); scrollLock.lock(); }
-    el.querySelector('button,input,select')?.focus();
+    dialogA11y.activate(el, { initialFocus });
   },
-  close() {
+  close({ restoreFocus = true } = {}) {
     modal.seq++;
     confirmTwice.reset();
-    $$('.modal.open').forEach(m => { m.classList.remove('open'); scrollLock.unlock(); modal.onClose[m.id]?.(); });
-    modal.lastFocus?.focus?.();
+    dirtyGuard.disarm();
+    $$('.modal.open').forEach(m => {
+      dirtyGuard.clear(m.id);
+      m.classList.remove('open');
+      scrollLock.unlock();
+      dialogA11y.deactivate(m, { restoreFocus });
+      modal.onClose[m.id]?.();
+    });
   },
-  isOpen: id => $('#' + id).classList.contains('open')
+  requestClose() {
+    const open = $$('.modal.open');
+    if (!open.length) return;
+    if (!dirtyGuard.canClose(open.at(-1).id)) return;
+    modal.close();
+  },
+  isOpen: id => !!$('#' + id)?.classList.contains('open')
 };
 
 /**
@@ -2839,20 +3035,25 @@ function applyI18n() {
   $$('[data-i18n-placeholder]').forEach(el => { el.placeholder = t(el.dataset.i18nPlaceholder); });
   $$('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); });
   $$('[data-i18n-aria-label]').forEach(el => el.setAttribute('aria-label', t(el.dataset.i18nAriaLabel)));
+  $$('[data-i18n-step-label]').forEach(el => {
+    const key = el.dataset.i18nStepDir === 'inc' ? 'stepInc' : 'stepDec';
+    el.setAttribute('aria-label', t(key, { name: t(el.dataset.i18nStepLabel) }));
+  });
 }
 
 /* Static templates: generated once at boot from the UI tables in section 1. */
 const macroBarTemplate = m => `
   <div>
     <div class="flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs sm:text-sm mb-1.5">
-      <span class="font-medium flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full ${m.dot}"></span><span data-i18n="${m.label}"></span></span>
+      <span class="font-medium flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full ${m.dot}" aria-hidden="true"></span><span id="macroLabel${m.id}" data-i18n="${m.label}"></span></span>
       <span class="text-slate-600 dark:text-slate-400 mono text-right"><strong id="total${m.id}" class="text-slate-900 dark:text-white">0</strong>
         / <span id="goal${m.id}">0</span> g
         (<span id="pct${m.id}">0%</span>)<span id="over${m.id}"
         class="hidden ml-1.5 text-xs font-semibold px-1.5 py-0.5 rounded-full
                bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"></span></span>
     </div>
-    <div class="w-full bg-slate-100 dark:bg-[#26332D] h-2.5 rounded-full overflow-hidden" role="progressbar" aria-valuemin="0" id="prog${m.id}">
+    <div class="w-full bg-slate-100 dark:bg-[#26332D] h-2.5 rounded-full overflow-hidden"
+         role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="macroLabel${m.id}" id="prog${m.id}">
       <div id="bar${m.id}" class="${m.bar} h-full rounded-full transition-all duration-500" style="width:0%"></div>
     </div>
   </div>`;
@@ -2865,7 +3066,8 @@ const uploadSlotTemplate = (s, i) => `
              hover:border-emerald-500 rounded-xl p-3 flex flex-col items-center
              justify-center cursor-pointer transition bg-slate-50/60
              dark:bg-[#212D28]/50 overflow-hidden relative
-             focus-within:border-emerald-500">
+             focus-within:border-emerald-600 dark:focus-within:border-emerald-400
+             focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
       <input type="file" accept="image/*" class="sr-only" data-upload="${i}" />
       <img id="preview${i}" class="absolute inset-0 w-full h-full object-cover hidden" alt="" />
       <div id="placeholder${i}" class="text-center">
@@ -2876,9 +3078,10 @@ const uploadSlotTemplate = (s, i) => `
         ${s.desc ? `<div class="text-sm text-slate-500 mt-0.5" data-i18n="${s.desc}"></div>` : ''}
       </div>
     </label>
-    <button type="button" id="clearBtn${i}" data-action="clear-image" data-idx="${i}" aria-label="Remove"
+    <button type="button" id="clearBtn${i}" data-action="clear-image" data-idx="${i}" data-i18n-aria-label="removePhoto"
       class="hidden absolute top-2 right-2 w-8 h-8 bg-slate-900/70
-             hover:bg-rose-600 text-white rounded-full items-center justify-center">${icon('x')}</button>
+             hover:bg-rose-600 text-white rounded-full items-center justify-center
+             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
   </div>`;
 /** Optional slots (side view, reference) are offered once there is a photo. */
 function renderUploadSlots() {
@@ -2889,9 +3092,12 @@ function renderUploadSlots() {
 
 /** Slider + typed value + −/+ steppers (fine adjustment without dragging; also how phones enter negatives). */
 const stepButton = (s, dir) => `<button type="button" data-action="calc-step" data-key="${s.key}" data-dir="${dir}"
+  data-i18n-step-dir="${dir > 0 ? 'inc' : 'dec'}" data-i18n-step-label="${s.label}"
   class="w-10 h-10 rounded-lg border border-slate-200 dark:border-[#2E3C36]
          bg-white dark:bg-[#212D28] hover:bg-slate-100 dark:hover:bg-[#2E3C36]
-         text-base font-bold leading-none" aria-label="${dir > 0 ? '+' : '−'} ${s.key}">${dir > 0 ? '+' : '−'}</button>`;
+         text-base font-bold leading-none focus-visible:outline-none focus-visible:ring-2
+         focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+  aria-label="${esc(t(dir > 0 ? 'stepInc' : 'stepDec', { name: t(s.label) }))}">${dir > 0 ? '+' : '−'}</button>`;
 const calcSliderTemplate = s => `
   <div class="flex flex-col gap-1 ${s.wide ? 'sm:col-span-2' : ''}">
     <div class="flex justify-between items-center gap-2 text-xs">
@@ -2907,7 +3113,7 @@ const calcSliderTemplate = s => `
       </div>
     </div>
     <input type="range" id="calc-range-${s.key}" data-calc="${s.key}" class="slider"
-      min="${s.min}" max="${s.max}" step="${s.step}" aria-label="${s.key}" />
+      min="${s.min}" max="${s.max}" step="${s.step}" data-i18n-aria-label="${s.label}" />
     ${s.key === 'deficit'
       ? '<p id="calc-live-deficit" class="text-sm font-semibold text-emerald-700 dark:text-emerald-400" aria-live="polite"></p>'
       : ''}
@@ -2982,7 +3188,8 @@ function renderDashboard(dayMeals, goals, date) {
     overEl.classList.toggle('hidden', !macroOver);
     $('#bar' + m.id).style.width = Math.min(100, pct) + '%';
     prog.classList.toggle('ring-2', macroOver); prog.classList.toggle('ring-amber-400', macroOver); prog.classList.toggle('dark:ring-amber-500', macroOver);
-    prog.setAttribute('aria-valuenow', pct);
+    prog.setAttribute('aria-valuenow', Math.min(100, pct));
+    prog.setAttribute('aria-valuetext', `${pct}%`);
   });
 }
 
@@ -2992,7 +3199,8 @@ const plateTemplate = m => {
   const face = m.photoId
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
          class="relative w-[84px] h-[84px] rounded-full border-[5px] border-white dark:border-[#2E3C36] overflow-hidden
-                bg-slate-200 dark:bg-[#212D28] flex items-center justify-center text-2xl text-slate-500">
+                bg-slate-200 dark:bg-[#212D28] flex items-center justify-center text-2xl text-slate-500
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
          <span aria-hidden="true">${esc([...m.name][0] || '')}</span>
          <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img class="w-full h-full object-cover" alt="" /></span>
        </button>`
@@ -3072,7 +3280,7 @@ function mealCardTemplate(m, isFavorite) {
         ${mealThumbTemplate(m)}
         <div class="flex flex-wrap items-center gap-2 min-w-0">
           <span class="mono text-sm font-bold">${esc(m.time)}</span>${periodBadge(m.time)}
-          <h4 class="font-bold">${esc(m.name)}</h4>
+          <h3 class="font-bold">${esc(m.name)}</h3>
           ${mealSourceChip(m)}
           ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
         </div>
@@ -3264,7 +3472,7 @@ function analysisItemTemplate(it, i) {
   const n = itemNutrients(it, state.portion);
   return `<div data-idx="${i}" class="bg-white dark:bg-[#212D28] rounded-xl border border-slate-200 dark:border-[#2E3C36] p-3 space-y-2">
     <div class="flex items-center gap-2">
-      <input type="text" data-item="name" maxlength="80" aria-label="name" value="${esc(it.name)}"
+      <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
         class="field flex-1 min-w-0 py-1.5 font-medium text-base sm:text-sm" />
       <button type="button" data-action="remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
@@ -3366,13 +3574,14 @@ function renderCalc() {
   ALL_CALC_SLIDERS.forEach(s => {
     const range = $('#calc-range-' + s.key), numEl = $('#calc-num-' + s.key);
     if (range.value !== String(cs[s.key])) range.value = cs[s.key];
-    if (document.activeElement !== numEl) { numEl.value = cs[s.key]; numEl.classList.remove('invalid'); }
+    if (document.activeElement !== numEl) { numEl.value = cs[s.key]; numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid'); }
     range.style.setProperty('--progress', ((cs[s.key] - s.min) / (s.max - s.min)) * 100 + '%');
   });
   $('#calc-activity').value = String(cs.activity);
   $$('[data-action="calc-gender"]').forEach(b => {
     const on = b.dataset.gender === cs.gender;
-    b.className = `px-4 py-1.5 rounded-full transition ${on
+    b.className = `px-4 py-1.5 rounded-full transition focus-visible:outline-none focus-visible:ring-2
+      focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 ${on
       ? 'font-semibold bg-emerald-600 text-white'
       : 'font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white'}`;
     b.setAttribute('aria-pressed', String(on));
@@ -3469,8 +3678,44 @@ const updateApiDot = () => {
   $('#apiStatusText').className = `ml-auto text-xs ${hasKey ? 'text-emerald-600' : 'text-amber-600'}`;
 };
 const appMenu = {
-  isOpen: () => !$('#appMenu').classList.contains('hidden'),
-  set(open) { $('#appMenu').classList.toggle('hidden', !open); $('#menuBtn').setAttribute('aria-expanded', String(open)); }
+  isOpen: () => !!$('#appMenu') && !$('#appMenu').classList.contains('hidden'),
+  items: () => {
+    const menu = $('#appMenu');
+    return menu ? $$('[role="menuitem"]', menu).filter(el => !el.disabled && !el.classList?.contains('hidden')) : [];
+  },
+  set(open, { focus = null, restoreFocus = false } = {}) {
+    const menu = $('#appMenu'), btn = $('#menuBtn');
+    if (!menu) return;
+    menu.classList.toggle('hidden', !open);
+    btn?.setAttribute('aria-expanded', String(open));
+    if (open && focus) {
+      const list = appMenu.items();
+      (focus === 'last' ? list.at(-1) : list[0])?.focus?.();
+    } else if (!open && restoreFocus) {
+      btn?.focus?.();
+    }
+  },
+  handleKeydown(e) {
+    const menu = $('#appMenu'), btn = $('#menuBtn');
+    if (!menu) return false;
+    if (!appMenu.isOpen()) {
+      if (e.target === btn && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        appMenu.set(true, { focus: e.key === 'ArrowUp' ? 'last' : 'first' });
+        return true;
+      }
+      return false;
+    }
+    const list = appMenu.items();
+    if (!list.length) return false;
+    const idx = list.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); list[(idx + 1 + list.length) % list.length].focus?.(); return true; }
+    if (e.key === 'ArrowUp') { e.preventDefault(); list[(idx - 1 + list.length) % list.length].focus?.(); return true; }
+    if (e.key === 'Home') { e.preventDefault(); list[0].focus?.(); return true; }
+    if (e.key === 'End') { e.preventDefault(); list.at(-1).focus?.(); return true; }
+    if (e.key === 'Tab') { appMenu.set(false); return false; }
+    return false;
+  }
 };
 function renderThemeIcon() {
   const el = $('#themeIcon'), dark = state.theme === 'dark';
@@ -3936,7 +4181,20 @@ function addScaleRef(name, size) {
   return true;
 }
 function addRefFromForm() {
-  if (addScaleRef($('#newRefName').value, $('#newRefSize').value)) { $('#newRefName').value = ''; $('#newRefSize').value = ''; }
+  const nameEl = $('#newRefName'), sizeEl = $('#newRefSize'), errEl = $('#refError');
+  const nameOk = !!nameEl?.value.trim(), sizeOk = /\d/.test(sizeEl?.value.trim() || '');
+  if (!nameOk || !sizeOk) {
+    const msg = t('refInvalid');
+    setFieldError(nameEl, errEl, nameOk ? '' : msg);
+    setFieldError(sizeEl, errEl, sizeOk ? '' : msg);
+    if (errEl) { errEl.textContent = msg; errEl.classList?.remove('hidden'); }
+    toast(msg, 'error');
+    (!nameOk ? nameEl : sizeEl)?.focus?.();
+    return;
+  }
+  setFieldError(nameEl, errEl, '');
+  setFieldError(sizeEl, errEl, '');
+  if (addScaleRef(nameEl.value, sizeEl.value)) { nameEl.value = ''; sizeEl.value = ''; }
 }
 function addRefPreset(idx) { const p = SCALE_REF_PRESETS[idx]; if (p) addScaleRef(t(p.name), t(p.size)); }
 function removeScaleRef(id) {
@@ -3975,6 +4233,7 @@ function openMealEditor(mealId) {
   $('#editMealName').value = meal.name; $('#editMealDate').value = meal.date; $('#editMealTime').value = meal.time;
   renderEditScope(meal);
   renderMealEditor();
+  dirtyGuard.reset('mealModal');
   modal.open('mealModal');
 }
 /** Edits a favorite from the data modal; closing the editor returns there (see modal.onClose). */
@@ -3986,6 +4245,7 @@ function openFavoriteEditor(idx) {
   $('#editMealName').value = fav.name;
   $('#editScopeWrap').classList.add('hidden');
   renderMealEditor();
+  dirtyGuard.reset('mealModal');
   modal.open('mealModal');
 }
 /** What an edit may also touch: the linked favorite and other records that are still identical copies. */
@@ -4015,7 +4275,7 @@ const editNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
 function editRowTemplate(it, i) {
   return `<div data-idx="${i}" class="bg-white dark:bg-[#212D28] rounded-xl border border-slate-200 dark:border-[#2E3C36] p-3 space-y-2">
     <div class="flex items-center gap-2">
-      <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="name"
+      <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="${esc(t('foodNameLabel'))}"
         class="field flex-1 min-w-0 py-1.5 font-medium text-base sm:text-sm" />
       <button type="button" data-action="edit-remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
@@ -4041,6 +4301,7 @@ function renderMealEditorTotals() {
 }
 function onEditInput(el) {
   const tr = el.closest('[data-idx]'), i = Number(tr.dataset.idx), item = state.editing?.items[i]; if (!item) return;
+  dirtyGuard.mark('mealModal');
   const field = el.dataset.edit;
   if (field === 'name') { item.name = el.value; return; }
   const v = num(el.value, NaN); if (!Number.isFinite(v) || v < 0) return;
@@ -4056,11 +4317,12 @@ function onEditInput(el) {
   renderMealEditorTotals();
 }
 function addEditItem() {
+  dirtyGuard.mark('mealModal');
   state.editing.items.push(toEditRow({ name: t('newItem'), weight: 100, cal: 0, p: 0, c: 0, f: 0 }));
   renderMealEditor();
   $('#editItemsBody > [data-idx]:last-child [data-edit="name"]')?.select();
 }
-function removeEditItem(idx) { state.editing.items.splice(idx, 1); renderMealEditor(); }
+function removeEditItem(idx) { dirtyGuard.mark('mealModal'); state.editing.items.splice(idx, 1); renderMealEditor(); }
 /**
  * Saves the edit to this record, plus — when ticked — the linked favorite and/or the records
  * still identical to this one before the edit (each keeps its own date/time).
@@ -4110,8 +4372,14 @@ function saveWeight(rawValue, date = selectedDate()) {
 }
 /** Empty field + placeholder = confirm the latest weight again for this date. */
 function logWeightFromForm() {
-  const input = $('#dailyWeightInput');
-  const kg = saveWeight(input.value || input.placeholder); if (!kg) return;
+  const input = $('#dailyWeightInput'), errEl = $('#weightError');
+  const kg = saveWeight(input.value || input.placeholder);
+  if (!kg) {
+    setFieldError(input, errEl, t('weightInvalid'));
+    input?.focus?.();
+    return;
+  }
+  setFieldError(input, errEl, '');
   // The calculator profile keeps the weight the goals were computed from (recalcReminder compares with it);
   // the goal modal pre-fills the latest logged weight instead.
   toast(t('weightLogged', { d: selectedDate() === todayStr() ? t('today') : selectedDate().slice(5).replace('-', '/'), w: kg })); renderAll();
@@ -4132,31 +4400,45 @@ function openGoalModal() {
   // Profiles saved before a range changed (e.g. deficit 30 % when the maximum is now 25 %) are brought into range
   ALL_CALC_SLIDERS.forEach(sl => { draft[sl.key] = clamp(num(draft[sl.key], DEFAULT_CALC[sl.key]), sl.min, sl.max); });
   state.calcDraft = draft;
+  dirtyGuard.reset('goalModal', draft);
   modal.open('goalModal'); renderCalc();
 }
 /** Typing: a value inside the range applies immediately; outside it is only marked (red border)
  *  so the user can keep typing — e.g. "1" on the way to "175" must not jump to 130. */
 function onCalcInput(el) {
   const key = el.dataset.calc;
-  if (key === 'activity') { state.calcDraft.activity = num(el.value, DEFAULT_CALC.activity); return renderCalc(); }
+  if (key === 'activity') {
+    state.calcDraft.activity = num(el.value, DEFAULT_CALC.activity);
+    dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+    return renderCalc();
+  }
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === key), v = num(el.value, NaN); if (!cfg) return;
   const valid = Number.isFinite(v) && v >= cfg.min && v <= cfg.max;
-  el.classList.toggle('invalid', el.type === 'text' && !valid);
-  if (valid || el.type === 'range') { state.calcDraft[key] = valid ? v : clamp(v, cfg.min, cfg.max); renderCalc(); }
+  const isInvalid = el.type === 'text' && !valid;
+  el.classList.toggle('invalid', isInvalid);
+  if (isInvalid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  if (valid || el.type === 'range') {
+    state.calcDraft[key] = valid ? v : clamp(v, cfg.min, cfg.max);
+    dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+    renderCalc();
+  }
 }
 /** Leaving a typed field (blur / Enter) commits it: out-of-range values snap to the nearest limit. */
 function onCalcCommit(el) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === el.dataset.calc), v = num(el.value, NaN); if (!cfg) return;
   if (Number.isFinite(v)) state.calcDraft[cfg.key] = clamp(v, cfg.min, cfg.max);
-  el.classList.remove('invalid'); el.value = state.calcDraft[cfg.key];
+  el.classList.remove('invalid'); el.removeAttribute('aria-invalid'); el.value = state.calcDraft[cfg.key];
+  dirtyGuard.syncBaseline('goalModal', state.calcDraft);
   renderCalc();
 }
 function stepCalc(key, dir) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === key); if (!cfg) return;
   const decimals = String(cfg.step).split('.')[1]?.length ?? 0;
   state.calcDraft[key] = Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals));
-  $('#calc-num-' + key).classList.remove('invalid');
-  renderCalc(); $('#calc-num-' + key).value = state.calcDraft[key];
+  const numEl = $('#calc-num-' + key);
+  numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid');
+  dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+  renderCalc(); numEl.value = state.calcDraft[key];
 }
 function applyGoals() {
   const draft = state.calcDraft, goals = goalsFromMacros(computeMacros(draft));
@@ -4166,7 +4448,11 @@ function applyGoals() {
   if ($('#syncWeightOnSaveGoal').checked && draft.weight !== db.weights().at(-1)?.weight) saveWeight(draft.weight);
   modal.close(); toast(t('goalApplied', goals)); renderAll();
 }
-function resetCalc() { state.calcDraft = { ...DEFAULT_CALC }; renderCalc(); toast(t('calcResetOk')); }
+function resetCalc() {
+  state.calcDraft = { ...DEFAULT_CALC };
+  dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+  renderCalc(); toast(t('calcResetOk'));
+}
 
 /* 10.8 Data management */
 /**
@@ -4387,6 +4673,7 @@ function onModelSelectInput(el) {
 function openApiModal() {
   const key = store.str(STORAGE_KEYS.apiKey);
   $('#apiKeyInput').value = key; $('#apiVerifyStatus').classList.add('hidden');
+  setPasswordVisible($('#apiKeyInput'), $('#apiKeyEyeBtn'), false);
   fillModelSelect([], db.model());
   $('#analysisModeSelect').value = db.analysisMode();
   if (IS_CLAUDE) {                                   // no key: the model choice is the whole dialog
@@ -4432,7 +4719,11 @@ function clearApiKey() {
 function shiftSelectedDate(days) { setSelectedDate(shiftDate(selectedDate(), days)); }
 function switchTab(tab) {
   state.tab = tab;
-  $$('[data-action="switch-tab"]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  $$('[data-action="switch-tab"]').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.setAttribute('aria-selected', String(on));
+    b.setAttribute('tabindex', on ? '0' : '-1');
+  });
   $('#timeline').classList.toggle('hidden', tab !== 'today');
   $('#historyWrap').classList.toggle('hidden', tab !== 'history');
 }
@@ -4549,13 +4840,18 @@ function keyErrorMessage(err) {
 }
 
 function openOnboarding(step = 'welcome') {
-  if ($('#onboarding').classList.contains('hidden')) scrollLock.lock();
-  $('#onboarding').classList.remove('hidden');
+  const el = $('#onboarding');
+  const trigger = document.activeElement;
+  if (el.classList.contains('hidden')) scrollLock.lock();
+  el.classList.remove('hidden');
   showOnboardingStep(step);
+  dialogA11y.activate(el, { initialFocus: $('#obBody [data-ob-focus]'), trigger });
 }
 function closeOnboarding() {
-  if (!$('#onboarding').classList.contains('hidden')) scrollLock.unlock();
-  $('#onboarding').classList.add('hidden');
+  const el = $('#onboarding');
+  if (!el.classList.contains('hidden')) scrollLock.unlock();
+  el.classList.add('hidden');
+  dialogA11y.deactivate(el);
   renderAll();
 }
 function showOnboardingStep(step) {
@@ -4602,8 +4898,11 @@ const OB_STEP_VIEWS = {
     <div class="space-y-2">
       <button type="button" data-action="ob-start" class="btn btn-primary w-full py-3 text-base font-semibold">${t('obStart')}</button>
       <button type="button" data-action="ob-explore" class="btn btn-outline w-full py-3">${t('obExplore')}</button>
-      <label class="block text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer py-1">${t('obImport')}
-        <input type="file" id="obImportFile" accept=".json,application/json" class="hidden" /></label>
+      <label
+        class="relative block text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline
+               cursor-pointer py-1.5 rounded-lg focus-within:ring-2 focus-within:ring-emerald-600/40
+               dark:focus-within:ring-emerald-400/50">${t('obImport')}
+        <input type="file" id="obImportFile" accept=".json,application/json" class="sr-only" /></label>
     </div>`,
 
   1: () => {
@@ -4616,9 +4915,16 @@ const OB_STEP_VIEWS = {
     const saved = db.apiKey(), st = onboarding.form.keyStatus;
     return `${obHeading('obKeyTitle', 'obKeySub')}
     <div class="space-y-2">
-      <label for="obKey" class="text-xs font-semibold">Gemini API Key</label>
+      <label for="obKey" class="text-xs font-semibold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
       <div class="flex gap-2">
-        <input type="password" id="obKey" autocomplete="off" spellcheck="false" value="${esc(saved)}" class="field flex-1 rounded-xl mono" />
+        <div class="relative flex-1 flex items-center">
+          <input type="password" id="obKey" autocomplete="off" spellcheck="false" value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
+          <button type="button" data-action="toggle-password" data-target="obKey" aria-pressed="false"
+            aria-label="${esc(t('showKey'))}" title="${esc(t('showKey'))}"
+            class="absolute right-1 w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500
+                   hover:text-slate-700 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2
+                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">${icon('eye')}</button>
+        </div>
         <button type="button" data-action="ob-paste" class="btn btn-soft text-xs shrink-0">${t('obPaste')}</button>
       </div>
       <button type="button" data-action="ob-verify" id="obVerifyBtn"
@@ -4672,6 +4978,7 @@ const OB_STEP_VIEWS = {
       </div>
     </div>
     <div id="obGoalResult" class="panel p-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
+    <p id="obGoalError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-400" role="alert"></p>
 
     <p class="text-xs text-slate-500 dark:text-slate-400">${t('obWeightNote')}</p>
     <p class="text-xs text-slate-500 dark:text-slate-400">${t('calcDisclaimer')}</p>
@@ -4746,8 +5053,23 @@ async function onboardingPaste() {
   catch { toast(t('obPasteFail'), 'error'); $('#obKey').focus(); }
 }
 function onboardingSaveGoals() {
-  const profile = readGoalForm();
-  if (!profile) return toast(t('obInvalid'), 'error');
+  const profile = readGoalForm(), errEl = $('#obGoalError');
+  const inRange = (v, k) => { const s = CALC_SLIDERS.body.find(x => x.key === k); return Number.isFinite(v) && v >= s.min && v <= s.max; };
+  const checks = [
+    { el: $('input[name="obGender"]'), ok: !!onboarding.form.gender },
+    { el: $('#obAge'), ok: inRange(num($('#obAge')?.value, NaN), 'age') },
+    { el: $('#obHeight'), ok: inRange(num($('#obHeight')?.value, NaN), 'height') },
+    { el: $('#obWeight'), ok: inRange(num($('#obWeight')?.value, NaN), 'weight') }
+  ];
+  if (!profile) {
+    const msg = t('obInvalid');
+    checks.forEach(c => setFieldError(c.el, errEl, c.ok ? '' : msg));
+    if (errEl) { errEl.textContent = msg; errEl.classList?.remove('hidden'); }
+    toast(msg, 'error');
+    checks.find(c => !c.ok)?.el?.focus?.();
+    return;
+  }
+  checks.forEach(c => setFieldError(c.el, errEl, ''));
   db.saveCalcProfile(profile);
   db.saveGoals(goalsFromMacros(computeMacros(profile)));
   db.upsertWeight(todayStr(), profile.weight);
@@ -4792,16 +5114,20 @@ function openKeyGuide() {
         ${(s.images || []).filter(([id]) => shots[id]).map(([id, alt]) => `<img src="${shots[id]}" alt="${esc(t(alt))}" loading="lazy"
           class="w-full rounded-xl border border-slate-200 dark:border-[#2E3C36]" />`).join('')}
       </div></li>`).join('');
+  const el = $('#keyGuide');
   if (!keyGuideOpen()) scrollLock.lock();
-  $('#keyGuide').classList.remove('hidden');
-  $('#guideTitle').focus();
+  el.classList.remove('hidden');
+  dialogA11y.activate(el, { initialFocus: $('#guideTitle') });
 }
 function closeKeyGuide() {
+  const el = $('#keyGuide');
   if (keyGuideOpen()) scrollLock.unlock();
-  $('#keyGuide').classList.add('hidden');
-  ($('#onboarding').classList.contains('hidden') ? $('#apiKeyInput') : $('#obKey'))?.focus();
+  el.classList.add('hidden');
+  if (!dialogA11y.deactivate(el)) {
+    ($('#onboarding')?.classList.contains('hidden') ? $('#apiKeyInput') : $('#obKey'))?.focus?.();
+  }
 }
-const keyGuideOpen = () => !$('#keyGuide').classList.contains('hidden');
+const keyGuideOpen = () => !!$('#keyGuide') && !$('#keyGuide').classList.contains('hidden');
 
 /* 10.13 Accuracy test (validation mode)
  * Runs the selected analysis modes several times on photos whose true values are known
@@ -4854,7 +5180,8 @@ function renderValidation() {
   const modeName = m => t(m === 'precise' ? 'valModePrecise' : 'valModeStandard');
   const photoSlot = i => `
     <label class="relative h-20 rounded-xl border-2 border-dashed border-slate-300 dark:border-[#2E3C36] flex items-center justify-center
-                  text-xs text-slate-500 cursor-pointer overflow-hidden">
+                  text-xs text-slate-500 cursor-pointer overflow-hidden
+                  focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
       <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" />
       ${validation.images[i]
         ? `<img src="${validation.images[i]}" alt="" class="absolute inset-0 w-full h-full object-cover" />`
@@ -4898,8 +5225,10 @@ function renderValidation() {
 
     <div class="space-y-3">
       <div class="grid grid-cols-3 gap-2">${[0, 1, 2].map(photoSlot).join('')}</div>
-      <input type="text" id="valLabel" maxlength="40" class="field w-full text-base sm:text-sm" placeholder="${esc(t('valLabelPh'))}" />
-      <input type="text" id="valNote" maxlength="120" class="field w-full text-base sm:text-sm" placeholder="${esc(t('valNotePh'))}" />
+      <input type="text" id="valLabel" maxlength="40" class="field w-full text-base sm:text-sm"
+             placeholder="${esc(t('valLabelPh'))}" data-i18n-aria-label="valLabelPh" aria-label="${esc(t('valLabelPh'))}" />
+      <input type="text" id="valNote" maxlength="120" class="field w-full text-base sm:text-sm"
+             placeholder="${esc(t('valNotePh'))}" data-i18n-aria-label="valNotePh" aria-label="${esc(t('valNotePh'))}" />
       <div class="grid grid-cols-4 gap-1.5">
         ${truthField('valCal', 'unitKcal', true)}${truthField('valP', 'shortP')}${truthField('valC', 'shortC')}${truthField('valF', 'shortF')}
       </div>
@@ -5265,7 +5594,8 @@ const ACTIONS = {
   'close-modal': () => modal.close(),
   'toggle-theme': () => applyTheme(state.theme === 'dark' ? 'light' : 'dark', true),
   'toggle-lang': () => applyLanguage(lang === 'zh' ? 'en' : 'zh'),
-  'toggle-menu': () => appMenu.set(!appMenu.isOpen()),
+  'toggle-menu': (el, e) => appMenu.set(!appMenu.isOpen(), { focus: e?.detail === 0 ? 'first' : null }),
+  'toggle-password': el => togglePasswordVisibility(el),
   'portion': el => applyPortion(Number(el.dataset.pct)),
   'delete-meal-edit': deleteMealFromEditor,
   // photos & analysis
@@ -5297,7 +5627,7 @@ const ACTIONS = {
   'manage-refs': () => openRefManager(),
   // goals calculator
   'calc-reset': resetCalc,
-  'calc-gender': el => { state.calcDraft.gender = el.dataset.gender; renderCalc(); },
+  'calc-gender': el => { state.calcDraft.gender = el.dataset.gender; dirtyGuard.syncBaseline('goalModal', state.calcDraft); renderCalc(); },
   'calc-step': el => stepCalc(el.dataset.key, Number(el.dataset.dir)),
   'save-goals': applyGoals,
   // data management
@@ -5348,7 +5678,15 @@ const INPUT_HANDLERS = {
   customModelInput: () => { $('#currentModelTag').textContent = modalModel(); },
   apiKeyInput: () => $('#apiVerifyStatus').classList.add('hidden'),
   obKey: () => { onboarding.form.keyStatus = null; $('#obKeyStatus').innerHTML = ''; },
-  obAge: renderGoalPreview, obHeight: renderGoalPreview, obWeight: renderGoalPreview
+  dailyWeightInput: el => setFieldError(el, $('#weightError'), ''),
+  newRefName: el => setFieldError(el, $('#refError'), ''),
+  newRefSize: el => setFieldError(el, $('#refError'), ''),
+  editMealName: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
+  editMealDate: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
+  editMealTime: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
+  obAge: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); },
+  obHeight: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); },
+  obWeight: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); }
 };
 /** `change` events by element id (data-upload inputs are matched by attribute). */
 const CHANGE_HANDLERS = {
@@ -5356,6 +5694,8 @@ const CHANGE_HANDLERS = {
   obImportFile: el => { importJSON(el.files[0], () => { onboarding.save({ status: 'done', step: 0 }); closeOnboarding(); }); el.value = ''; },
   selectedDate: el => setSelectedDate(el.value),
   mealTimeInput: () => { mealTime.auto = false; },
+  editMealDate: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
+  editMealTime: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
   resMealName: el => { if (state.analysis) { state.analysis.name = el.value; state.analysis.dirty = true; } },
   dietPrefs: el => { saveSuggestPrefs({ diet: cleanText(el.value, CONFIG.suggest.dietMax) }); renderSuggest(); }
 };
@@ -5363,18 +5703,34 @@ const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, favForm: addFavoriteFro
 
 function bindEvents() {
   document.addEventListener('click', e => {
-    const el = e.target.closest('[data-action]');
+    const el = e.target.closest?.('[data-action]');
     if (appMenu.isOpen() && el?.dataset.action !== 'toggle-menu') appMenu.set(false);   // any click closes the menu
     if (el) ACTIONS[el.dataset.action]?.(el, e);
-    if (e.target.classList?.contains('modal')) modal.close();          // click on the backdrop
+    if (e.target.classList?.contains('modal')) modal.requestClose();   // click on the backdrop
     if (e.target.id === 'keyGuide') closeKeyGuide();
   });
   document.addEventListener('keydown', e => {
+    if (dialogA11y.handleTab(e)) return;
+    if (appMenu.handleKeydown(e)) return;
+    const tab = e.target?.closest?.('[role="tab"]');
+    if (tab && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
+      const list = tab.closest?.('[role="tablist"]');
+      const tabs = list ? $$('[role="tab"]', list) : [];
+      if (tabs.length > 1) {
+        e.preventDefault();
+        const idx = tabs.indexOf(tab);
+        const next = e.key === 'Home' ? tabs[0] : e.key === 'End' ? tabs.at(-1)
+          : tabs[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+        if (next?.dataset.tab) switchTab(next.dataset.tab);
+        next?.focus?.();
+        return;
+      }
+    }
     if (e.key !== 'Escape') return;
     // Closes the innermost layer; the onboarding itself is closed via "Set up later"
-    if (appMenu.isOpen()) appMenu.set(false);
+    if (appMenu.isOpen()) appMenu.set(false, { restoreFocus: true });
     else if (keyGuideOpen()) closeKeyGuide();
-    else modal.close();
+    else modal.requestClose();
   });
   document.addEventListener('input', e => {
     const el = e.target;
@@ -5403,14 +5759,17 @@ function bindEvents() {
     else if (el.dataset.valPhoto !== undefined) onValidationPhoto(el);
     else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre') updateValidationCost();
     else if (el.dataset.calc && el.type === 'text') onCalcCommit(el);
-    else if (el.name === 'obGender' || el.name === 'obActivity' || el.name === 'obGoal') renderGoalPreview();
-    else CHANGE_HANDLERS[el.id]?.(el);
+    else if (el.name === 'obGender' || el.name === 'obActivity' || el.name === 'obGoal') {
+      if (el.name === 'obGender') $$('input[name="obGender"]').forEach(r => setFieldError(r, $('#obGoalError'), ''));
+      renderGoalPreview();
+    } else CHANGE_HANDLERS[el.id]?.(el);
   });
   document.addEventListener('submit', e => {
     const handler = SUBMIT_HANDLERS[e.target.id];
     if (handler) { e.preventDefault(); handler(); }
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tabTitle.reset(); });
+  window.addEventListener('beforeunload', onBeforeUnload);
 }
 
 /* ── 12. Boot ───────────────────────────────────────────────────────── */
@@ -5421,7 +5780,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   let offline = false;
   if (IS_CLAUDE) {                          // the records come from the viewer's cloud copy before anything renders
     offline = (await cloud.start()) === 'offline';
-    lang = store.str(STORAGE_KEYS.lang, 'zh') === 'en' ? 'en' : 'zh';   // the language may have come from the cloud
+    lang = detectInitialLang();             // the language may have come from the cloud
   }
   renderStaticTemplates();
   // Offline without knowing the cloud: start-up defaults are not changes, and nobody is greeted as a new user.

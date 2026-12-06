@@ -296,8 +296,23 @@ const photos = {
 /* ── P3. Photo viewer ───────────────────────────────────────────────── */
 const ANGLE_LABELS = ['photoAngle1', 'photoAngle2', 'photoAngle3'];
 const SWIPE_MIN_PX = 50;
-const viewer = { mealId: null, images: [], idx: 0, touchStart: null };
+const viewer = { mealId: null, mealName: '', images: [], idx: 0, touchStart: null };
 let viewSeq = 0;
+
+function setPhotoZoom(zoomed) {
+  const img = $('#photoImg'); if (!img) return;
+  const on = zoomed === undefined ? !img.classList.contains('zoomed') : Boolean(zoomed);
+  img.classList.toggle('zoomed', on);
+  const btn = $('#photoZoomBtn');
+  if (btn) {
+    const key = on ? 'photoZoomOut' : 'photoZoomIn';
+    btn.setAttribute('aria-pressed', String(on));
+    btn.setAttribute('aria-label', t(key));
+    btn.title = t(key);
+    if (btn.dataset) { btn.dataset.i18nAriaLabel = key; btn.dataset.i18nTitle = key; }
+    btn.querySelector?.('use')?.setAttribute?.('href', on ? '#i-zoom-out' : '#i-zoom-in');
+  }
+}
 
 async function openPhotoViewer(mealId) {
   const meal = db.meals().find(m => m.id === mealId); if (!meal) return;
@@ -305,16 +320,20 @@ async function openPhotoViewer(mealId) {
   const images = await loadPhotos(meal.photoId);
   if (seq !== viewSeq || modal.seq !== modalSeq) return;
   if (!images.length) return toast(t(meal.photoId ? 'photoGone' : 'photoNone'), 'error');
-  Object.assign(viewer, { mealId, images, idx: 0 });
+  Object.assign(viewer, { mealId, mealName: meal.name || '', images, idx: 0 });
   $('#photoTitle').textContent = meal.name;
   renderPhotoViewer();
   modal.close(); modal.open('photoModal');
 }
 function renderPhotoViewer() {
   const { images, idx } = viewer, img = $('#photoImg');
-  img.src = images[idx]; img.classList.remove('zoomed');
+  img.src = images[idx];
+  const angle = t(ANGLE_LABELS[idx] || ANGLE_LABELS[0]);
+  const mealName = viewer.mealName || $('#photoTitle')?.textContent || '';
+  img.alt = mealName ? `${mealName} — ${angle}` : angle;
+  setPhotoZoom(false);
   $('#photoScroller').scrollTo(0, 0);
-  $('#photoCounter').textContent = images.length > 1 ? t('photoCounter', { i: idx + 1, n: images.length, name: t(ANGLE_LABELS[idx]) }) : '';
+  $('#photoCounter').textContent = images.length > 1 ? t('photoCounter', { i: idx + 1, n: images.length, name: angle }) : '';
   $$('[data-action="photo-prev"], [data-action="photo-next"]').forEach(b => b.classList.toggle('hidden', images.length < 2));
 }
 function stepPhoto(delta) {
@@ -566,7 +585,7 @@ Object.assign(ACTIONS, {
   'view-photos': el => openPhotoViewer(el.dataset.id),
   'photo-prev': () => stepPhoto(-1),
   'photo-next': () => stepPhoto(1),
-  'photo-zoom': () => $('#photoImg').classList.toggle('zoomed'),
+  'photo-zoom': () => setPhotoZoom(),
   'photo-share': () => openShare('meal', viewer.mealId),
   'share-meal': el => openShare('meal', el.dataset.id),
   'share-day': () => openShare('day', selectedDate()),
@@ -588,7 +607,10 @@ Object.assign(modal.onClose, {
 });
 
 document.addEventListener('keydown', e => {
-  if (modal.isOpen('photoModal') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) stepPhoto(e.key === 'ArrowLeft' ? -1 : 1);
+  if (!modal.isOpen('photoModal')) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') stepPhoto(e.key === 'ArrowLeft' ? -1 : 1);
+  else if (e.key === '+' || e.key === '=') { e.preventDefault(); setPhotoZoom(true); }
+  else if (e.key === '-' || e.key === '_') { e.preventDefault(); setPhotoZoom(false); }
 });
 window.addEventListener('DOMContentLoaded', async () => {
   // Swipe left / right between angles, swipe down to close. Ignored while zoomed, where a swipe pans the image.

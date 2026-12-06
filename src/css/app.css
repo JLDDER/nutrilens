@@ -104,6 +104,17 @@ body {
   background-position: right 14px center;
   background-size: 14px;
 }
+.select-themed:focus-visible,
+details > summary:focus-visible {
+  outline: 2px solid #3F6E5E;
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+html.dark .slider:focus-visible,
+html.dark .select-themed:focus-visible,
+html.dark details > summary:focus-visible {
+  outline-color: #76AE98;
+}
 
 /* Icons from the inline SVG sprite (<use href="#i-…">) */
 .icon {

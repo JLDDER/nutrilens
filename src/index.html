@@ -63,7 +63,8 @@
       .btn {
         @apply inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2
                text-sm font-medium transition active:scale-95 disabled:opacity-60
-               disabled:pointer-events-none;
+               disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2
+               focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1;
       }
       .btn-primary {
         @apply bg-slate-900 hover:bg-slate-800 text-white dark:bg-slate-100 dark:hover:bg-white
@@ -85,7 +86,9 @@
       .icon-btn {
         @apply w-10 h-10 inline-flex items-center justify-center rounded-full border
                border-slate-200 dark:border-[#2E3C36] bg-white dark:bg-[#212D28]
-               hover:bg-slate-100 dark:hover:bg-[#2E3C36] transition active:scale-95;
+               hover:bg-slate-100 dark:hover:bg-[#2E3C36] transition active:scale-95
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1;
       }
       .modal {
         @apply fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/70
@@ -102,7 +105,8 @@
       .tab-btn {
         @apply px-4 py-2 rounded-full text-sm font-medium text-slate-600
                dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#212D28]
-               transition;
+               transition focus-visible:outline-none focus-visible:ring-2
+               focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1;
       }
       .tab-btn[aria-selected="true"] {
         @apply font-bold bg-slate-900 text-white hover:bg-slate-900 dark:bg-slate-100
@@ -111,11 +115,14 @@
       .range-btn {
         @apply px-3 min-h-[40px] rounded-full text-sm font-medium text-slate-600
                dark:text-slate-400 hover:bg-slate-200/60 dark:hover:bg-[#2E3C36]
-               transition;
+               transition focus-visible:outline-none focus-visible:ring-2
+               focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1;
       }
       .menu-item {
         @apply w-full flex items-center gap-3 px-4 py-2.5 text-sm text-left
-               hover:bg-slate-100 dark:hover:bg-[#2E3C36];
+               hover:bg-slate-100 dark:hover:bg-[#2E3C36] focus-visible:outline-none
+               focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1;
       }
       .range-btn[aria-pressed="true"] {
         @apply font-semibold bg-emerald-100 dark:bg-emerald-950 text-emerald-800
@@ -129,6 +136,14 @@
 </head>
 
 <body class="bg-slate-50 dark:bg-[#121A17] text-slate-800 dark:text-slate-100 min-h-screen pb-16 antialiased">
+  <a
+    href="#main"
+    class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[70]
+           focus:px-4 focus:py-2 focus:rounded-xl focus:bg-slate-900 focus:text-white
+           dark:focus:bg-slate-100 dark:focus:text-slate-900 focus:text-sm focus:font-semibold
+           focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-emerald-600
+           dark:focus:ring-emerald-400"
+    data-i18n="skipToMain"></a>
   <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
@@ -166,6 +181,10 @@
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15-6.7L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15 6.7L21 16"/><path d="M16 16h5v5"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/></symbol>
     <symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 17 14-14 4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2M6.6 6.6A13.5 13.5 0 0 0 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="M2 2 22 22"/></symbol>
+    <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></symbol>
+    <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6"/></symbol>
   </svg>
 
   <!-- Toasts below the header / date bar (max 2 stacked: active action + latest notice); swipe or press × to dismiss -->
@@ -185,33 +204,37 @@
           aria-hidden="true">
           <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
         </div>
-        <h1
-          class="hidden min-[440px]:block font-bold text-base sm:text-lg leading-tight truncate"
-          data-i18n="appTitle"></h1>
+        <h1 class="sr-only min-[440px]:not-sr-only font-bold text-base sm:text-lg leading-tight truncate">
+          <span translate="no">NutriLens AI</span> <span data-i18n="appTitleSub"></span>
+        </h1>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <div
           class="flex items-center bg-slate-100 dark:bg-[#212D28] rounded-lg border border-slate-200/70
-                 dark:border-[#2E3C36]">
+                 dark:border-[#2E3C36] focus-within:ring-2 focus-within:ring-emerald-600/35
+                 dark:focus-within:ring-emerald-400/40 focus-within:border-emerald-600
+                 dark:focus-within:border-emerald-400">
           <button
             type="button"
             data-action="date-prev"
             class="w-10 h-10 rounded-full hover:bg-slate-200 dark:hover:bg-[#2E3C36] inline-flex items-center
-                   justify-center"
+                   justify-center focus-visible:outline-none focus-visible:ring-2
+                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n-title="prevDay"
-            aria-label="Previous day"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+            data-i18n-aria-label="prevDay"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
           <input
             type="date"
             id="selectedDate"
-            aria-label="Date"
+            data-i18n-aria-label="mealDateLabel"
             class="bg-transparent font-medium text-sm focus:outline-none cursor-pointer w-[7.5rem] sm:w-auto" />
           <button
             type="button"
             data-action="date-next"
             class="w-10 h-10 rounded-full hover:bg-slate-200 dark:hover:bg-[#2E3C36] inline-flex items-center
-                   justify-center"
+                   justify-center focus-visible:outline-none focus-visible:ring-2
+                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n-title="nextDay"
-            aria-label="Next day"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+            data-i18n-aria-label="nextDay"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
         </div>
         <div class="relative">
           <button
@@ -222,9 +245,10 @@
             aria-haspopup="menu"
             aria-expanded="false"
             aria-controls="appMenu"
-            data-i18n-title="menu">
+            data-i18n-title="menu"
+            data-i18n-aria-label="menu">
             <svg class="icon" aria-hidden="true"><use href="#i-dots"/></svg>
-            <span id="apiStatusDot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full"></span>
+            <span id="apiStatusDot" class="absolute top-1.5 right-1.5 w-2 h-2 rounded-full" aria-hidden="true"></span>
           </button>
           <div
             id="appMenu"
@@ -264,7 +288,7 @@
   <div id="appBanner" class="hidden max-w-5xl mx-auto px-4 mt-4" role="status"></div>
 
   <!-- Page order follows the daily loop: where am I → log a meal → what I ate → weight -->
-  <main class="max-w-5xl mx-auto px-4 mt-4 sm:mt-6 space-y-5">
+  <main id="main" tabindex="-1" class="max-w-5xl mx-auto px-4 mt-4 sm:mt-6 space-y-5 focus:outline-none">
 
     <!-- Daily overview -->
     <section class="card" aria-labelledby="dashboardTitle">
@@ -326,6 +350,7 @@
           type="text"
           id="mealNoteInput"
           data-i18n-placeholder="notePlaceholder"
+          data-i18n-aria-label="mealNoteLabel"
           class="field flex-1 rounded-xl px-4 py-2.5 text-base sm:text-sm" />
         <button
           type="button"
@@ -363,9 +388,10 @@
           <input
             type="text"
             id="resMealName"
-            aria-label="Meal name"
+            data-i18n-aria-label="mealNameLabel"
             class="block w-full mt-1.5 font-bold text-xl bg-transparent border-b border-transparent
-                   hover:border-emerald-400 focus:border-emerald-500 focus:outline-none" />
+                   hover:border-emerald-400 focus:border-emerald-600 dark:focus:border-emerald-400
+                   focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/35 rounded" />
         </div>
 
         <!-- Portion eaten: quick choices; the slider is for fine-tuning -->
@@ -375,7 +401,7 @@
             <strong id="portionPctText" class="text-emerald-700 dark:text-emerald-400 mono">100%</strong>
           </div>
           <p class="text-xs text-slate-500 -mt-1" data-i18n="portionHint"></p>
-          <div class="grid grid-cols-4 gap-2" role="group" id="portionButtons">
+          <div class="grid grid-cols-4 gap-2" role="group" id="portionButtons" data-i18n-aria-label="portionLabel">
             <button type="button" data-action="portion" data-pct="25" class="btn btn-soft py-2">¼</button>
             <button type="button" data-action="portion" data-pct="50" class="btn btn-soft py-2">½</button>
             <button type="button" data-action="portion" data-pct="75" class="btn btn-soft py-2">¾</button>
@@ -399,7 +425,7 @@
               step="5"
               value="100"
               class="slider mt-1"
-              aria-label="Portion %" />
+              data-i18n-aria-label="portionPctLabel" />
           </details>
         </div>
 
@@ -444,7 +470,8 @@
     </section>
 
     <!-- What I ate: favorites, timeline / daily history -->
-    <section class="card" data-i18n-aria-label="logSectionLabel">
+    <section class="card" aria-labelledby="logSectionTitle">
+      <h2 id="logSectionTitle" class="sr-only" data-i18n="logSectionLabel"></h2>
       <div class="flex gap-2 mb-4 border-b border-slate-100 dark:border-[#2E3C36] pb-3" role="tablist">
         <button
           type="button"
@@ -455,6 +482,7 @@
           data-action="switch-tab"
           data-tab="today"
           aria-selected="true"
+          tabindex="0"
           data-i18n="tabTimeline"></button>
         <button
           type="button"
@@ -465,6 +493,7 @@
           data-action="switch-tab"
           data-tab="history"
           aria-selected="false"
+          tabindex="-1"
           data-i18n="tabHistory"></button>
       </div>
 
@@ -489,7 +518,7 @@
           <h2 id="weightTitle" class="font-bold text-base" data-i18n="weightSecTitle"></h2>
           <p class="text-sm text-slate-500 mt-0.5" data-i18n="weightSecDesc"></p>
         </div>
-        <form id="weightForm" class="flex items-center gap-2">
+        <form id="weightForm" class="flex items-center gap-2" novalidate>
           <label for="dailyWeightInput" class="text-sm"><span id="weightDateLabel" class="font-semibold"></span></label>
           <button
             type="button"
@@ -497,7 +526,7 @@
             data-action="delete-weight"
             class="hidden icon-btn text-slate-400 hover:text-rose-500"
             data-i18n-title="weightDelete"
-            aria-label="delete weight"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+            data-i18n-aria-label="weightDelete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
           <div class="relative flex items-center">
             <input
               type="text"
@@ -514,9 +543,10 @@
           </button>
         </form>
       </div>
+      <p id="weightError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-400 -mt-2 mb-3" role="alert"></p>
       <div class="grid grid-cols-2 gap-3 mb-4" id="weightStats"></div>
       <div class="panel p-4">
-        <div class="flex flex-wrap items-center justify-end gap-1 mb-2" role="group">
+        <div class="flex flex-wrap items-center justify-end gap-1 mb-2" role="group" data-i18n-aria-label="weightRangeLabel">
           <button
             type="button"
             class="range-btn"
@@ -545,7 +575,7 @@
   <div id="goalModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
     <div class="modal-panel max-w-[640px] !pb-0">
       <div class="flex items-center justify-between gap-4">
-        <h3 id="goalModalTitle" class="text-xl font-bold tracking-tight" data-i18n="calcTitle"></h3>
+        <h3 id="goalModalTitle" tabindex="-1" class="text-xl font-bold tracking-tight focus:outline-none" data-i18n="calcTitle"></h3>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" data-action="calc-reset" class="btn btn-soft text-xs rounded-full">
             <svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
@@ -555,7 +585,7 @@
             type="button"
             data-action="close-modal"
             class="icon-btn rounded-full"
-            aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+            data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>
       </div>
 
@@ -565,16 +595,19 @@
           <div
             class="inline-flex bg-white dark:bg-[#212D28] p-0.5 rounded-full border border-slate-200
                    dark:border-[#2E3C36] text-sm"
-            role="group">
+            role="group"
+            data-i18n-aria-label="obGender">
             <button
               type="button"
-              class="px-4 py-1.5 rounded-full font-medium transition"
+              class="px-4 py-1.5 rounded-full font-medium transition focus-visible:outline-none focus-visible:ring-2
+                     focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
               data-action="calc-gender"
               data-gender="male"
               data-i18n="genderMale"></button>
             <button
               type="button"
-              class="px-4 py-1.5 rounded-full font-medium transition"
+              class="px-4 py-1.5 rounded-full font-medium transition focus-visible:outline-none focus-visible:ring-2
+                     focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
               data-action="calc-gender"
               data-gender="female"
               data-i18n="genderFemale"></button>
@@ -678,12 +711,12 @@
   <div id="dataModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="dataModalTitle">
     <div class="modal-panel max-w-lg">
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-[#2E3C36] pb-3">
-        <h3 id="dataModalTitle" class="font-bold text-lg" data-i18n="dataModalTitle"></h3>
+        <h3 id="dataModalTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="dataModalTitle"></h3>
         <button
           type="button"
           data-action="close-modal"
           class="icon-btn"
-          aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+          data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
 
       <div class="panel p-3.5 space-y-2">
@@ -707,6 +740,7 @@
             required
             maxlength="60"
             data-i18n-placeholder="favNamePh"
+            data-i18n-aria-label="favNamePh"
             class="field col-span-2 py-1.5" />
           <input
             type="text"
@@ -714,7 +748,7 @@
             data-numeric
             id="newFavCal"
             value="500"
-            aria-label="kcal"
+            data-i18n-aria-label="favCalTitle"
             data-i18n-title="favCalTitle"
             class="field py-1.5 mono" />
           <input
@@ -723,7 +757,7 @@
             data-numeric
             id="newFavP"
             value="30"
-            aria-label="protein g"
+            data-i18n-aria-label="favProteinTitle"
             data-i18n-title="favProteinTitle"
             class="field py-1.5 mono" />
           <button type="submit" class="btn btn-primary py-1.5" data-i18n="btnSave"></button>
@@ -739,7 +773,7 @@
         </div>
         <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="refHint"></p>
         <div id="refList" class="space-y-1.5"></div>
-        <form id="refForm" class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-1.5 text-sm">
+        <form id="refForm" class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-1.5 text-sm" novalidate>
           <input
             type="text"
             id="newRefName"
@@ -758,6 +792,7 @@
             class="field py-1.5 min-w-0" />
           <button type="submit" class="btn btn-primary px-3 py-1.5" data-i18n="refAdd"></button>
         </form>
+        <p id="refError" class="hidden text-xs font-medium text-rose-600 dark:text-rose-400" role="alert"></p>
         <div id="refPresets" class="flex flex-wrap gap-1.5"></div>
       </div>
 
@@ -768,10 +803,12 @@
             <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
             <span data-i18n="btnBackupJSON"></span>
           </button>
-          <label class="btn btn-soft text-xs py-2.5 flex-col cursor-pointer">
+          <label
+            class="relative btn btn-soft text-xs py-2.5 flex-col cursor-pointer focus-within:ring-2
+                   focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
             <svg class="icon text-sky-500" aria-hidden="true"><use href="#i-file-up"/></svg>
             <span data-i18n="btnImportJSON"></span>
-            <input type="file" id="importFile" accept=".json,application/json" class="hidden" />
+            <input type="file" id="importFile" accept=".json,application/json" class="sr-only" />
           </label>
           <button type="button" data-action="export-csv" class="btn btn-soft text-xs py-2.5 flex-col">
             <svg class="icon text-emerald-600" aria-hidden="true"><use href="#i-file-csv"/></svg>
@@ -853,7 +890,7 @@
   <div id="apiModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
     <div class="modal-panel max-w-md">
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-[#2E3C36] pb-3">
-        <h3 id="apiModalTitle" class="font-bold text-lg flex items-center gap-2">
+        <h3 id="apiModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
           <svg class="icon text-amber-500" aria-hidden="true"><use href="#i-key"/></svg>
           <span data-i18n="apiModalTitle"></span>
         </h3>
@@ -861,7 +898,7 @@
           type="button"
           data-action="close-modal"
           class="icon-btn"
-          aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+          data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <p class="text-xs text-slate-600 dark:text-slate-300 leading-relaxed" data-i18n="apiModalDesc"></p>
 
@@ -871,16 +908,34 @@
           <button
             type="button"
             data-action="open-guide"
-            class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
+            class="text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+                   dark:focus-visible:ring-emerald-400 rounded"
             data-i18n="guideLink"></button>
         </div>
-        <input
-          type="password"
-          id="apiKeyInput"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="AIzaSy..."
-          class="field w-full rounded-xl mono text-base sm:text-sm" />
+        <div class="relative flex items-center">
+          <input
+            type="password"
+            id="apiKeyInput"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="AIzaSy..."
+            class="field w-full rounded-xl mono text-base sm:text-sm pr-10" />
+          <button
+            type="button"
+            id="apiKeyEyeBtn"
+            data-action="toggle-password"
+            data-target="apiKeyInput"
+            aria-pressed="false"
+            data-i18n-aria-label="showKey"
+            data-i18n-title="showKey"
+            class="absolute right-1 w-9 h-9 inline-flex items-center justify-center rounded-lg
+                   text-slate-500 hover:text-slate-700 dark:hover:text-slate-200
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+                   dark:focus-visible:ring-emerald-400">
+            <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
+          </button>
+        </div>
         <button type="button" data-action="verify-key" class="btn btn-soft w-full font-semibold">
           <svg class="icon" id="verifyIcon" aria-hidden="true"><use href="#i-refresh"/></svg>
           <span data-i18n="btnVerifyKey"></span>
@@ -954,19 +1009,30 @@
              pb-[env(safe-area-inset-bottom)]">
       <div class="flex items-center gap-2 px-3 py-2 shrink-0">
         <div class="flex-1 min-w-0">
-          <h3 id="photoTitle" class="font-semibold truncate"></h3>
+          <h3 id="photoTitle" tabindex="-1" class="font-semibold truncate focus:outline-none"></h3>
           <p id="photoCounter" class="text-xs text-slate-300"></p>
         </div>
         <button
           type="button"
+          id="photoZoomBtn"
+          data-action="photo-zoom"
+          aria-pressed="false"
+          class="w-11 h-11 inline-flex items-center justify-center rounded-full hover:bg-white/10
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          data-i18n-title="photoZoomIn"
+          data-i18n-aria-label="photoZoomIn"><svg class="icon text-xl" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
+        <button
+          type="button"
           data-action="photo-share"
-          class="w-11 h-11 inline-flex items-center justify-center rounded-full hover:bg-white/10"
+          class="w-11 h-11 inline-flex items-center justify-center rounded-full hover:bg-white/10
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
           data-i18n-aria-label="shareMeal"><svg class="icon text-xl" aria-hidden="true"><use href="#i-share"/></svg></button>
         <button
           type="button"
           data-action="close-modal"
-          class="w-11 h-11 inline-flex items-center justify-center rounded-full hover:bg-white/10"
-          aria-label="Close"><svg class="icon text-xl" aria-hidden="true"><use href="#i-x"/></svg></button>
+          class="w-11 h-11 inline-flex items-center justify-center rounded-full hover:bg-white/10
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+          data-i18n-aria-label="btnClose"><svg class="icon text-xl" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <div id="photoScroller" class="flex-1 min-h-0 overflow-auto overscroll-contain flex">
         <img
@@ -979,13 +1045,13 @@
         type="button"
         data-action="photo-prev"
         class="absolute left-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
-               justify-center"
+               justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         data-i18n-aria-label="prevPhoto"><svg class="icon text-xl" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
       <button
         type="button"
         data-action="photo-next"
         class="absolute right-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
-               justify-center"
+               justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         data-i18n-aria-label="nextPhoto"><svg class="icon text-xl" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
       <p class="text-center text-xs text-slate-400 pb-3 shrink-0" data-i18n="photoZoomHint"></p>
     </div>
@@ -995,8 +1061,8 @@
   <div id="suggestModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="suggestTitle">
     <div class="modal-panel max-w-lg">
       <div class="flex items-center justify-between gap-3">
-        <h3 id="suggestTitle" class="font-bold text-lg" data-i18n="suggestTitle"></h3>
-        <button type="button" data-action="close-modal" class="icon-btn rounded-full" aria-label="Close">
+        <h3 id="suggestTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="suggestTitle"></h3>
+        <button type="button" data-action="close-modal" class="icon-btn rounded-full" data-i18n-aria-label="btnClose">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
@@ -1044,8 +1110,8 @@
   <div id="shareModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
     <div class="modal-panel max-w-md">
       <div class="flex items-center justify-between gap-3">
-        <h3 id="shareTitle" class="font-bold text-lg"></h3>
-        <button type="button" data-action="close-modal" class="icon-btn rounded-full" aria-label="Close">
+        <h3 id="shareTitle" tabindex="-1" class="font-bold text-lg focus:outline-none"></h3>
+        <button type="button" data-action="close-modal" class="icon-btn rounded-full" data-i18n-aria-label="btnClose">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
@@ -1081,8 +1147,8 @@
   <div id="validateModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="valTitle">
     <div class="modal-panel max-w-2xl">
       <div class="flex items-center justify-between gap-3">
-        <h3 id="valTitle" class="font-bold text-lg" data-i18n="valTitle"></h3>
-        <button type="button" data-action="close-modal" class="icon-btn rounded-full" aria-label="Close">
+        <h3 id="valTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="valTitle"></h3>
+        <button type="button" data-action="close-modal" class="icon-btn rounded-full" data-i18n-aria-label="btnClose">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
@@ -1094,7 +1160,7 @@
   <div id="mealModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mealModalTitle">
     <div class="modal-panel max-w-3xl">
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-[#2E3C36] pb-3">
-        <h3 id="mealModalTitle" class="font-bold text-lg flex items-center gap-2">
+        <h3 id="mealModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
           <svg class="icon text-emerald-600" aria-hidden="true"><use href="#i-pencil"/></svg>
           <span id="mealModalTitleText" data-i18n="mealModalTitle"></span>
         </h3>
@@ -1102,7 +1168,7 @@
           type="button"
           data-action="close-modal"
           class="icon-btn"
-          aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+          data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <p id="mealEditHintText" class="text-sm text-slate-500 dark:text-slate-400" data-i18n="mealEditHint"></p>
       <!-- Date and time are hidden when the editor edits a favorite (it has neither) -->
@@ -1183,12 +1249,13 @@
           data-action="ob-back"
           class="icon-btn invisible"
           data-i18n-title="obBack"
-          aria-label="Back"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
+          data-i18n-aria-label="obBack"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
         <div id="obDots" class="flex items-center gap-1.5"></div>
         <button
           type="button"
           data-action="ob-later"
-          class="text-xs text-slate-500 dark:text-slate-400 hover:underline"
+          class="text-xs text-slate-500 dark:text-slate-400 hover:underline focus-visible:outline-none
+                 focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 rounded"
           data-i18n="obLater"></button>
       </div>
       <div id="obBody" class="flex flex-col gap-4"></div>
@@ -1214,7 +1281,7 @@
           type="button"
           data-action="close-guide"
           class="icon-btn"
-          aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+          data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
       <ol id="guideSteps" class="space-y-5"></ol>
       <details class="panel p-3 text-xs text-slate-600 dark:text-slate-300">

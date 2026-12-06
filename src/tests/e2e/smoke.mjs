@@ -271,6 +271,93 @@ it('toast: sits below the header bar, mouse-drag > 90px dismisses it, and Undo t
   return page;
 });
 
+it('a11y: modal inert/focus-trap/restore, dirty Escape guard, menu/tab keyboard nav, password toggle & validation', async browser => {
+  const page = await freshPage(browser);
+  await page.goto(BASE);
+
+  // 1. Menu keyboard navigation + Escape restores focus to #menuBtn
+  await page.focus('#menuBtn');
+  await page.keyboard.press('ArrowDown');
+  if (await page.evaluate(() => document.activeElement?.getAttribute('role') !== 'menuitem')) {
+    throw new Error('ArrowDown on #menuBtn must focus first menuitem');
+  }
+  await page.keyboard.press('Escape');
+  if (await page.evaluate(() => document.activeElement?.id !== 'menuBtn')) {
+    throw new Error('Escape in #appMenu must restore focus to #menuBtn');
+  }
+
+  // 2. Open #goalModal: background inert, initial focus on #goalModalTitle, Shift+Tab traps inside modal
+  await page.click('#menuBtn');
+  await page.click('[data-action="open-modal"][data-modal="goalModal"]');
+  const modalState = await page.evaluate(() => ({
+    headerInert: document.querySelector('header').inert,
+    mainInert: document.querySelector('main').inert,
+    activeId: document.activeElement?.id
+  }));
+  if (!modalState.headerInert || !modalState.mainInert) throw new Error('background must be inert while #goalModal is open');
+  if (modalState.activeId !== 'goalModalTitle') throw new Error(`expected focus on goalModalTitle, got ${modalState.activeId}`);
+  await page.keyboard.press('Shift+Tab');
+  if (await page.evaluate(() => !document.getElementById('goalModal').contains(document.activeElement))) {
+    throw new Error('Shift+Tab escaped #goalModal focus trap');
+  }
+
+  // 3. Dirty #goalModal blocks first Escape, closes on second Escape, clears inert and restores focus to #menuBtn
+  await page.click('#goalModal [data-action="calc-step"][data-key="weight"][data-dir="1"]');
+  await page.keyboard.press('Escape');
+  if (await page.evaluate(() => !document.getElementById('goalModal').classList.contains('open'))) {
+    throw new Error('dirty #goalModal must block first Escape');
+  }
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.getElementById('goalModal').classList.contains('open'));
+  const afterClose = await page.evaluate(() => ({
+    headerInert: document.querySelector('header').inert,
+    mainInert: document.querySelector('main').inert,
+    activeId: document.activeElement?.id
+  }));
+  if (afterClose.headerInert || afterClose.mainInert) throw new Error('inert must clear after closing #goalModal');
+  if (afterClose.activeId !== 'menuBtn') throw new Error(`expected focus restored to menuBtn, got ${afterClose.activeId}`);
+
+  // 4. Tablist ArrowRight switches tab with roving tabindex
+  await page.focus('#tab-today');
+  await page.keyboard.press('ArrowRight');
+  const tabState = await page.evaluate(() => ({
+    activeId: document.activeElement?.id,
+    todayIdx: document.getElementById('tab-today').getAttribute('tabindex'),
+    histIdx: document.getElementById('tab-history').getAttribute('tabindex')
+  }));
+  if (tabState.activeId !== 'tab-history' || tabState.todayIdx !== '-1' || tabState.histIdx !== '0') {
+    throw new Error(`roving tabindex failed: ${JSON.stringify(tabState)}`);
+  }
+
+  // 5. #apiModal password eye toggle & #dataModal sr-only #importFile
+  await page.click('#menuBtn');
+  await page.click('[data-action="open-modal"][data-modal="apiModal"]');
+  await page.click('#apiKeyEyeBtn');
+  if (await page.evaluate(() => document.getElementById('apiKeyInput').type !== 'text')) {
+    throw new Error('#apiKeyEyeBtn must toggle password visibility');
+  }
+  await page.keyboard.press('Escape');
+  await page.click('#menuBtn');
+  await page.click('[data-action="open-modal"][data-modal="dataModal"]');
+  if (await page.evaluate(() => document.getElementById('importFile').classList.contains('hidden'))) {
+    throw new Error('#importFile must use sr-only, not hidden');
+  }
+  await page.keyboard.press('Escape');
+
+  // 6. Weight form invalid input sets aria-invalid + shows inline error + focuses field
+  await page.fill('#dailyWeightInput', '999');
+  await page.click('#weightForm button[type="submit"]');
+  const errState = await page.evaluate(() => ({
+    invalid: document.getElementById('dailyWeightInput').getAttribute('aria-invalid'),
+    errVisible: !document.getElementById('weightError').classList.contains('hidden'),
+    activeId: document.activeElement?.id
+  }));
+  if (errState.invalid !== 'true' || !errState.errVisible || errState.activeId !== 'dailyWeightInput') {
+    throw new Error(`weight validation a11y failed: ${JSON.stringify(errState)}`);
+  }
+  return page;
+});
+
 const browser = await chromium.launch();
 let failed = 0;
 for (const t of tests) {

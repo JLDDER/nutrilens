@@ -547,7 +547,22 @@ const I18N = {
     shortF: '脂肪',
     slightlyOver: '略超 {n} kcal',
     customModelLabel: '自訂模型名稱',
-    logSectionLabel: '餐點紀錄與每日歷史'
+    logSectionLabel: '餐點紀錄與每日歷史',
+    appTitleSub: '飲食紀錄',
+    skipToMain: '跳至主要內容',
+    mealNoteLabel: '餐點備註',
+    portionPctLabel: '整份吃了多少百分比',
+    weightRangeLabel: '體重圖表範圍',
+    removePhoto: '移除照片',
+    foodNameLabel: '食材名稱',
+    stepInc: '增加 {name}',
+    stepDec: '減少 {name}',
+    photoZoomIn: '放大照片',
+    photoZoomOut: '縮小照片',
+    showKey: '顯示金鑰',
+    hideKey: '隱藏金鑰',
+    unsavedCloseHint: '尚有未儲存的修改，再按一次即可捨棄並關閉',
+    btnDiscard: '捨棄修改'
   },
   en: {
     appTitle: 'NutriLens AI Meal Tracker',
@@ -1087,7 +1102,22 @@ const I18N = {
     shortF: 'Fat',
     slightlyOver: '{n} kcal over (within range)',
     customModelLabel: 'Custom model name',
-    logSectionLabel: 'Meal log and daily history'
+    logSectionLabel: 'Meal log and daily history',
+    appTitleSub: 'Meal Tracker',
+    skipToMain: 'Skip to main content',
+    mealNoteLabel: 'Meal note',
+    portionPctLabel: 'Portion percentage',
+    weightRangeLabel: 'Weight chart range',
+    removePhoto: 'Remove photo',
+    foodNameLabel: 'Food name',
+    stepInc: 'Increase {name}',
+    stepDec: 'Decrease {name}',
+    photoZoomIn: 'Zoom in',
+    photoZoomOut: 'Zoom out',
+    showKey: 'Show key',
+    hideKey: 'Hide key',
+    unsavedCloseHint: 'Unsaved changes — press again to discard and close',
+    btnDiscard: 'Discard'
   }
 };
 
