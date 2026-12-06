@@ -109,6 +109,15 @@ describe('the note (spec 3.1)', () => {
     assert.equal(one({ name: '滷排骨', method: 'plain' }, { note: '自煮滷排骨' }).src.oilG, 0);
     assert.equal(one({ name: '滷排骨', method: 'plain' }, { note: '在家滷排骨' }).src.oilG, 0);
   });
+  test('noteSegmentFor avoids cross-boundary prefix matches and prioritizes exact matches over longer partials', () => {
+    assert.equal(fn('noteSegmentFor')('炸雞', fn('parseNote')('氣炸雞塊'), 'meat'), null);
+    const fried = one({ name: '炸雞', method: 'deepfry_light', foodType: 'meat' }, { note: '在家 氣炸雞塊' });
+    assert.equal(fried.src.methodFromNote, false);
+    assert.ok(fried.src.oilG > 0);
+    assert.equal(fn('noteSegmentFor')('炸雞', fn('parseNote')('氣炸雞塊、炸雞'), 'meat')?.text, '炸雞');
+    assert.equal(fn('noteSegmentFor')('烤雞', fn('parseNote')('烤雞胸、烤雞'), 'meat')?.text, '烤雞');
+    assert.equal(fn('noteSegmentFor')('煎蛋', fn('parseNote')('乾煎蛋、煎蛋'), 'meat')?.text, '煎蛋');
+  });
 });
 
 describe('context (spec 3.1-4)', () => {

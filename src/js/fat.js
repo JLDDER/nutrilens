@@ -228,7 +228,7 @@ function lcsLen(a, b) {
   }
   return best;
 }
-/** The note segment that talks about this item, or null: exact match, full-segment containment (≥ 2 chars),
+/** The note segment that talks about this item, or null: exact match (text/core), forward text containment (≥ 2 chars),
  *  core containment (≥ 2 chars), generic veg word, or ≥ 2 shared characters. Pure. */
 const GENERIC_VEG = /^(青菜|蔬菜|菜|燙菜|時蔬|葉菜)$/;
 function noteSegmentFor(name, parsed, foodType = '') {
@@ -237,9 +237,13 @@ function noteSegmentFor(name, parsed, foodType = '') {
   for (const s of parsed.segments) {
     if (!s.core) continue;
     const generic = foodType === 'veg' && GENERIC_VEG.test(s.core) ? 50 : 0;
-    const full = s.text.length >= 2 && (n.includes(s.text) || (n.length >= 2 && s.text.includes(n)));
-    const core = s.core === n || (s.core.length >= 2 && (n.includes(s.core) || (n.length >= 2 && s.core.includes(n))));
-    const sc = core || full ? 100 + Math.max(s.core.length, full ? s.text.length : 0) : Math.max(generic, lcsLen(n, s.core));
+    const label = s.text.replace(/[（(].*?[）)]/g, '').trim();
+    const forward = label.length >= 2 && n.includes(label);
+    const coreContain = s.core.length >= 2 && (n.includes(s.core) || (n.length >= 2 && s.core.includes(n)));
+    const sc = s.text === n || label === n ? 300 + n.length
+      : s.core === n ? 200 + n.length
+        : forward || coreContain ? 100 + Math.max(coreContain ? s.core.length : 0, forward ? label.length : 0)
+          : Math.max(generic, lcsLen(n, s.core));
     if (sc >= 2 && sc > score) { best = s; score = sc; }
   }
   return best;
