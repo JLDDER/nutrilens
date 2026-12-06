@@ -484,5 +484,84 @@ describe('photos.js robustness', () => {
     app.get('modal').close();
     assert.equal(sharePreviewEl.alt, '', 'closing shareModal must clear preview alt');
   });
+
+  test('renderMealShare measures item kcal at 700 bold and right-aligns flush with pad + inner', async () => {
+    const canvases = [];
+    const mkCtx = () => {
+      const measures = [];
+      const draws = [];
+      return {
+        font: '',
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        measures,
+        draws,
+        scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, arcTo() {}, arc() {}, closePath() {},
+        fill() {}, stroke() {}, save() {}, clip() {}, drawImage() {}, restore() {},
+        measureText(text) {
+          const bold = /\b700\b/.test(this.font);
+          const width = String(text).length * (bold ? 16 : 12);
+          measures.push({ text, font: this.font, width });
+          return { width };
+        },
+        fillText(text, x, y) {
+          draws.push({ text, x, y, font: this.font, textAlign: this.textAlign });
+        }
+      };
+    };
+    const makeCanvas = () => {
+      const ctx = mkCtx();
+      const c = { width: 0, height: 0, ctx, getContext: () => ctx };
+      canvases.push(c);
+      return c;
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, body: { style: {} },
+      documentElement: { classList: { add() {}, remove() {}, contains: () => false, toggle() {} }, lang: 'zh-Hant' },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+      createElement: tag => (tag === 'canvas' ? makeCanvas() : { style: {}, append() {}, addEventListener() {} }),
+      fonts: { load: async () => [] },
+      hidden: false, title: ''
+    };
+    const app = loadApp({ globals: { document: doc, window: { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {} } } });
+    const SHARE = app.get('SHARE');
+    const rightEdge = SHARE.w - SHARE.pad;
+
+    const meal = {
+      id: 'm-align', date: '2026-10-15', time: '08:20', name: '全麥酪梨吐司',
+      cal: 280, p: 12, c: 34, f: 10, photoId: '',
+      items: [
+        { name: '厚切全麥吐司', weight: 65, cal: 166 },
+        { name: '無糖鮮奶拿鐵', weight: 240, cal: 114 }
+      ]
+    };
+    await app.get('renderMealShare')(meal);
+
+    // paintCanvas creates [measureCanvas, finalCanvas]; verify final draw pass
+    const finalCtx = canvases.at(-1).ctx;
+    for (const kcalText of ['166 kcal', '114 kcal']) {
+      const mCalls = finalCtx.measures.filter(m => m.text === kcalText);
+      assert.ok(mCalls.length > 0, `expected measureText("${kcalText}") to be called`);
+      for (const m of mCalls) {
+        assert.match(m.font, /\b700\b/, `measureText("${kcalText}") must run with 700 bold font, got "${m.font}"`);
+      }
+      const dCall = finalCtx.draws.find(d => d.text === kcalText);
+      assert.ok(dCall, `expected fillText("${kcalText}") to be called`);
+      assert.match(dCall.font, /\b700\b/, `fillText("${kcalText}") must paint with 700 bold font, got "${dCall.font}"`);
+      const boldW = kcalText.length * 16;
+      const paintedRight = dCall.textAlign === 'right' ? dCall.x : dCall.x + boldW;
+      assert.equal(paintedRight, rightEdge, `"${kcalText}" right edge must align flush with pad + inner (${rightEdge})`);
+    }
+    const labelDraw = finalCtx.draws.find(d => d.text.startsWith('厚切全麥吐司'));
+    assert.ok(labelDraw, 'expected left item label to be drawn');
+    assert.match(labelDraw.font, /\b400\b/, `item label must paint with 400 regular font, got "${labelDraw.font}"`);
+    assert.equal(labelDraw.textAlign, 'left', 'item label must paint with left alignment');
+    assert.equal(labelDraw.x, SHARE.pad, 'item label must start at SHARE.pad');
+    assert.equal(finalCtx.textAlign, 'left', 'ctx.textAlign must be restored to left after item loop');
+  });
 });
+
 

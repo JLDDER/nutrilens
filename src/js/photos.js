@@ -498,10 +498,13 @@ async function renderMealShare(meal) {
       y += 12;
       for (const it of shown) {
         y += 56;
-        setFont(ctx, 32, 400);
-        const kcal = `${fmtNum(Math.round(it.cal))} kcal`, kw = ctx.measureText(kcal).width;
-        ctx.fillStyle = SHARE.ink; ctx.fillText(wrapLines(ctx, `${it.name}  ${fmtNum(Math.round(it.weight))} g`, inner - kw - 32, 1)[0], pad, y);
-        setFont(ctx, 32, 700); ctx.fillStyle = SHARE.green; ctx.fillText(kcal, pad + inner - kw, y);
+        const kcal = `${fmtNum(Math.round(it.cal))} kcal`;
+        setFont(ctx, 32, 700);
+        const kw = ctx.measureText(kcal).width;
+        setFont(ctx, 32, 400); ctx.fillStyle = SHARE.ink;
+        ctx.fillText(wrapLines(ctx, `${it.name}  ${fmtNum(Math.round(it.weight))} g`, inner - kw - 32, 1)[0], pad, y);
+        setFont(ctx, 32, 700); ctx.fillStyle = SHARE.green; ctx.textAlign = 'right';
+        ctx.fillText(kcal, pad + inner, y); ctx.textAlign = 'left';
       }
       if (meal.items.length > shown.length) {
         y += 50; drawRun(ctx, pad, y, [[t('shareMoreItems', { n: meal.items.length - shown.length }), 28, 400, SHARE.muted]]);
