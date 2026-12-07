@@ -8,6 +8,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { loadApp, plain } from './load.mjs';
 
@@ -4673,4 +4674,437 @@ describe('Phase 3 Review Fixes — C1, I1-I4 & M6-M9', () => {
     assert.equal(els.resDiagRow.classList.contains('hidden'), false, 'real scan with meta & perfLog must show #resDiagRow');
   });
 });
+
+describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => {
+  test('4A ai.transcribeMealAudio: strips codec MIME, omits temperature on Gemini 4/3.8, filters !p.thought, isolated on Claude', async () => {
+    assert.deepEqual(plain(fn('CONFIG').voice), { maxSeconds: 30, maxBytes: 2 * 1024 * 1024, timeoutMs: 30_000 });
+    assert.equal(fn('normalizeAudioMime')('audio/webm;codecs=opus'), 'audio/webm');
+    assert.equal(fn('normalizeAudioMime')('audio/mp4;codecs=mp4a.40.2'), 'audio/mp4');
+    assert.equal(fn('normalizeAudioMime')('audio/ogg; codecs=opus'), 'audio/ogg');
+    assert.equal(fn('normalizeAudioMime')(''), 'audio/webm');
+
+    // Paid key cached -> routes to fast Gemini 4 (gemini-4-hydrogen) with low thinking, NO temperature, NO tools, NO mediaResolution
+    const calls = [];
+    const paidApp = loadApp({
+      storage: { nutrilens_apikey_v1: 'KEY-VOICE-PAID', nutrilens_apimodel_v1: 'auto' },
+      fetch: async (url, init) => {
+        calls.push({ url, body: JSON.parse(init.body) });
+        return {
+          ok: true, status: 200, headers: new Headers({ 'x-gemini-service-tier': 'paid' }),
+          json: async () => ({
+            candidates: [{
+              content: {
+                parts: [
+                  { thought: true, text: '{"transcript":"WRONG THOUGHT"}' },
+                  { text: '{"transcript":"  雞腿便當  半碗飯去皮  "}' }
+                ]
+              }
+            }]
+          })
+        };
+      }
+    });
+    paidApp.get('keyTierCache').set('KEY-VOICE-PAID', { tier: 'paid', freeFlash: 'gemini-3.8-flash' });
+    const text = await paidApp.get('ai').transcribeMealAudio('AAAA==', 'audio/webm;codecs=opus', new AbortController().signal);
+    assert.equal(text, '雞腿便當 半碗飯去皮');
+    assert.equal(calls.length, 1, 'single lightweight request only');
+    assert.match(calls[0].url, /gemini-4-hydrogen:generateContent/);
+    const reqBody = calls[0].body;
+    assert.equal('tools' in reqBody, false, 'must NOT send google_search tool');
+    assert.equal('temperature' in reqBody.generationConfig, false, 'must omit temperature on Gemini 4');
+    assert.deepEqual(reqBody.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+    const audioPart = reqBody.contents[0].parts.find(p => p.inline_data);
+    assert.deepEqual(audioPart, { inline_data: { mime_type: 'audio/webm', data: 'AAAA==' } });
+    assert.equal('mediaResolution' in audioPart, false, 'must NOT attach mediaResolution to audio');
+
+    // Empty transcript throws friendly error
+    paidApp.setFetch(async () => ({
+      ok: true, status: 200, headers: new Headers(),
+      json: async () => ({ candidates: [{ content: { parts: [{ text: '{"transcript":"   "}' }] } }] })
+    }));
+    await assert.rejects(
+      paidApp.get('ai').transcribeMealAudio('BBBB', 'audio/mp4;codecs=mp4a.40.2', new AbortController().signal),
+      /沒有辨識到|No meal/
+    );
+
+    // Claude build: ai.transcribeMealAudio is NOT exposed and direct call rejects without touching fetch
+    let claudeFetched = 0;
+    const claudeApp = loadApp({
+      globals: { NUTRILENS_PROVIDER: 'claude' },
+      fetch: async () => { claudeFetched++; throw new Error('must not fetch'); }
+    });
+    assert.equal(claudeApp.get('ai').transcribeMealAudio, undefined, 'ai.transcribeMealAudio must not be exposed on Claude');
+    await assert.rejects(claudeApp.get('transcribeMealAudio')('AAAA', 'audio/webm'), /不支援|not supported/);
+    assert.equal(claudeFetched, 0);
+  });
+
+  test('4A voiceSupport, MediaRecorder lifecycle, track hygiene on stop/error/pagehide, and SpeechRecognition fallback', async () => {
+    // 1. Feature detection: standard vs Claude
+    const FakeMR = class {
+      static isTypeSupported(m) { return m === 'audio/webm;codecs=opus'; }
+      constructor(stream, opts) { this.stream = stream; this.mimeType = opts?.mimeType || ''; this.state = 'inactive'; }
+      start() { this.state = 'recording'; }
+      stop() { this.state = 'inactive'; this.onstop?.(); }
+    };
+    const stdMedia = loadApp({
+      globals: { MediaRecorder: FakeMR, navigator: { userAgent: 'node', mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } } }
+    });
+    assert.equal(stdMedia.get('voiceSupport')(), 'gemini-audio');
+    assert.equal(stdMedia.get('pickAudioMimeType')(), 'audio/webm;codecs=opus');
+
+    const claudeNoSpeech = loadApp({
+      globals: {
+        NUTRILENS_PROVIDER: 'claude',
+        MediaRecorder: FakeMR,
+        navigator: { userAgent: 'node', mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } }
+      }
+    });
+    assert.equal(claudeNoSpeech.get('voiceSupport')(), 'none', 'Claude without SpeechRecognition must return none');
+
+    class FakeSpeech {
+      start() { this.started = true; }
+      stop() { this.stopped = true; this.onend?.(); }
+      abort() { this.aborted = true; this.onend?.(); }
+    }
+    const claudeSpeech = loadApp({
+      globals: {
+        NUTRILENS_PROVIDER: 'claude', MediaRecorder: FakeMR, SpeechRecognition: FakeSpeech,
+        navigator: { userAgent: 'node', mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } }
+      }
+    });
+    assert.equal(claudeSpeech.get('voiceSupport')(), 'speech', 'Claude with SpeechRecognition uses speech fallback');
+
+    // 2. Full MediaRecorder recording + stop + track cleanup + note append with '；' separator
+    const { app: a, body, mkEl } = makePhase1Dom();
+    const noteEl = mkEl('input', { id: 'mealNoteInput' });
+    noteEl.value = '原本備註';
+    let focused = false;
+    noteEl.focus = () => { focused = true; };
+    const voiceBtn = mkEl('button', { id: 'voiceNoteBtn' });
+    const voiceIcon = mkEl('svg', { id: 'voiceNoteIcon' });
+    const voiceText = mkEl('span', { id: 'voiceNoteText' });
+    voiceBtn.append(voiceIcon, voiceText);
+    body.append(noteEl, voiceBtn);
+
+    let activeRec = null, stoppedTracks = 0, apiModalOpened = 0, getUserMediaCalls = 0;
+    const toasts = [];
+    const makeStream = () => ({ getTracks: () => [{ stop() { stoppedTracks++; } }, { stop() { stoppedTracks++; } }] });
+    class TrackedRecorder {
+      static isTypeSupported(m) { return m === 'audio/mp4'; }
+      constructor(stream, opts) { this.stream = stream; this.mimeType = opts?.mimeType || 'audio/mp4'; this.state = 'inactive'; activeRec = this; }
+      start() { this.state = 'recording'; }
+      stop() {
+        if (this.state === 'inactive') return;
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['hello-audio'], { type: this.mimeType }) });
+        this.onstop?.();
+      }
+    }
+    a.ctx.MediaRecorder = TrackedRecorder;
+    a.ctx.navigator = { userAgent: 'node', onLine: true, mediaDevices: { getUserMedia: async () => { getUserMediaCalls++; return makeStream(); } } };
+    a.run(`toast = (m, type) => { globalThis.__toasts.push({ m, type }); };
+      MODAL_OPENERS.apiModal = () => { globalThis.__apiOpened++; };`);
+    a.ctx.__toasts = toasts;
+    a.ctx.__apiOpened = 0;
+
+    // Missing API key: must NOT open mic, must toast + open apiModal
+    await a.get('startGeminiVoice')();
+    assert.equal(getUserMediaCalls, 0, 'must not request mic without API key');
+    assert.equal(a.ctx.__apiOpened, 1, 'must open apiModal when key missing');
+    assert.ok(toasts.some(x => x.type === 'error'));
+
+    // With API key: start recording -> stop -> tracks stopped -> note appended with '；'
+    a.get('store').setStr('nutrilens_apikey_v1', 'VOICE-KEY-123');
+    const seenArgs = [];
+    a.get('ai').transcribeMealAudio = async (b64, mime) => { seenArgs.push({ b64, mime }); return '全家烤地瓜 150g'; };
+    await a.get('startGeminiVoice')();
+    assert.equal(a.get('state').voice.status, 'recording');
+    assert.equal(voiceBtn.getAttribute('aria-pressed'), 'true');
+    a.get('toggleVoiceInput')();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(stoppedTracks, 2, 'all mic tracks must be stopped on normal stop');
+    assert.equal(seenArgs.length, 1);
+    assert.equal(seenArgs[0].mime, 'audio/mp4');
+    assert.equal(noteEl.value, '原本備註；全家烤地瓜 150g', 'must preserve existing note separated by ；');
+    assert.equal(focused, true);
+    assert.equal(a.get('state').voice.status, 'idle');
+
+    // Oversize guard (> CONFIG.voice.maxBytes): auto-stops, releases tracks, toasts voiceTooLarge, never calls AI
+    stoppedTracks = 0;
+    toasts.length = 0;
+    await a.get('startGeminiVoice')();
+    activeRec.ondataavailable?.({ data: new Blob([new Uint8Array(2 * 1024 * 1024 + 16)], { type: 'audio/mp4' }) });
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(stoppedTracks, 2, 'all mic tracks must be stopped when maxBytes triggers auto-stop');
+    assert.equal(seenArgs.length, 1, 'must NOT call transcribeMealAudio when audio exceeds maxBytes');
+    assert.match(toasts[0]?.m || '', /上限|limit/);
+    assert.equal(a.get('state').voice.status, 'idle');
+
+    // Error & pagehide cleanup: tracks ALWAYS stopped
+    stoppedTracks = 0;
+    await a.get('startGeminiVoice')();
+    assert.equal(a.get('state').voice.status, 'recording');
+    activeRec.onerror?.();
+    assert.equal(stoppedTracks, 2, 'all mic tracks must be stopped on MediaRecorder error');
+    assert.equal(a.get('state').voice.status, 'idle');
+
+    stoppedTracks = 0;
+    await a.get('startGeminiVoice')();
+    a.get('cancelVoiceRecording')();
+    assert.equal(stoppedTracks, 2, 'all mic tracks must be stopped on pagehide/cancel');
+    assert.equal(a.get('state').voice.status, 'idle');
+
+    // Permission denied shows voiceDenied toast
+    a.ctx.navigator = {
+      userAgent: 'node', onLine: true,
+      mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error('denied'), { name: 'NotAllowedError' }); } }
+    };
+    toasts.length = 0;
+    await a.get('startGeminiVoice')();
+    assert.match(toasts[0]?.m || '', /麥克風|Microphone/);
+
+    // SpeechRecognition fallback appends recognized text
+    let speechInst = null;
+    a.ctx.MediaRecorder = undefined;
+    a.ctx.SpeechRecognition = class {
+      constructor() { speechInst = this; }
+      start() {}
+      stop() { this.onend?.(); }
+      abort() { this.onend?.(); }
+    };
+    noteEl.value = '';
+    a.get('toggleVoiceInput')();
+    assert.equal(speechInst.lang, 'zh-TW');
+    assert.equal(speechInst.interimResults, false);
+    speechInst.onresult({ results: [[{ transcript: '無糖豆漿配茶葉蛋' }]] });
+    speechInst.onend();
+    assert.equal(noteEl.value, '無糖豆漿配茶葉蛋');
+    assert.equal(a.get('state').voice.status, 'idle');
+  });
+
+  test('4B offline capture queue: persists queued + full photos before clear, survives reload, flushes on online with exact slots', async () => {
+    const mkCls = (init = []) => {
+      const s = new Set(init);
+      return {
+        add: (...k) => k.forEach(x => s.add(x)),
+        remove: (...k) => k.forEach(x => s.delete(x)),
+        toggle: (k, f) => (f === undefined ? (s.has(k) ? (s.delete(k), false) : (s.add(k), true)) : (f ? (s.add(k), true) : (s.delete(k), false))),
+        replace: (a, b) => { s.delete(a); s.add(b); },
+        contains: k => s.has(k)
+      };
+    };
+    const mkEl = () => ({
+      value: '', checked: false, src: '', alt: '', textContent: '', innerHTML: '', className: '',
+      classList: mkCls(), removeAttribute() {}, setAttribute() {}, focus() {}, querySelector: () => null, querySelectorAll: () => []
+    });
+    const els = {
+      '#mealNoteInput': mkEl(), '#hasNutritionLabel': mkEl(), '#mealTimeInput': mkEl(), '#selectedDate': mkEl(),
+      '#jobsPanel': mkEl(), '#offlineBadge': mkEl(), '#labelHintRow': mkEl(), '#refRow': mkEl(),
+      '#preview0': mkEl(), '#preview1': mkEl(), '#preview2': mkEl(),
+      '#placeholder0': mkEl(), '#placeholder1': mkEl(), '#placeholder2': mkEl(),
+      '#clearBtn0': mkEl(), '#clearBtn1': mkEl(), '#clearBtn2': mkEl(),
+      '[data-slot="0"]': mkEl(), '[data-slot="1"]': mkEl(), '[data-slot="2"]': mkEl()
+    };
+    els['#selectedDate'].value = '2026-12-07';
+    els['#mealTimeInput'].value = '12:30';
+    els['#mealNoteInput'].value = '離線拍的便當';
+    els['#hasNutritionLabel'].checked = true;
+    const winListeners = new Map();
+    const fakeWin = {
+      addEventListener(ev, fn) { if (!winListeners.has(ev)) winListeners.set(ev, []); winListeners.get(ev).push(fn); },
+      removeEventListener() {}
+    };
+    const swRegs = [];
+    const fakeNav = { userAgent: 'node', onLine: false, serviceWorker: { register: async url => { swRegs.push(url); } } };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [],
+      getElementById: id => els['#' + id] || null, createElement: mkEl, hidden: false, title: ''
+    };
+    const a = loadApp({
+      storage: { nutrilens_apikey_v1: 'OFFLINE-KEY-1' },
+      globals: { document: doc, window: fakeWin, navigator: fakeNav, location: { protocol: 'https:', hostname: 'example.com' } }
+    });
+    a.get('registerServiceWorker')();
+    assert.deepEqual(swRegs, ['./sw.js'], 'standard HTTPS build must register ./sw.js');
+
+    // Claude build must never register SW
+    const claudeSwRegs = [];
+    const claudeSwApp = loadApp({
+      globals: {
+        NUTRILENS_PROVIDER: 'claude',
+        location: { protocol: 'https:', hostname: 'claude.ai' },
+        navigator: { userAgent: 'node', onLine: false, serviceWorker: { register: async url => { claudeSwRegs.push(url); } } }
+      }
+    });
+    claudeSwApp.get('registerServiceWorker')();
+    assert.deepEqual(claudeSwRegs, [], 'Claude build must NEVER register Service Worker');
+
+    const order = [], idb = new Map(), flushed = [], toasts = [];
+    a.ctx.__order = order; a.ctx.__idb = idb; a.ctx.__flushed = flushed; a.ctx.__toasts = toasts;
+    a.run(`
+      toast = (m, type) => { globalThis.__toasts.push({ m, type }); };
+      registerPhotoHooks({
+        async saveForJob(job, imgs) {
+          globalThis.__order.push('save:' + ($('#mealNoteInput').value ? 'before-clear' : 'after-clear'));
+          globalThis.__idb.set(job.id, [...imgs]);
+        },
+        async getForJob(id) { return globalThis.__idb.get(id) || []; }
+      });
+      runJob = async job => {
+        job.status = 'done';
+        globalThis.__flushed.push({ id: job.id, slots: [...(job.slots || [])], hasLabel: job.hasNutritionLabel, images: [...job.images], note: job.note });
+      };
+    `);
+    a.get('bindEvents')();
+    a.get('renderOfflineBadge')();
+    assert.equal(els['#offlineBadge'].classList.contains('hidden'), false, '#offlineBadge must be visible while offline');
+
+    // Populate slots 0 and 2 (skipping slot 1) + submit offline
+    a.run(`state.images = ['data:image/jpeg;base64,TOP', null, 'data:image/jpeg;base64,LBL1280'];
+      state.keptImages = ['data:image/jpeg;base64,TOP', null, 'data:image/jpeg;base64,LBL1024'];
+      state.thumbs = ['data:image/jpeg;base64,TH', null, null];
+      state.imageInfo = [{ w: 1024, h: 768 }, null, { w: 1280, h: 960 }];`);
+    await a.get('submitAnalysis')();
+
+    assert.deepEqual(order, ['save:before-clear'], 'photoHooks.saveForJob must complete BEFORE clearing capture form');
+    assert.equal(els['#mealNoteInput'].value, '', 'capture form must be cleared after offline save');
+    assert.equal(flushed.length, 0, 'must NOT call runJob while offline');
+    assert.equal(a.get('state').jobs.length, 1);
+    const queued = plain(a.get('state').jobs[0]);
+    assert.equal(queued.status, 'queued');
+    assert.deepEqual(queued.slots, [0, 2]);
+    assert.equal(queued.angleCount, 2);
+    assert.equal(queued.hasNutritionLabel, true);
+    assert.deepEqual(plain(idb.get(queued.id)), ['data:image/jpeg;base64,TOP', 'data:image/jpeg;base64,LBL1280']);
+    assert.match(els['#jobsPanel'].innerHTML, /等待連線/);
+    assert.match(els['#jobsPanel'].innerHTML, /data-action="job-retry"/);
+    assert.match(els['#jobsPanel'].innerHTML, /data-action="job-dismiss"/);
+
+    // persistJobs never evicts queued jobs even when maxStored is exceeded by finished jobs
+    a.run(`for (let i = 0; i < 6; i++) state.jobs.push({ id: 'done-' + i, status: 'done', images: [], date: '2026-12-07', time: '10:00', result: { name: 'x', items: [] } });
+      persistJobs();`);
+    assert.ok(plain(a.get('state').jobs).some(j => j.id === queued.id && j.status === 'queued'), 'queued job must never be evicted by maxStored');
+
+    // Clicking "Analyze now" while still offline keeps job queued
+    toasts.length = 0;
+    await a.get('retryJob')(queued.id);
+    assert.equal(a.get('state').jobs.find(j => j.id === queued.id).status, 'queued');
+    assert.match(toasts[0]?.m || '', /離線|offline/i);
+
+    // Reload simulation: restoreJobs must keep 'queued' intact (NOT convert to 'interrupted')
+    a.get('restoreJobs')();
+    const restored = plain(a.get('state').jobs.find(j => j.id === queued.id));
+    assert.equal(restored.status, 'queued', 'queued job must survive reload without becoming interrupted');
+    assert.deepEqual(restored.images, [], 'localStorage copy strips full Base64 images');
+    assert.equal(restored.thumb, 'data:image/jpeg;base64,TH');
+
+    // Back online -> 'online' event updates badge and auto-flushes with full IDB photos & exact slots!
+    fakeNav.onLine = true;
+    for (const h of winListeners.get('online') || []) h();
+    await new Promise(r => setTimeout(r, 25));
+    assert.equal(els['#offlineBadge'].classList.contains('hidden'), true, '#offlineBadge must hide when back online');
+    assert.equal(flushed.length, 1);
+    assert.deepEqual(plain(flushed[0].slots), [0, 2]);
+    assert.equal(flushed[0].hasLabel, true);
+    assert.deepEqual(plain(flushed[0].images), ['data:image/jpeg;base64,TOP', 'data:image/jpeg;base64,LBL1280']);
+    assert.equal(flushed[0].note, '離線拍的便當');
+  });
+
+  test('4B src/sw.js: network-first HTML with offline fallback, SWR static assets, ignores POST/cross-origin/sw.js, cleans old caches', async () => {
+    const swPath = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'sw.js');
+    const swSrc = fs.readFileSync(swPath, 'utf8');
+    const handlers = {};
+    const cacheBuckets = new Map();
+    const makeCache = name => {
+      if (!cacheBuckets.has(name)) cacheBuckets.set(name, new Map());
+      const map = cacheBuckets.get(name);
+      const norm = req => new URL(typeof req === 'string' ? req : req.url, 'https://example.com/nutrilens/').href;
+      return {
+        async add(url) {
+          if (url.includes('apple-touch-icon')) throw new Error('missing optional icon');
+          map.set(norm(url), { ok: true, type: 'basic', body: `precached:${url}`, clone() { return { ...this }; } });
+        },
+        async put(req, res) { map.set(norm(req), res); },
+        async match(req) { return map.get(norm(req)); }
+      };
+    };
+    cacheBuckets.set('nutrilens-v15-old', new Map());
+    cacheBuckets.set('other-app-v1', new Map());
+    let skipped = false, claimed = false, netOnline = true;
+    const netCalls = [];
+    const selfObj = {
+      location: new URL('https://example.com/nutrilens/sw.js'),
+      addEventListener: (ev, fn) => { handlers[ev] = fn; },
+      skipWaiting: async () => { skipped = true; },
+      clients: { claim: async () => { claimed = true; } }
+    };
+    const sandbox = {
+      self: selfObj, URL, Response,
+      caches: {
+        open: async name => makeCache(name),
+        keys: async () => [...cacheBuckets.keys()],
+        delete: async name => cacheBuckets.delete(name)
+      },
+      fetch: async req => {
+        const url = typeof req === 'string' ? req : req.url;
+        netCalls.push(url);
+        if (!netOnline) throw new TypeError('Failed to fetch');
+        return { ok: true, type: 'basic', body: `fresh:${url}`, clone() { return { ...this }; } };
+      }
+    };
+    vm.runInNewContext(swSrc, sandbox, { filename: 'sw.js' });
+
+    // install: precaches gracefully even when one asset fails, calls skipWaiting
+    let waitP = null;
+    handlers.install({ waitUntil: p => { waitP = p; } });
+    await waitP;
+    assert.equal(skipped, true);
+    assert.ok(cacheBuckets.get('nutrilens-v16-1').has('https://example.com/nutrilens/index.html'));
+
+    // activate: removes old nutrilens-* caches only, preserves unrelated caches, calls clients.claim
+    handlers.activate({ waitUntil: p => { waitP = p; } });
+    await waitP;
+    assert.equal(claimed, true);
+    assert.equal(cacheBuckets.has('nutrilens-v15-old'), false);
+    assert.equal(cacheBuckets.has('nutrilens-v16-1'), true);
+    assert.equal(cacheBuckets.has('other-app-v1'), true);
+
+    const dispatchFetch = req => {
+      let responded = null;
+      const waits = [];
+      handlers.fetch({ request: req, respondWith: p => { responded = p; }, waitUntil: p => { waits.push(p); } });
+      return { responded, waits };
+    };
+
+    // Pass-through: POST, cross-origin Gemini API, cross-origin Fonts, and sw.js itself
+    assert.equal(dispatchFetch({ method: 'POST', url: 'https://example.com/nutrilens/index.html', mode: 'cors' }).responded, null);
+    assert.equal(dispatchFetch({ method: 'GET', url: 'https://generativelanguage.googleapis.com/v1beta/models', mode: 'cors' }).responded, null);
+    assert.equal(dispatchFetch({ method: 'GET', url: 'https://fonts.googleapis.com/css2?family=LXGW', mode: 'cors' }).responded, null);
+    assert.equal(dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/sw.js', mode: 'same-origin' }).responded, null);
+
+    // Navigation online: network-first returns fresh HTML and updates cache
+    const navOnline = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/?tab=history', mode: 'navigate' });
+    assert.ok(navOnline.responded);
+    const freshHtml = await navOnline.responded;
+    assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?tab=history');
+
+    // Navigation offline with unseen query string: falls back to cached ./index.html
+    netOnline = false;
+    const navOffline = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/?date=2026-12-01', mode: 'navigate' });
+    const cachedHtml = await navOffline.responded;
+    assert.equal(cachedHtml.body, 'fresh:https://example.com/nutrilens/?tab=history', 'offline navigation must fall back to latest cached index.html');
+
+    // Static asset: stale-while-revalidate returns cached immediately and refreshes in background when online
+    netOnline = true;
+    const assetEv = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/icons/icon.svg', mode: 'no-cors' });
+    const assetRes = await assetEv.responded;
+    assert.equal(assetRes.body, 'precached:./icons/icon.svg');
+    await Promise.all(assetEv.waits);
+    assert.equal(cacheBuckets.get('nutrilens-v16-1').get('https://example.com/nutrilens/icons/icon.svg').body,
+      'fresh:https://example.com/nutrilens/icons/icon.svg');
+  });
+});
+
 

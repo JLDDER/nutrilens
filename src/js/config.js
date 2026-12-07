@@ -117,6 +117,8 @@ const CONFIG = {
    *  reference or nutrition label) is sent at labelMaxDim so small print stays legible (1.5 g vs 15 g, 每份 vs 每 100 公克). */
   image: { maxDim: 1024, jpegQuality: 0.85, labelSlot: 2, labelMaxDim: 1280, labelJpegQuality: 0.85,
     labelMediaResolution: 'MEDIA_RESOLUTION_ULTRA_HIGH' },
+  /** Voice-to-Log audio recording guardrails (max duration, max recorded blob bytes, API timeout). */
+  voice: { maxSeconds: 30, maxBytes: 2 * 1024 * 1024, timeoutMs: 30_000 },
   /** Meal photos are kept in IndexedDB; by default those older than retentionDays are deleted at startup. */
   photos: { dbName: 'nutrilens_photos', retentionDays: 90, cloudPx: 512 },
   /** Share images: 1080 px wide; maxPixels keeps long day images under mobile canvas limits. */
@@ -286,7 +288,7 @@ const DAY_STATUS_CLASSES = {
  *   source 'text' = a description only, otherwise (angleCount 0) a favorite.
  * @typedef {{ id: string, name: string, cal: number, p: number, c: number, f: number, reasoning?: string, items?: FoodItem[] }} Favorite
  *   A meal template. Meals created from it carry `favId`, which drives the ★ and "apply to" options.
- * @typedef {'running'|'done'|'error'|'cancelled'|'interrupted'} JobStatus
+ * @typedef {'queued'|'running'|'done'|'error'|'cancelled'|'interrupted'} JobStatus
  * @typedef {{ id: string, date: string, time: string, note: string, images: string[], imageInfo: object[],
  *             refs?: string[], lang: string, status: JobStatus, startedAt: number, model?: string, error?: string|null,
  *             result?: object }} AnalysisJob
@@ -314,6 +316,11 @@ const fmtNum = n => NUM_FMT.format(Number(n));
 const prefersReducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 const scrollBehavior = () => (prefersReducedMotion() ? 'auto' : 'smooth');
 const pad2 = n => String(n).padStart(2, '0');
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+const formatVoiceTimer = ms => {
+  const sec = Math.max(0, Math.floor(num(ms) / 1000));
+  return `${Math.floor(sec / 60)}:${pad2(sec % 60)}`;
+};
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
 const fmtDate = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;

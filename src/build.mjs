@@ -10,6 +10,7 @@
 //   scripts.json ordered js/* list   dist/images/      key-guide screenshots
 //   css/app.css  plain CSS           dist/icons/       favicon and home-screen icon
 //   js/*.js      16 ordered scripts  dist/manifest.webmanifest  "Add to Home Screen" as an app
+//   sw.js        PWA service worker  dist/sw.js                 offline shell cache (standard build only)
 //   images/, icons/
 //
 // Steps:
@@ -24,14 +25,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** `node build.mjs --claude` builds the Claude artifact version into dist-claude/: Claude answers through the artifact
- *  runtime on the viewer's own account (window.NUTRILENS_PROVIDER = 'claude'); no key, no home-screen manifest. */
+ *  runtime on the viewer's own account (window.NUTRILENS_PROVIDER = 'claude'); no key, no home-screen manifest or SW. */
 const CLAUDE = process.argv.includes('--claude');
 const OUT_DIR = CLAUDE ? 'dist-claude' : 'dist';
 const TMP_IN = 'tailwind.in.css';
 const TMP_OUT = 'tailwind.out.css';
 const COPY_DIRS = ['images', 'icons'];
-/** Files served next to index.html as they are. */
-const COPY_FILES = ['manifest.webmanifest'];
+/** Files served next to index.html as they are (standard build only; never copied to dist-claude/). */
+const COPY_FILES = ['manifest.webmanifest', 'sw.js'];
 /** A standalone Tailwind binary in this folder takes precedence over npx. */
 const standalone = fs.readdirSync('.').find(f => /^tailwindcss(-[\w-]+)?(\.exe)?$/i.test(f) && fs.statSync(f).isFile());
 const fail = msg => { console.error(`\n✖ ${msg}\n`); process.exit(1); };
@@ -137,7 +138,7 @@ const kb = f => Math.round(fs.statSync(f).size / 1024);
 const extras = [...copiedDirs.map(d => `${d}/`), ...copiedFiles];
 console.log(`✔ Done -> ${OUT_DIR}/index.html (${kb(path.join(OUT_DIR, 'index.html'))} KB)${extras.length ? ` + ${extras.join(', ')}` : ''}`);
 if (CLAUDE) {
-  console.log('  Claude artifact build ready in dist-claude/index.html (no manifest or CSP).');
+  console.log('  Claude artifact build ready in dist-claude/index.html (no manifest, service worker, or CSP).');
 } else {
   console.log('  Upload the CONTENTS of the dist folder to GitHub. (把 dist 資料夾「裡面」的檔案上傳到 GitHub)');
 }

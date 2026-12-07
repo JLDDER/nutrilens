@@ -55,7 +55,7 @@ function applyLanguage(next) {
   lang = next === 'en' ? 'en' : 'zh';
   store.setStr(STORAGE_KEYS.lang, lang);
   applyI18n(); renderAll(); renderAnalysis(); renderCalc();
-  renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest();
+  renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest(); renderVoiceButton();
   if (modal.isOpen('apiModal')) { fillModelSelect([], modalModel()); renderTierStatus(); }
   if (!$('#onboarding').classList.contains('hidden')) {
     const step = $('#obBack').dataset.step;
@@ -104,10 +104,31 @@ const clearAllImages = () => UPLOAD_SLOTS.forEach((_, i) => clearImage(i));
  * cannot resume a request, so running jobs come back as "interrupted". */
 const findJob = id => state.jobs.find(j => j.id === id);
 
+function resetCaptureForm() {
+  $('#mealNoteInput').value = '';
+  const labelCb = $('#hasNutritionLabel');
+  if (labelCb) labelCb.checked = false;
+  clearAllImages();
+  mealTime.reset();
+}
+
+async function upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles) {
+  const { labelMaxDim } = CONFIG.image;
+  await Promise.all(activeSlots.map(async (slot, k) => {
+    const info = imageInfo[k], file = snapFiles[k];
+    const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
+    if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
+    const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
+    if (upgraded) { images[k] = upgraded.data; imageInfo[k] = { ...upgraded.info, slot }; }
+  }));
+}
+
 async function submitAnalysis() {
+  if (submitAnalysis.busy) return;
   const activeSlots = state.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
   const note = $('#mealNoteInput').value.trim();
-  if (db.apiKey() && activeSlots.length === 0 && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
+  const apiKey = db.apiKey();
+  if (apiKey && activeSlots.length === 0 && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
   const hasNutritionLabel = Boolean(activeSlots.length && $('#hasNutritionLabel')?.checked);
   const snapImages = activeSlots.map(i => state.images[i]);
   const snapKept = activeSlots.map(i => state.keptImages[i]);
@@ -116,37 +137,40 @@ async function submitAnalysis() {
   const snapThumb = state.thumbs.find(Boolean) || '';
   const date = selectedDate(), time = mealTime.current();
   const refs = activeSlots.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [];
+  const queueOffline = !IS_CLAUDE && isOffline() && Boolean(apiKey);
 
-  $('#mealNoteInput').value = '';
-  const labelCb = $('#hasNutritionLabel');
-  if (labelCb) labelCb.checked = false;
-  clearAllImages(); mealTime.reset();
-
-  // If the user ticked "nutrition facts label" after choosing photos, re-downscale any 1024px slot up to labelMaxDim.
+  // If online, clear the form at once so the user can keep logging; if offline, wait until IDB photo save completes.
+  if (!queueOffline) resetCaptureForm();
   const images = [...snapImages];
   const imageInfo = activeSlots.map((slot, k) => (snapInfo[k] ? { ...snapInfo[k], slot } : null));
-  if (hasNutritionLabel) {
-    const { labelMaxDim } = CONFIG.image;
-    await Promise.all(activeSlots.map(async (slot, k) => {
-      const info = imageInfo[k], file = snapFiles[k];
-      const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
-      if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
-      const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
-      if (upgraded) { images[k] = upgraded.data; imageInfo[k] = { ...upgraded.info, slot }; }
-    }));
+  submitAnalysis.busy = queueOffline;
+  try {
+    if (hasNutritionLabel) await upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles);
+    /** @type {AnalysisJob} */
+    const job = {
+      id: uid().slice(0, 8), at: Date.now(), date, time, mealType: slotOf(time),
+      note, images, slots: activeSlots, thumb: snapThumb,
+      imageInfo: imageInfo.filter(Boolean), angleCount: images.length,
+      lang, mode: db.analysisMode(), status: queueOffline ? 'queued' : 'running',
+      startedAt: Date.now(), refs, hasNutritionLabel
+    };
+    const persistedImages = activeSlots
+      .map((slot, k) => ((hasNutritionLabel || slot === CONFIG.image.labelSlot) ? images[k] : (snapKept[k] || images[k])))
+      .filter(Boolean);
+    if (queueOffline) {
+      await photoHooks.saveForJob(job, persistedImages);
+      resetCaptureForm();
+      state.jobs.push(job);
+      persistJobs(); renderJobs(); toast(t('offlineQueued'));
+      return;
+    }
+    state.jobs.push(job);
+    photoHooks.saveForJob(job, persistedImages);
+    persistJobs(); renderJobs(); if (!IS_CLAUDE) toast(t('jobQueued'));   // the Claude build's card says it already
+    runJob(job);
+  } finally {
+    submitAnalysis.busy = false;
   }
-
-  /** @type {AnalysisJob} */
-  const job = { id: uid().slice(0, 8), at: Date.now(), date, time,
-    note, images, slots: activeSlots, thumb: snapThumb, imageInfo: imageInfo.filter(Boolean), lang, status: 'running',
-    startedAt: Date.now(), refs, hasNutritionLabel };   // references & label hint only apply with a photo
-  state.jobs.push(job);
-  const persistedImages = activeSlots
-    .map((slot, k) => ((hasNutritionLabel || slot === CONFIG.image.labelSlot) ? images[k] : (snapKept[k] || images[k])))
-    .filter(Boolean);
-  photoHooks.saveForJob(job, persistedImages);
-  persistJobs(); renderJobs(); if (!IS_CLAUDE) toast(t('jobQueued'));   // the Claude build's card says it already
-  runJob(job);
 }
 
 
@@ -211,20 +235,291 @@ const cancelJob = id => liveJobs.get(id)?.abort('USER');
 const retryingJobs = new Set();
 async function retryJob(id) {
   const job = findJob(id); if (!job || job.status === 'running' || retryingJobs.has(id)) return;
+  if (!IS_CLAUDE && isOffline() && job.status === 'queued') {
+    toast(t('stillOffline'), 'error');
+    return;
+  }
   retryingJobs.add(id);
   try {
-    if (!job.images?.length) {
+    const expectsPhotos = (job.angleCount || 0) > 0 || (job.imageInfo?.length || 0) > 0;
+    if (!job.images?.length && expectsPhotos) {
       const storedImages = await photoHooks.getForJob(job.id);
       if (Array.isArray(storedImages) && storedImages.length) job.images = [...storedImages];
     }
     if (findJob(id) !== job || job.status === 'running') return;
-    if (job.imageInfo?.length && !job.images?.length && !job.note) return toast(t('photoGone'), 'error');
+    if (expectsPhotos && !job.images?.length && !job.note) {
+      if (job.status === 'queued') {
+        job.status = 'error'; job.error = t('photoGone');
+        persistJobs(); renderJobs();
+      }
+      return toast(t('photoGone'), 'error');
+    }
     return runJob(job);
   } finally {
     retryingJobs.delete(id);
   }
 }
 function dismissJob(id) { state.jobs = state.jobs.filter(j => j.id !== id); persistJobs(); renderJobs(); }
+
+/** Flushes queued offline jobs one at a time when back online (guarded against re-entrancy and Claude build). */
+async function flushOfflineQueue() {
+  if (IS_CLAUDE || isOffline() || state.flushingQueue || !db.apiKey()) return;
+  if (!state.jobs.some(j => j.status === 'queued')) return;
+  state.flushingQueue = true;
+  const attempted = new Set();
+  try {
+    while (!isOffline()) {
+      const next = state.jobs.find(j => j.status === 'queued' && !attempted.has(j.id));
+      if (!next) break;
+      attempted.add(next.id);
+      await retryJob(next.id);
+    }
+  } finally {
+    state.flushingQueue = false;
+  }
+}
+
+/** Registers the minimal offline shell Service Worker on HTTPS / localhost for the standard build only. */
+function registerServiceWorker() {
+  if (IS_CLAUDE || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (typeof location === 'undefined') return;
+  const okOrigin = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  if (!okOrigin) return;
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
+
+/* 10.3b Voice-to-Log (Gemini native audio on standard build, SpeechRecognition fallback) */
+const VOICE_MIME_CANDIDATES = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+function speechRecognitionCtor() {
+  return globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition
+    || globalThis.window?.SpeechRecognition || globalThis.window?.webkitSpeechRecognition || null;
+}
+function voiceSupport() {
+  if (!IS_CLAUDE && typeof MediaRecorder !== 'undefined' && typeof navigator !== 'undefined'
+    && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+    return 'gemini-audio';
+  }
+  return speechRecognitionCtor() ? 'speech' : 'none';
+}
+function pickAudioMimeType() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  return VOICE_MIME_CANDIDATES.find(m => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } }) || '';
+}
+function blobToBase64(blob) {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(reader.error || new Error(t('voiceError')));
+      reader.readAsDataURL(blob);
+    });
+  }
+  return blob.arrayBuffer().then(buf => {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  });
+}
+function appendMealNote(text) {
+  const clean = cleanText(text, 300);
+  if (!clean) return false;
+  const inp = $('#mealNoteInput');
+  if (!inp) return false;
+  const prev = String(inp.value || '').trim();
+  inp.value = prev ? `${prev}；${clean}` : clean;
+  inp.focus?.();
+  return true;
+}
+function stopVoiceStream(stream) {
+  try { stream?.getTracks?.().forEach(track => { try { track.stop(); } catch { /* ignore */ } }); } catch { /* ignore */ }
+}
+
+const voiceCtrl = {
+  gen: 0, starting: false, stream: null, recorder: null, recognition: null,
+  chunks: [], totalBytes: 0, overSize: false, aborted: false,
+  tickTimer: null, maxTimer: null, abortCtrl: null, mimeType: ''
+};
+function clearVoiceTimers() {
+  clearInterval(voiceCtrl.tickTimer); voiceCtrl.tickTimer = null;
+  clearTimeout(voiceCtrl.maxTimer); voiceCtrl.maxTimer = null;
+}
+function releaseVoiceStream() {
+  stopVoiceStream(voiceCtrl.stream);
+  voiceCtrl.stream = null;
+}
+function setVoiceStatus(status, startedAt = 0) {
+  state.voice = { status, startedAt };
+  renderVoiceButton();
+}
+function cancelVoiceRecording() {
+  voiceCtrl.gen++;
+  voiceCtrl.starting = false;
+  voiceCtrl.aborted = true;
+  clearVoiceTimers();
+  if (voiceCtrl.abortCtrl) { voiceCtrl.abortCtrl.abort('USER'); voiceCtrl.abortCtrl = null; }
+  if (voiceCtrl.recorder) {
+    const rec = voiceCtrl.recorder;
+    voiceCtrl.recorder = null;
+    try { if (rec.state !== 'inactive') rec.stop(); } catch { /* ignore */ }
+  }
+  if (voiceCtrl.recognition) {
+    const rec = voiceCtrl.recognition;
+    voiceCtrl.recognition = null;
+    try { rec.abort?.(); } catch { /* ignore */ }
+  }
+  releaseVoiceStream();
+  voiceCtrl.chunks = [];
+  voiceCtrl.totalBytes = 0;
+  setVoiceStatus('idle');
+}
+function stopVoiceRecording() {
+  clearVoiceTimers();
+  if (voiceCtrl.recorder) {
+    try {
+      if (voiceCtrl.recorder.state !== 'inactive') voiceCtrl.recorder.stop();
+      else releaseVoiceStream();
+    } catch {
+      releaseVoiceStream();
+      voiceCtrl.recorder = null;
+      setVoiceStatus('idle');
+    }
+    return;
+  }
+  if (voiceCtrl.recognition) {
+    try { voiceCtrl.recognition.stop(); } catch { voiceCtrl.recognition = null; setVoiceStatus('idle'); }
+  }
+}
+async function finishGeminiVoice(chunks, mimeType, overSize, gen) {
+  const blob = new Blob(chunks, { type: mimeType || 'audio/webm' });
+  if (overSize || blob.size > CONFIG.voice.maxBytes) {
+    setVoiceStatus('idle');
+    toast(t('voiceTooLarge'), 'error');
+    return;
+  }
+  if (!(blob.size > 0)) {
+    setVoiceStatus('idle');
+    toast(t('voiceEmpty'), 'error');
+    return;
+  }
+  const ctrl = new AbortController();
+  voiceCtrl.abortCtrl = ctrl;
+  setVoiceStatus('transcribing');
+  try {
+    const base64 = await blobToBase64(blob);
+    if (gen !== voiceCtrl.gen || ctrl.signal.aborted) return;
+    const transcript = await ai.transcribeMealAudio(base64, blob.type || mimeType, ctrl.signal);
+    if (gen !== voiceCtrl.gen || ctrl.signal.aborted) return;
+    if (appendMealNote(transcript)) toast(t('voiceDone'));
+  } catch (err) {
+    if (err?.name !== 'AbortError' && !ctrl.signal.aborted) toast(friendlyError(err), 'error');
+  } finally {
+    releaseVoiceStream();
+    if (voiceCtrl.abortCtrl === ctrl) voiceCtrl.abortCtrl = null;
+    if (gen === voiceCtrl.gen) setVoiceStatus('idle');
+  }
+}
+function bindGeminiRecorderEvents(rec, gen) {
+  rec.ondataavailable = e => {
+    if (!e?.data || !(e.data.size > 0)) return;
+    voiceCtrl.chunks.push(e.data);
+    voiceCtrl.totalBytes += e.data.size;
+    if (voiceCtrl.totalBytes > CONFIG.voice.maxBytes) { voiceCtrl.overSize = true; stopVoiceRecording(); }
+  };
+  rec.onerror = () => {
+    voiceCtrl.aborted = true; clearVoiceTimers(); releaseVoiceStream();
+    voiceCtrl.recorder = null; setVoiceStatus('idle'); toast(t('voiceError'), 'error');
+  };
+  rec.onstop = () => {
+    clearVoiceTimers(); releaseVoiceStream();
+    const chunks = voiceCtrl.chunks, overSize = voiceCtrl.overSize, aborted = voiceCtrl.aborted;
+    const actualMime = rec.mimeType || voiceCtrl.mimeType || 'audio/webm';
+    voiceCtrl.recorder = null; voiceCtrl.chunks = []; voiceCtrl.totalBytes = 0;
+    if (aborted || gen !== voiceCtrl.gen) { setVoiceStatus('idle'); return; }
+    finishGeminiVoice(chunks, actualMime, overSize, gen);
+  };
+}
+function armVoiceTimers() {
+  voiceCtrl.tickTimer = setInterval(renderVoiceButton, 500);
+  voiceCtrl.maxTimer = setTimeout(() => {
+    if (state.voice.status === 'recording') stopVoiceRecording();
+  }, CONFIG.voice.maxSeconds * 1000);
+}
+async function startGeminiVoice() {
+  if (IS_CLAUDE || typeof ai?.transcribeMealAudio !== 'function') return;
+  if (isOffline()) { toast(t('voiceOffline'), 'error'); return; }
+  if (!db.apiKey()) { toast(t('voiceNeedKey'), 'error'); MODAL_OPENERS.apiModal(); return; }
+  const gen = ++voiceCtrl.gen;
+  Object.assign(voiceCtrl, { starting: true, aborted: false, overSize: false, chunks: [], totalBytes: 0 });
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (gen !== voiceCtrl.gen) { stopVoiceStream(stream); return; }
+    voiceCtrl.stream = stream;
+    const mimeType = pickAudioMimeType();
+    const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    voiceCtrl.recorder = rec;
+    voiceCtrl.mimeType = rec.mimeType || mimeType || 'audio/webm';
+    bindGeminiRecorderEvents(rec, gen);
+    setVoiceStatus('recording', Date.now());
+    armVoiceTimers();
+    rec.start(1000);
+  } catch (err) {
+    clearVoiceTimers(); stopVoiceStream(stream); releaseVoiceStream();
+    voiceCtrl.recorder = null; setVoiceStatus('idle');
+    const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'SecurityError';
+    toast(t(denied ? 'voiceDenied' : 'voiceError'), 'error');
+  } finally {
+    voiceCtrl.starting = false;
+  }
+}
+function startSpeechVoice() {
+  const Ctor = speechRecognitionCtor(); if (!Ctor) return;
+  const gen = ++voiceCtrl.gen;
+  const rec = new Ctor();
+  rec.lang = lang === 'en' ? 'en-US' : 'zh-TW';
+  rec.interimResults = false;
+  rec.continuous = false;
+  rec.maxAlternatives = 1;
+  voiceCtrl.recognition = rec;
+  rec.onresult = e => {
+    if (gen !== voiceCtrl.gen) return;
+    const text = Array.from(e?.results || []).map(r => r?.[0]?.transcript || '').join(' ').trim();
+    if (appendMealNote(text)) toast(t('voiceDone'));
+    else toast(t('voiceEmpty'), 'error');
+  };
+  rec.onerror = e => {
+    if (gen !== voiceCtrl.gen) return;
+    const code = e?.error || '';
+    if (code === 'not-allowed' || code === 'service-not-allowed') toast(t('voiceDenied'), 'error');
+    else if (code === 'no-speech') toast(t('voiceEmpty'), 'error');
+    else if (code !== 'aborted') toast(t('voiceError'), 'error');
+  };
+  rec.onend = () => {
+    clearVoiceTimers();
+    if (voiceCtrl.recognition === rec) voiceCtrl.recognition = null;
+    if (gen === voiceCtrl.gen) setVoiceStatus('idle');
+  };
+  try {
+    setVoiceStatus('recording', Date.now());
+    armVoiceTimers();
+    rec.start();
+  } catch {
+    clearVoiceTimers(); voiceCtrl.recognition = null; setVoiceStatus('idle'); toast(t('voiceError'), 'error');
+  }
+}
+function toggleVoiceInput() {
+  if (state.voice.status === 'transcribing' || voiceCtrl.starting) return;
+  if (state.voice.status === 'recording') { stopVoiceRecording(); return; }
+  const mode = voiceSupport();
+  if (mode === 'none') { renderVoiceButton(); return; }
+  if (mode === 'gemini-audio') startGeminiVoice();
+  else startSpeechVoice();
+}
 
 let refineCtrl = null;
 function abortRefine() {
@@ -472,8 +767,8 @@ function saveAnalysisAsMeal() {
     reasoning: a.isDemo ? t('demoReasoning') : a.reasoning
   });
   if (!db.addMeal(meal)) {
-    // Storage may be full (e.g. legacy jobs): free nutrilens_jobs_v1 by pruning non-running jobs and retry once.
-    state.jobs = state.jobs.filter(j => j.status === 'running');
+    // Storage may be full (e.g. legacy jobs): free nutrilens_jobs_v1 by pruning finished jobs and retry once.
+    state.jobs = state.jobs.filter(j => j.status === 'running' || j.status === 'queued');
     store.del(STORAGE_KEYS.jobs);
     if (state.jobs.length) persistJobs();
     renderJobs();
@@ -1039,6 +1334,7 @@ function clearAll() {
   liveJobs.forEach(ctrl => ctrl.abort('USER'));
   state.jobs = []; persistJobs(); renderJobs();
   photoHooks.clear();
+  cancelVoiceRecording();
   abortRefine();
   clearFoodSearch('analysis');
   const refineInp = $('#refineInput'); if (refineInp) refineInp.value = '';
@@ -1335,6 +1631,7 @@ const ACTIONS = {
   'delete-meal-edit': deleteMealFromEditor,
   // photos & analysis
   'clear-image': el => clearImage(Number(el.dataset.idx)),
+  'toggle-voice': toggleVoiceInput,
   'analyze': submitAnalysis,
   'refine-analysis': runRefineAnalysis,
   'job-cancel': el => cancelJob(el.dataset.id),
@@ -1569,6 +1866,9 @@ function bindEvents() {
   });
   document.addEventListener('visibilitychange', () => { if (!document.hidden) tabTitle.reset(); });
   window.addEventListener('beforeunload', onBeforeUnload);
+  window.addEventListener('pagehide', cancelVoiceRecording);
+  window.addEventListener('online', () => { renderOfflineBadge(); flushOfflineQueue(); });
+  window.addEventListener('offline', renderOfflineBadge);
 }
 
 /* ── 12. Boot ───────────────────────────────────────────────────────── */
@@ -1592,10 +1892,14 @@ window.addEventListener('DOMContentLoaded', async () => {
   applyI18n();
   applyTheme(store.str(STORAGE_KEYS.theme, document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   updateApiDot();
+  renderOfflineBadge();
+  renderVoiceButton();
+  registerServiceWorker();
   renderAll(); renderJobs();
   const ob = onboarding.load();
   if (ob.status === 'new') openOnboarding('welcome');
   else if (ob.status === 'setup') openOnboarding(ob.step || 1);   // resume after leaving for AI Studio or a reload
   setInterval(clockTick, 1000);
   appReady();
+  if (!IS_CLAUDE && !isOffline()) flushOfflineQueue();
 });

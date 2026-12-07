@@ -27,6 +27,10 @@ const state = {
   theme: 'light',
   /** Half-portion quick-log toggle on #favoritesBar (false = 1x default, true = 0.5x). */
   favHalf: false,
+  /** Re-entrancy guard while flushing offline-queued jobs back to Gemini. */
+  flushingQueue: false,
+  /** Voice-to-Log UI state rendered by views.js ('idle' | 'recording' | 'transcribing'). */
+  voice: { status: 'idle', startedAt: 0 },
   /** Meal-suggestion dialog: { slots, result, avoid, busy, correcting, error, ctrl } (see openSuggest), or null before first use. */
   suggest: null
 };

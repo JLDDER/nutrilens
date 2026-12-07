@@ -715,7 +715,24 @@ const I18N = {
     copyYesterdayBtn: '複製昨日餐點（{n} 餐）',
     copyYesterdayBtnOne: '複製昨日餐點（1 餐）',
     copiedYesterday: '已複製昨日 {n} 餐到此日期',
-    copiedYesterdayOne: '已複製昨日 1 餐到此日期'
+    copiedYesterdayOne: '已複製昨日 1 餐到此日期',
+    voiceStart: '語音輸入餐點描述',
+    voiceStop: '停止錄音',
+    voiceRecording: '錄音中 {t}',
+    voiceTranscribing: '辨識中…',
+    voiceDone: '已填入語音描述，可直接編輯或開始分析',
+    voiceNeedKey: '需要先設定 Gemini API 金鑰才能使用語音輸入',
+    voiceDenied: '無法存取麥克風，請在瀏覽器權限設定中允許麥克風',
+    voiceEmpty: '沒有辨識到餐點語音內容，請再試一次',
+    voiceTooLarge: '錄音檔案超過上限，請縮短在 30 秒內再試',
+    voiceError: '語音輸入失敗，請再試一次或改用文字輸入',
+    voiceOffline: '目前已離線，語音辨識需要網路連線',
+    voiceUnsupported: '此環境不支援語音輸入',
+    offlineBadge: '離線模式',
+    offlineQueued: '目前已離線，餐點已排入待分析佇列，連線後將自動分析',
+    stillOffline: '目前仍為離線狀態，連線後會自動開始分析',
+    jobOfflineQueued: '等待連線',
+    jobAnalyzeNow: '立即分析'
   },
   en: {
     appTitle: 'NutriLens AI Meal Tracker',
@@ -1423,7 +1440,24 @@ const I18N = {
     copyYesterdayBtn: 'Copy yesterday\'s meals ({n})',
     copyYesterdayBtnOne: 'Copy yesterday\'s meal (1)',
     copiedYesterday: 'Copied {n} meals from yesterday',
-    copiedYesterdayOne: 'Copied 1 meal from yesterday'
+    copiedYesterdayOne: 'Copied 1 meal from yesterday',
+    voiceStart: 'Voice input for meal description',
+    voiceStop: 'Stop recording',
+    voiceRecording: 'Recording {t}',
+    voiceTranscribing: 'Transcribing…',
+    voiceDone: 'Voice note added — edit or tap Analyze',
+    voiceNeedKey: 'Set a Gemini API key first to use voice input',
+    voiceDenied: 'Microphone access denied — allow microphone access in browser settings',
+    voiceEmpty: 'No meal description detected — please try again',
+    voiceTooLarge: 'Recording exceeded the size limit — keep it under 30 seconds',
+    voiceError: 'Voice input failed — try again or type your note',
+    voiceOffline: 'Offline — voice transcription requires an internet connection',
+    voiceUnsupported: 'Voice input is not supported in this environment',
+    offlineBadge: 'Offline',
+    offlineQueued: 'Offline — meal queued and will be analyzed automatically when back online',
+    stillOffline: 'Still offline — analysis will start automatically when back online',
+    jobOfflineQueued: 'Waiting for connection',
+    jobAnalyzeNow: 'Analyze now'
   }
 };
 

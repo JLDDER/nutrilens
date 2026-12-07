@@ -1051,6 +1051,18 @@ const jobFailedView = j => ({
 /** Claude build, precise mode: which of the two steps is running. */
 const jobStageKey = j => (IS_CLAUDE && j.mode === 'precise' ? (j.stage === 2 ? 'claudeStage2' : 'claudeStage1') : 'jobRunning');
 const JOB_VIEWS = {
+  queued: j => ({
+    body: `
+      <div class="flex flex-wrap items-center gap-1.5 text-sm font-bold">
+        <span class="inline-flex items-center gap-1 text-xs font-bold px-2 py-0.5 rounded-full
+                     bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
+          ${icon('wifi-off', 'text-xs')}${t('jobOfflineQueued')}
+        </span>
+        ${j.note ? `<span class="truncate text-slate-700 dark:text-slate-200 font-normal">${esc(j.note)}</span>` : ''}
+      </div>
+      <div class="text-xs text-slate-500 dark:text-slate-400 mono mt-0.5">${esc(j.date)} ${esc(j.time)}</div>`,
+    actions: jobButton('job-retry', j.id, 'jobAnalyzeNow', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
+  }),
   running: j => ({
     body: `
       <div class="flex items-center gap-1.5 text-sm font-bold">
@@ -1103,6 +1115,47 @@ function tickJobTimers() {
       const job = state.jobs.find(j => j.id === el.dataset.slow);
       if (job) el.classList.toggle('hidden', elapsedSeconds(job) <= CONFIG.claude.slowSeconds);
     });
+  }
+}
+
+/** Shows the subtle offline pill only on the standard PWA build when navigator.onLine is false. */
+function renderOfflineBadge() {
+  const badge = $('#offlineBadge');
+  if (badge) badge.classList.toggle('hidden', IS_CLAUDE || !isOffline());
+}
+
+const VOICE_BTN_CLS = {
+  idle: 'btn btn-outline px-3 py-2.5 min-h-[44px] min-w-[44px] shrink-0 rounded-xl '
+    + 'text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400',
+  recording: 'btn px-3 py-2.5 min-h-[44px] min-w-[44px] shrink-0 rounded-xl border '
+    + 'border-rose-500 dark:border-rose-400 bg-rose-50 dark:bg-rose-950/60 '
+    + 'text-rose-700 dark:text-rose-300 ring-2 ring-rose-500/25 dark:ring-rose-400/30',
+  transcribing: 'btn btn-soft px-3 py-2.5 min-h-[44px] min-w-[44px] shrink-0 rounded-xl '
+    + 'text-emerald-700 dark:text-emerald-300'
+};
+
+/** Updates #voiceNoteBtn visibility, icon, calm active ring, live elapsed timer and aria attributes. */
+function renderVoiceButton() {
+  const btn = $('#voiceNoteBtn'); if (!btn) return;
+  const supported = typeof voiceSupport === 'function' ? voiceSupport() !== 'none' : false;
+  btn.classList.toggle('hidden', !supported);
+  if (!supported) return;
+  const status = state.voice?.status || 'idle';
+  const ic = $('#voiceNoteIcon'), txt = $('#voiceNoteText');
+  const labelKey = status === 'recording' ? 'voiceStop' : status === 'transcribing' ? 'voiceTranscribing' : 'voiceStart';
+  btn.disabled = status === 'transcribing';
+  btn.setAttribute('aria-pressed', String(status === 'recording'));
+  btn.setAttribute('aria-label', t(labelKey));
+  btn.title = t(labelKey);
+  btn.className = VOICE_BTN_CLS[status] || VOICE_BTN_CLS.idle;
+  ic?.querySelector?.('use')?.setAttribute?.('href', status === 'recording' ? '#i-square' : status === 'transcribing' ? '#i-loader' : '#i-mic');
+  ic?.classList?.toggle('animate-spin', status === 'transcribing');
+  if (txt) {
+    const showText = status === 'recording' || status === 'transcribing';
+    txt.textContent = status === 'recording'
+      ? t('voiceRecording', { t: formatVoiceTimer(Date.now() - (state.voice.startedAt || Date.now())) })
+      : status === 'transcribing' ? t('voiceTranscribing') : '';
+    txt.classList.toggle('hidden', !showText);
   }
 }
 

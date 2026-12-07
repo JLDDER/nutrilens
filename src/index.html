@@ -190,6 +190,9 @@
     <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.9 4.2A10.9 10.9 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2M6.6 6.6A13.5 13.5 0 0 0 2 12s3.5 8 10 8a9.7 9.7 0 0 0 5.4-1.6M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="M2 2 22 22"/></symbol>
     <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></symbol>
     <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3M8 11h6"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></symbol>
+    <symbol id="i-square" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+    <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M2 2 22 22M8.5 16.5a5 5 0 0 1 7 0M5 13a10 10 0 0 1 5.2-2.7M10.7 5.1A15 15 0 0 1 22 9M1.4 9a15 15 0 0 1 4.7-2.8M12 20h.01"/></symbol>
   </svg>
 
   <!-- Toasts below the header / date bar (max 2 stacked: active action + latest notice); swipe or press × to dismiss -->
@@ -360,7 +363,18 @@
     <!-- Log a meal: photo → AI analysis → editable result -->
     <section class="card" aria-labelledby="uploadTitle">
       <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <h2 id="uploadTitle" class="font-bold text-xl leading-snug text-balance" data-i18n="uploadSecTitle"></h2>
+        <div class="flex items-center gap-2 min-w-0">
+          <h2 id="uploadTitle" class="font-bold text-xl leading-snug text-balance" data-i18n="uploadSecTitle"></h2>
+          <span id="offlineBadge" class="hidden" role="status">
+            <span
+              class="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-0.5 rounded-full
+                     border border-amber-200/80 dark:border-amber-800/60
+                     bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 whitespace-nowrap">
+              <svg class="icon text-xs" aria-hidden="true"><use href="#i-wifi-off"/></svg>
+              <span data-i18n="offlineBadge"></span>
+            </span>
+          </span>
+        </div>
         <label class="flex items-center gap-2 text-xs">
           <span class="text-slate-500" data-i18n="mealTimeLabel"></span>
           <input type="time" id="mealTimeInput" class="field py-1" />
@@ -392,17 +406,31 @@
       </div>
 
       <div class="flex flex-col sm:flex-row gap-2.5">
-        <input
-          type="text"
-          id="mealNoteInput"
-          data-i18n-placeholder="notePlaceholder"
-          data-i18n-aria-label="mealNoteLabel"
-          class="field flex-1 rounded-xl px-4 py-2.5 text-base sm:text-sm" />
+        <div class="flex items-center gap-2 flex-1 min-w-0">
+          <input
+            type="text"
+            id="mealNoteInput"
+            data-i18n-placeholder="notePlaceholder"
+            data-i18n-aria-label="mealNoteLabel"
+            class="field flex-1 min-w-0 rounded-xl px-4 py-2.5 text-base sm:text-sm" />
+          <button
+            type="button"
+            id="voiceNoteBtn"
+            data-action="toggle-voice"
+            aria-pressed="false"
+            data-i18n-aria-label="voiceStart"
+            data-i18n-title="voiceStart"
+            class="btn btn-outline px-3 py-2.5 min-h-[44px] min-w-[44px] shrink-0 rounded-xl
+                   text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400">
+            <svg id="voiceNoteIcon" class="icon text-base" aria-hidden="true"><use href="#i-mic"/></svg>
+            <span id="voiceNoteText" class="hidden text-xs font-bold mono whitespace-nowrap"></span>
+          </button>
+        </div>
         <button
           type="button"
           id="analyzeBtn"
           data-action="analyze"
-          class="btn btn-primary px-6 py-3 text-base sm:text-sm">
+          class="btn btn-primary px-6 py-3 text-base sm:text-sm shrink-0">
           <svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>
           <span data-i18n="btnAnalyze"></span>
         </button>

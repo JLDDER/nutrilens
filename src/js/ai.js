@@ -958,4 +958,110 @@ async function refineAnalysis(opts = {}) {
   }
 }
 
-const ai = { refineAnalysis };
+const VOICE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    transcript: {
+      type: 'STRING',
+      description: 'Verbatim spoken meal description only; empty string if no food or meal speech is audible.'
+    }
+  },
+  required: ['transcript'],
+  propertyOrdering: ['transcript']
+};
+
+const VOICE_TASK = {
+  get schema() { return VOICE_SCHEMA; },
+  search: false,
+  thinking: thinkingAttemptsMinLow,
+  parse(data) {
+    const { parsed, chars } = parseJsonText(data);
+    const transcript = cleanText(parsed?.transcript, 300);
+    if (!transcript) throw new Error(t('voiceEmpty'));
+    return { transcript, responseChars: chars };
+  },
+  summarize: r => ({ responseChars: r.responseChars, transcriptChars: r.transcript.length })
+};
+
+/** Strips codec parameters from a recorded audio MIME type (e.g. 'audio/webm;codecs=opus' -> 'audio/webm'). Pure. */
+function normalizeAudioMime(mimeType) {
+  const base = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  return /^audio\/[a-z0-9.+-]+$/.test(base) ? base : 'audio/webm';
+}
+
+/** Resolves a fast Gemini model with 'low' thinking for lightweight single-call audio transcription. Pure. */
+function resolveVoiceTarget(route) {
+  const fastPaid = CONFIG.precise.paidWeightModels[0];
+  const freeModel = route.freeModel || CONFIG.gemini.defaultModel;
+  if (route.routeKind === 'pinned') {
+    return {
+      model: route.model, thinkingLevel: 'low', timeoutMs: CONFIG.voice.timeoutMs,
+      autoMode: false, freeModel, backups: route.backups || CONFIG.gemini.backupModels
+    };
+  }
+  if ((route.routeKind === 'paidNoLabel' || route.routeKind === 'paidWithLabel') && fastPaid) {
+    const backups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== fastPaid);
+    return { model: fastPaid, thinkingLevel: 'low', timeoutMs: CONFIG.voice.timeoutMs, autoMode: true, freeModel, backups };
+  }
+  const backups = [...new Set([CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== freeModel);
+  return { model: freeModel, thinkingLevel: 'low', timeoutMs: CONFIG.voice.timeoutMs, autoMode: true, freeModel, backups };
+}
+
+/** Builds system & user instructions for verbatim meal audio transcription. Pure. */
+function buildVoicePrompt(replyLang = lang) {
+  const outLang = replyLang === 'en' ? 'concise English' : 'concise Traditional Chinese (繁體中文)';
+  return {
+    system: [
+      `Transcribe ONLY the spoken meal description verbatim into ${outLang}.`,
+      'Preserve Taiwanese food names, convenience-store brands (7-11, 全家, etc.),',
+      'portion quantities (e.g. 半碗, 150g, 半糖去冰, 兩顆), and cooking notes (e.g. 去皮, 沒加油, 少油).',
+      'Do NOT estimate calories, do NOT invent unmentioned foods, and do NOT add extra commentary.',
+      'Return strict JSON {"transcript": "..."}. Return {"transcript": ""} if no meal speech is audible.'
+    ].join(' '),
+    user: 'Transcribe the spoken meal description from this audio clip into {"transcript": "..."}.'
+  };
+}
+
+/**
+ * Transcribes a recorded meal audio clip via Gemini native inline_data (never exposed/invoked on IS_CLAUDE).
+ * Single lightweight request: 'low' thinking, no google_search, no mediaResolution, omits temperature on 3.6+/4.x.
+ */
+async function transcribeMealAudio(base64Data, mimeType, signal, opts = {}) {
+  if (IS_CLAUDE) throw new Error(t('voiceUnsupported'));
+  const apiKey = opts.apiKey ?? db.apiKey();
+  if (!apiKey) throw new Error(t('voiceNeedKey'));
+  const cleanData = String(base64Data || '').replace(/^data:[^,]+,/, '').trim();
+  if (!cleanData) throw new Error(t('voiceEmpty'));
+  const cleanMime = normalizeAudioMime(mimeType);
+  const replyLang = opts.lang || lang;
+  const cached = keyTierCache.get(apiKey);
+  const route = resolveAnalysisRoute({
+    setting: db.modelSetting(), tier: cached?.tier, freeFlash: cached?.freeFlash, hasNutritionLabel: false, isClaude: false
+  });
+  const target = resolveVoiceTarget(route);
+  const ctrl = new AbortController();
+  const forward = () => ctrl.abort(signal.reason);
+  if (signal?.aborted) forward();
+  else signal?.addEventListener('abort', forward, { once: true });
+  const timer = armTimeout(() => ctrl.abort('VOICE_TIMEOUT'), CONFIG.voice.timeoutMs);
+  try {
+    const prompt = buildVoicePrompt(replyLang);
+    const parts = [{ text: prompt.user }, { inline_data: { mime_type: cleanMime, data: cleanData } }];
+    const res = await gemini.generateWithFallback({
+      key: apiKey, model: target.model, parts, system: prompt.system, signal: ctrl.signal,
+      task: VOICE_TASK, backups: target.backups, thinkingLevel: target.thinkingLevel,
+      timeoutMs: target.timeoutMs, autoMode: target.autoMode, freeModel: target.freeModel
+    });
+    return res.transcript;
+  } catch (err) {
+    if (ctrl.signal.aborted && ctrl.signal.reason === 'VOICE_TIMEOUT') {
+      throw Object.assign(new Error(t('voiceError')), { status: 'timeout' });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', forward);
+  }
+}
+
+const ai = IS_CLAUDE ? { refineAnalysis } : { refineAnalysis, transcribeMealAudio };

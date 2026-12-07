@@ -547,6 +547,12 @@ const sanitizeSuggestPrefs = v => ({
   diet: cleanText(v?.diet, CONFIG.suggest.dietMax)
 });
 const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.weight, NaN));
+const JOB_STATUSES = new Set(['queued', 'running', 'done', 'error', 'cancelled', 'interrupted']);
+const sanitizeJob = j => (j && typeof j === 'object' && !Array.isArray(j) ? {
+  ...j,
+  status: JOB_STATUSES.has(j.status) ? j.status : 'error',
+  images: Array.isArray(j.images) ? j.images : []
+} : null);
 
 const MODEL_ID_RE = /^[a-zA-Z0-9._:-]{1,100}$/;
 const normalizeModel = raw => {
@@ -645,7 +651,10 @@ const db = {
   scaleRefsOn: () => { const v = store.get(STORAGE_KEYS.scaleRefsOn, []); return Array.isArray(v) ? v.filter(id => typeof id === 'string') : []; },
   saveScaleRefsOn: ids => store.set(STORAGE_KEYS.scaleRefsOn, ids),
 
-  jobs: () => { const v = store.get(STORAGE_KEYS.jobs, []); return Array.isArray(v) ? v : []; },
+  jobs: () => {
+    const v = store.get(STORAGE_KEYS.jobs, []);
+    return Array.isArray(v) ? v.map(sanitizeJob).filter(Boolean) : [];
+  },
   saveJobs: list => store.set(STORAGE_KEYS.jobs, list),
 
   /** The Claude build needs no key: a fixed stand-in keeps every "is a key set?" check true. */
@@ -803,8 +812,8 @@ function initData({ unknownUser = false } = {}) {
 
 function persistJobs() {
   for (const j of state.jobs) if (j.status === 'done' && j.images.length > 1) j.images = j.images.slice(0, 1);   // keep one preview in memory
-  while (state.jobs.length > CONFIG.jobs.maxStored) {                     // drop the oldest finished job, never a running one
-    const i = state.jobs.findIndex(j => j.status !== 'running');
+  while (state.jobs.length > CONFIG.jobs.maxStored) {                     // drop the oldest finished job, never a running or queued one
+    const i = state.jobs.findIndex(j => j.status !== 'running' && j.status !== 'queued');
     if (i < 0) break;
     state.jobs.splice(i, 1);
   }
@@ -817,8 +826,8 @@ function persistJobs() {
   db.saveJobs(slim);
 }
 function restoreJobs() {
-  state.jobs = db.jobs().map(j => ({ ...j, images: Array.isArray(j.images) ? j.images : [] }))
-    .map(j => j.status === 'running' ? { ...j, status: 'interrupted', error: t('jobInterrupted') } : j);
+  state.jobs = db.jobs()
+    .map(j => (j.status === 'running' ? { ...j, status: 'interrupted', error: t('jobInterrupted') } : j));
 }
 
 function exportCSV() {

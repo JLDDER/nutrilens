@@ -199,6 +199,9 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
       fs.writeFileSync(path.join(tmp, 'css', 'app.css'), appCss);
       fs.copyFileSync(path.join(srcDir, 'scripts.json'), path.join(tmp, 'scripts.json'));
       fs.copyFileSync(path.join(srcDir, 'manifest.webmanifest'), path.join(tmp, 'manifest.webmanifest'));
+      if (fs.existsSync(path.join(srcDir, 'sw.js'))) {
+        fs.copyFileSync(path.join(srcDir, 'sw.js'), path.join(tmp, 'sw.js'));
+      }
       fs.cpSync(path.join(srcDir, 'icons'), path.join(tmp, 'icons'), { recursive: true });
       fs.cpSync(path.join(srcDir, 'images'), path.join(tmp, 'images'), { recursive: true });
       if (jsPatch) {
@@ -215,12 +218,14 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
       const outDir = args.includes('--claude') ? 'dist-claude' : 'dist';
       const outHtmlPath = path.join(tmp, outDir, 'index.html');
       const outManifestPath = path.join(tmp, outDir, 'manifest.webmanifest');
+      const outSwPath = path.join(tmp, outDir, 'sw.js');
       return {
         status: res.status,
         stdout: res.stdout || '',
         stderr: res.stderr || '',
         outHtml: fs.existsSync(outHtmlPath) ? fs.readFileSync(outHtmlPath, 'utf8') : null,
-        hasManifest: fs.existsSync(outManifestPath)
+        hasManifest: fs.existsSync(outManifestPath),
+        hasSw: fs.existsSync(outSwPath)
       };
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
@@ -271,18 +276,22 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
     assert.match(noHeadClose.stderr, /NUTRILENS_PROVIDER/);
   });
 
-  test('--claude build omits manifest file and does not falsely log manifest.webmanifest; standard build includes it', () => {
+  test('--claude build omits manifest and sw.js and does not log them; standard build includes both', () => {
     const claudeRes = runIsolatedBuild({ args: ['--claude'] });
     assert.equal(claudeRes.status, 0, claudeRes.stderr);
     assert.equal(claudeRes.hasManifest, false, '--claude must not copy manifest.webmanifest');
+    assert.equal(claudeRes.hasSw, false, '--claude must not copy sw.js');
     assert.doesNotMatch(claudeRes.stdout, /manifest\.webmanifest/, '--claude log must not claim manifest.webmanifest was copied');
+    assert.doesNotMatch(claudeRes.stdout, /\bsw\.js\b/, '--claude log must not claim sw.js was copied');
     assert.doesNotMatch(claudeRes.outHtml, /<link rel="manifest"/);
     assert.match(claudeRes.outHtml, /<script>window\.NUTRILENS_PROVIDER = 'claude';<\/script>\s*<\/head>/);
 
     const stdRes = runIsolatedBuild({ args: [] });
     assert.equal(stdRes.status, 0, stdRes.stderr);
     assert.equal(stdRes.hasManifest, true, 'standard build must copy manifest.webmanifest');
+    assert.equal(stdRes.hasSw, true, 'standard build must copy sw.js');
     assert.match(stdRes.stdout, /manifest\.webmanifest/);
+    assert.match(stdRes.stdout, /\bsw\.js\b/);
     assert.doesNotMatch(stdRes.outHtml, /window\.NUTRILENS_PROVIDER = 'claude'/);
   });
 });
