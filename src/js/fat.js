@@ -198,7 +198,7 @@ const NO_OIL = /沒放油|無油|不放油|沒加油|沒有加油|不加油|零�
 const LESS_OIL = /少油|噴油/;
 const NOT_FRIED = /沒炸|沒有炸|不炸|未炸|免炸|自己滷|自己煮|自煮|在家滷|在家煮|我煮/;
 const NO_DRIZZLE = /沒淋油|不淋油|沒加油/;
-const REMOVE = /((?:沒加|沒有加|不加)(?!油(?:$|[\s、，,；;。0-9０-９]))|去掉|不要)([^\s、，,；;。]{1,6})/g;
+const REMOVE = /((?:沒加|沒有加|不加)(?!油(?![蔥醋膏條]))|去掉|不要)([^\s、，,；;。／/+＋（()）]{1,6})/g;
 const QTY_SRC = '[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+|(片|顆|個|碗|份|杯|塊|條|盒|根|支|隻|粒|匙|口|串|g|公克|克|ml|毫升|cc)';
 const QTY = new RegExp(QTY_SRC, 'gi');
 const QTY_ONE = new RegExp(QTY_SRC, 'i');
@@ -209,7 +209,7 @@ const STANDALONE_UNIT_RE = new RegExp(`^${NOTE_UNIT_SRC}$`, 'i');
 const STANDALONE_QTY_RE = new RegExp(`^(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+)${NOTE_UNIT_SRC}$`, 'i');
 const STANDALONE_NUM_RE = /^(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+)$/;
 const TRAILING_NOTE_QTY = new RegExp(
-  `(?:\\s*[（(][^（()）]*[）)]|\\s*[×xX]\\s*[0-9０-９.]+|\\s*(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖)))\\s*${NOTE_UNIT_SRC})+$`, 'i'
+  `(?:\\s*[（(][^（()）]*[）)]|\\s*[×xX]\\s*[0-9０-９.]+|\\s*(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+)\\s*${NOTE_UNIT_SRC})+$`, 'i'
 );
 const DISH_MODS = ['沒放油', '無油', '不放油', '沒加油', '沒有加油', '不加油', '零油', '少油', '噴油', '沒淋油', '不淋油',
   '沒炸', '沒有炸', '不炸', '未炸', '免炸', '在家煮', '自己煮', '自煮', '我煮', '在家', '自己', '買的', '外帶', '去皮',
@@ -281,12 +281,13 @@ function lcsLen(a, b) {
   }
   return best;
 }
-/** Matches a 1-char modified core (e.g. "蛋" from "煎蛋沒加油") to head-noun items without cross-method mismatches. Pure. */
+/** Matches a bare 1-char modified noun (e.g. "蛋2顆", "飯半碗") or explicit close egg synonyms without false cross-dish hits. Pure. */
 function singleCoreMatch(nBase, s) {
-  if (s.core.length !== 1 || !s.hasMod || !nBase.endsWith(s.core)) return false;
-  if (s.oil && ZERO_WORDS.some(w => nBase.includes(w))) return false;
-  if (s.zero && (OIL_WORDS.some(([w]) => nBase.includes(w)) || /荷包|炸/.test(nBase))) return false;
-  return true;
+  if (s.core.length !== 1 || !s.hasMod) return false;
+  if (s.dish === s.core) return nBase.endsWith(s.core);
+  if ((s.dish === '煎蛋' || s.dish === '乾煎蛋') && /荷包蛋/.test(nBase)) return true;
+  if (s.dish === '水煮蛋' && /白煮蛋/.test(nBase)) return true;
+  return false;
 }
 const DRINK_ALIAS_HIT = (n, core) => (core === '珍奶' && n.includes('珍珠奶茶')) || (core === '珍珠奶茶' && n.includes('珍奶'));
 const GENERIC_VEG = /^(青菜|蔬菜|菜|燙菜|時蔬|葉菜)$/;

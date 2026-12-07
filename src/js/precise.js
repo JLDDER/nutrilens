@@ -634,14 +634,15 @@ function reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, v
 }
 
 /** Resolves initial FOOD_TABLE / dish-rule / sauce-proxy match with liquid-whey and skinless meat_fat guards. Pure. */
-function matchInitialFood(raw, { name, label, skinless, seg, weightInfo }) {
+function matchInitialFood(raw, { name, label, skinless, itemSkinless = skinless, seg, weightInfo }) {
   const rule = label ? null : dishRuleFor(name);
   let initialFood = label ? null : findFoodFor(raw.foodKey, name);
   const effWeight = Math.max(num(raw.weight, 0), num(weightInfo?.weight, 0));
   if (!findFood(raw.foodKey) && initialFood?.key === '乳清蛋白粉（原味）' && effWeight >= 150 && !/粉/.test(name)) {
     initialFood = null;
   }
-  if (skinless && initialFood?.group === 'meat_fat' && !/去皮/.test(initialFood.key)) {
+  const hasSkinRow = /帶皮|雞|鴨|鵝|魚|豬腳/.test(initialFood?.key || '');
+  if (skinless && initialFood?.group === 'meat_fat' && !/去皮/.test(initialFood.key) && (itemSkinless || hasSkinRow)) {
     initialFood = initialFood.key.includes('帶皮') ? findFood(initialFood.key.replace('帶皮', '去皮')) : null;
   }
   const skipRule = rule?.row === '炸豆皮' && initialFood?.key === '豆腐皮';
@@ -659,8 +660,9 @@ function matchInitialFood(raw, { name, label, skinless, seg, weightInfo }) {
 function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').slice(0, 80), context = 'unknown',
   seg = null, parsedNote = parseNote(''), methodSets = [], mainWeight = 1, weightInfo = null } = {}) {
   const label = raw.fromLabel === true || raw.published === true;
-  const skinless = !!(seg?.skinless || parsedNote.skinlessAll || /去皮/.test(name));
-  const { rule, ruleApplies, initialFood } = matchInitialFood(raw, { name, label, skinless, seg, weightInfo });
+  const itemSkinless = !!(seg?.skinless || /去皮/.test(name));
+  const skinless = itemSkinless || !!parsedNote.skinlessAll;
+  const { rule, ruleApplies, initialFood } = matchInitialFood(raw, { name, label, skinless, itemSkinless, seg, weightInfo });
   const noOil = !!(seg?.noOil || parsedNote.noOilAll);
   const { votes, method, methodFromNote, forcedSub } = resolveMethodVotes(raw, {
     index, name, context, seg, rule, ruleApplies, methodSets, mainWeight
@@ -734,7 +736,7 @@ function resolveExtraFat({ raw, index, name, names, context, seg, parsedNote, la
     const drink = (rule?.drink0 || DISH_RULES.find(r => r.drink0 && names.some(n => r.re.test(n)))) ? 0 : parsedNote.drink;
     const wArr = [low, weight, high];
     const g = soupOilGrams(level, num(raw.bowlDiameterCm, 0), drink)
-      .map((v, k) => round1(Math.min(v, Math.max(0, wArr[k]) * 0.35)));
+      .map((v, k) => Math.min(v, Math.floor(Math.max(0, wArr[k]) * 0.35 * 10 + 1e-9) / 10));
     g.forEach((v, k) => { extra.D[k] += v; });
     soupOilG = g[1];
   }
