@@ -189,13 +189,20 @@ function logSuggestedOption(slot, optIdx, el = null) {
   if (!rawItems.length) return false;
   const now = nowTime(), ctxDate = suggestContextDate(minutesOf(now));
   const time = slotOf(now) === slot ? now : (SLOT_DEFAULT_TIME[slot] || now);
+  if (typeof abortRefine === 'function') abortRefine();
+  if (typeof clearFoodSearch === 'function') clearFoodSearch('analysis');
+  const refineInp = $('#refineInput'); if (refineInp) refineInp.value = '';
+  const editItems = rawItems.map(it => toEditableItem(it.src ? { ...it, src: { ...it.src, fromSuggest: true } } : it));
+  const reasoning = opt.why || t('suggestLogReasoning', { slot: t('slot_' + slot) });
   state.analysis = {
     name: String(opt.title || '').slice(0, 120),
-    reasoning: opt.why || t('suggestLogReasoning', { slot: t('slot_' + slot) }),
+    reasoning, summary: reasoning,
     angleCount: 0, refCount: 0, modelUsed: '', meta: null, totalMs: 0,
     isDemo: false, precise: Array.isArray(opt.items) && opt.items.length > 0, fromSuggest: true,
-    jobId: null, date: ctxDate, time, dirty: false,
-    items: rawItems.map(it => toEditableItem(it.src ? { ...it, src: { ...it.src, fromSuggest: true } } : it)),
+    jobId: null, date: ctxDate, time, mealType: slot, dirty: false, refining: false,
+    images: [], slots: [], note: '', refs: [], hasNutritionLabel: false,
+    baseItems: editItems.map(it => ({ ...it, d: { ...it.d } })),
+    items: editItems,
     source: 'text'
   };
   modal.close();

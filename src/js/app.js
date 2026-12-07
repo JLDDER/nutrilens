@@ -226,6 +226,20 @@ async function retryJob(id) {
 }
 function dismissJob(id) { state.jobs = state.jobs.filter(j => j.id !== id); persistJobs(); renderJobs(); }
 
+let refineCtrl = null;
+function abortRefine() {
+  if (!refineCtrl) return;
+  refineCtrl.abort('USER');
+  refineCtrl = null;
+  if (state.analysis) { state.analysis.refining = false; renderRefineState(); }
+}
+function clearFoodSearch(scope) {
+  const inp = $(scope === 'edit' ? '#editFoodSearch' : '#resFoodSearch');
+  if (inp) inp.value = '';
+  const box = $(scope === 'edit' ? '#editFoodResults' : '#resFoodResults');
+  if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
+}
+
 /** Loads a finished job into the editor; saving uses the job's own date and time.
  *  Unsaved edits of another result are only replaced after a second click. */
 function openJobResult(id, el, { scroll = true } = {}) {
@@ -233,11 +247,21 @@ function openJobResult(id, el, { scroll = true } = {}) {
   clearToasts({ keepAction: true });
   const current = state.analysis;
   if (current?.dirty && current.jobId !== id && el) return confirmTwice(el, 'discardEdits', () => openJobResult(id));
+  abortRefine();
+  clearFoodSearch('analysis');
+  const refineInp = $('#refineInput'); if (refineInp) refineInp.value = '';
   const r = job.result;
+  const items = r.items.map(toEditableItem);
   state.analysis = {
-    name: r.name, reasoning: r.reasoning, angleCount: r.angleCount, refCount: r.refCount || 0, modelUsed: r.modelUsed, meta: r.meta, totalMs: r.totalMs,
+    name: r.name, reasoning: r.reasoning, summary: r.reasoning,
+    angleCount: r.angleCount, refCount: r.refCount || 0, modelUsed: r.modelUsed, meta: r.meta, totalMs: r.totalMs,
     isDemo: r.isDemo, precise: !!r.precise,
-    jobId: job.id, date: job.date, time: job.time, dirty: false, items: r.items.map(toEditableItem),
+    jobId: job.id, date: job.date, time: job.time, mealType: slotOf(job.time), dirty: false, refining: false,
+    images: Array.isArray(job.images) ? [...job.images] : [],
+    slots: Array.isArray(job.slots) ? [...job.slots] : (job.images || []).map((_, i) => i),
+    note: job.note || '', refs: Array.isArray(job.refs) ? [...job.refs] : [],
+    hasNutritionLabel: Boolean(job.hasNutritionLabel),
+    baseItems: items.map(it => ({ ...it, d: { ...it.d } })), items,
     photoId: (job.imageInfo?.length || job.images.length) ? job.id : undefined,     // photos were kept under the job id
     source: r.angleCount === 0 ? 'text' : undefined
   };
@@ -298,9 +322,120 @@ function addAnalysisItem() {
   renderAnalysis();
   $('#resTableBody > [data-idx]:last-child [data-item="name"]')?.select?.();
 }
+const cloneEditRow = row => ({ ...row, d: row.d ? { ...row.d } : null });
+const scaleEditRow = (row, factor) => {
+  if (factor === 1) return cloneEditRow(row);
+  if (row.weight > 0) return rescaleEditRow(row, Math.max(1, Math.round(row.weight * factor)));
+  return { ...roundItem({ ...row, cal: row.cal * factor, p: row.p * factor, c: row.c * factor, f: row.f * factor }), d: null };
+};
+/** Inserts an authoritative FOOD_TABLE row (100 g baseline with linear weight-scaling density) into analysis or mealModal. */
+function pickFoodRow(scope, key) {
+  const row = findFood(key); if (!row) return;
+  const cal = kcalFromMacros(row.p, row.c, row.f);
+  if (scope === 'edit') {
+    const ed = state.editing; if (!ed) return;
+    const item = toEditRow({ name: row.key, weight: 100, cal, p: row.p, c: row.c, f: row.f });
+    ed.items.push(item);
+    if (Array.isArray(ed.baseItems)) {
+      ed.baseItems.push(scaleEditRow(item, ed.portionPct > 0 ? 100 / ed.portionPct : 1));
+    }
+    dirtyGuard.mark('mealModal');
+    clearFoodSearch('edit');
+    renderMealEditor();
+    $('#editItemsBody > [data-idx]:last-child [data-edit="weight"]')?.select?.();
+    return;
+  }
+  const a = state.analysis; if (!a) return;
+  const factor = state.portion > 0 ? 1 / state.portion : 1;
+  const src = {
+    kind: 'table', key: row.key, srcName: row.srcName, method: 'plain',
+    asCooked: !!row.asCooked, oilIncluded: !!row.asCooked, wholeDish: !!row.asCooked, oilG: 0
+  };
+  a.items.push(toEditableItem({
+    name: row.key, weight: 100 * factor, cal: cal * factor,
+    p: row.p * factor, c: row.c * factor, f: row.f * factor, src
+  }));
+  a.dirty = true;
+  clearFoodSearch('analysis');
+  renderAnalysis();
+  $('#resTableBody > [data-idx]:last-child [data-item="weight"]')?.select?.();
+}
+/** Multiplies one item's weight and macros by `mult` (0.5x / 1.5x) while keeping per-gram density consistent. */
+function scaleItem(scope, idx, mult) {
+  if (!Number.isFinite(mult) || !(mult > 0)) return;
+  if (scope === 'edit') {
+    const ed = state.editing, item = ed?.items?.[idx]; if (!item) return;
+    ed.items[idx] = scaleEditRow(item, mult);
+    if (Array.isArray(ed.baseItems) && ed.baseItems[idx]) ed.baseItems[idx] = scaleEditRow(ed.baseItems[idx], mult);
+    ed.portionPct = null;
+    dirtyGuard.mark('mealModal');
+    renderMealEditor();
+    return;
+  }
+  const it = state.analysis?.items?.[idx]; if (!it) return;
+  const minBase = state.portion > 0 ? 1 / state.portion : 1;
+  if (it.weight > 0) it.weight = Math.max(minBase, it.weight * mult);
+  state.analysis.dirty = true;
+  const tr = $(`#resTableBody > [data-idx="${idx}"]`);
+  const wEl = tr ? $('[data-item="weight"]', tr) : null;
+  if (wEl) wEl.value = Math.round(effectiveWeight(it, state.portion));
+  renderAnalysisTotals();
+}
+/** Runs single-call post-scan conversational refinement on the open #analysisResultBox meal. */
+async function runRefineAnalysis() {
+  const a = state.analysis; if (!a || a.refining) return;
+  const inp = $('#refineInput');
+  const instruction = cleanText(inp?.value || '', 300);
+  if (!instruction) { toast(t('refineNeedText'), 'error'); inp?.focus?.(); return; }
+  if (!db.apiKey()) { toast(t('refineNeedKey'), 'error'); return; }
+  abortRefine();
+  const ctrl = new AbortController();
+  refineCtrl = ctrl;
+  a.refining = true;
+  renderRefineState();
+  try {
+    let images = Array.isArray(a.images) && a.images.length ? a.images : [];
+    if (!images.length && a.jobId) {
+      const stored = await photoHooks.getForJob(a.jobId).catch(() => []);
+      if (Array.isArray(stored) && stored.length) { images = [...stored]; a.images = images; }
+    }
+    if (ctrl.signal.aborted || state.analysis !== a) return;
+    const currentItems = a.items.map(it => {
+      const n = itemNutrients(it, state.portion);
+      return { ...it, weight: Math.round(effectiveWeight(it, state.portion)), cal: n.cal, p: n.p, c: n.c, f: n.f };
+    });
+    const currentName = ($('#resMealName')?.value || a.name || '').trim();
+    const res = await ai.refineAnalysis({
+      currentName, currentItems, instruction, note: a.note || '', refs: a.refs || [],
+      hasNutritionLabel: Boolean(a.hasNutritionLabel), images, slots: a.slots,
+      jobId: a.jobId, replyLang: lang, signal: ctrl.signal
+    });
+    if (ctrl.signal.aborted || state.analysis !== a) return;
+    const nextItems = res.items.map(toEditableItem);
+    Object.assign(a, {
+      name: res.name || currentName, reasoning: res.reasoning || a.reasoning, summary: res.summary || res.reasoning || a.summary || '',
+      baseItems: nextItems.map(it => ({ ...it, d: { ...it.d } })), items: nextItems,
+      modelUsed: res.modelUsed || a.modelUsed, meta: res.meta || a.meta, totalMs: res.totalMs || a.totalMs,
+      isDemo: false, precise: true, dirty: true, refining: false
+    });
+    setPortion(100);
+    if (inp) inp.value = '';
+    clearFoodSearch('analysis');
+    renderAnalysis();
+    toast(t('refineDone'));
+  } catch (err) {
+    if (err?.name !== 'AbortError' && !ctrl.signal.aborted) toast(friendlyError(err), 'error');
+  } finally {
+    if (refineCtrl === ctrl) refineCtrl = null;
+    if (state.analysis === a) { a.refining = false; renderRefineState(); }
+  }
+}
 function discardAnalysis(el) {
   if (!state.analysis) return;
   const run = () => {
+    abortRefine();
+    clearFoodSearch('analysis');
+    const inp = $('#refineInput'); if (inp) inp.value = '';
     state.analysis = null;
     renderAnalysis();
     toast(t('analysisDiscarded'));
@@ -331,6 +466,9 @@ function saveAnalysisAsMeal() {
   }
   store.setStr(STORAGE_KEYS.hintResult, '1');
   if (a.jobId && findJob(a.jobId)) dismissJob(a.jobId);
+  abortRefine();
+  clearFoodSearch('analysis');
+  const inp = $('#refineInput'); if (inp) inp.value = '';
   confirmTwice.reset();
   state.analysis = null; renderAnalysis();
   toast(t('mealSaved')); renderAll();
@@ -367,13 +505,37 @@ function toggleFavoriteForMeal(mealId) {
 }
 function quickLogFavorite(idx) {
   const fav = db.favs()[idx]; if (!fav) return;
-  const meal = mealFromFavorite(fav, selectedDate(), mealTime.current());
+  const mult = state.favHalf ? 0.5 : 1;
+  const meal = mealFromFavorite(fav, selectedDate(), mealTime.current(), mult);
   const undo = undoable().track('meals', [meal.id]);              // tracked as "did not exist" → Undo removes it
   db.addMeal(meal);
   mealTime.reset(); renderAll();
   // A second tap on the same chip is often a mis-tap: say so, next to the Undo button
   const n = db.meals().filter(m => m.favId === fav.id && m.date === meal.date).length;
-  undo.commit(n > 1 ? t('quickLoggedNth', { name: fav.name, n }) : t('quickLogged', { name: fav.name }));
+  undo.commit(n > 1 ? t('quickLoggedNth', { name: meal.name, n }) : t('quickLogged', { name: meal.name }));
+}
+/** Logs a recent non-favorite meal onto the selected date at the current meal time, with Undo. */
+function quickLogRecent(mealId) {
+  const meal = db.meals().find(m => m.id === mealId); if (!meal) return;
+  const copy = mealCopy(meal, selectedDate(), mealTime.current());
+  const undo = undoable().track('meals', [copy.id]);
+  if (!db.addMeal(copy)) return;
+  mealTime.reset(); renderAll();
+  undo.commit(t('quickLogged', { name: copy.name }));
+}
+/** Copies yesterday's non-demo meals onto the selected date with fresh unique IDs and single-action Undo. */
+function copyYesterdayMeals() {
+  const target = selectedDate(), all = db.meals();
+  const source = yesterdayMealsFor(all, target);
+  if (!source.length) return;
+  const copied = source.map(m => ({
+    ...mealCopy(m, target, m.time),
+    items: Array.isArray(m.items) ? m.items.map(it => ({ ...it })) : []
+  }));
+  const undo = undoable().track('meals', copied.map(m => m.id));
+  if (!db.saveMeals([...all, ...copied])) return;
+  renderAll();
+  undo.commit(t(copied.length === 1 ? 'copiedYesterdayOne' : 'copiedYesterday', { n: copied.length }));
 }
 /** "Log again today": the same meal, today at the current time, with Undo. */
 function logMealAgain(mealId) {
@@ -466,8 +628,10 @@ function setEditorMode(isFavorite) {
 }
 function openMealEditor(mealId) {
   const meal = db.meals().find(m => m.id === mealId); if (!meal) return;
-  state.editing = { mealId, items: editableItems(meal) };
+  const items = editableItems(meal);
+  state.editing = { mealId, items, baseItems: items.map(cloneEditRow), portionPct: 100 };
   setEditorMode(false);
+  clearFoodSearch('edit');
   $('#editMealName').value = meal.name; $('#editMealDate').value = meal.date; $('#editMealTime').value = meal.time;
   renderEditScope(meal);
   renderMealEditor();
@@ -478,13 +642,25 @@ function openMealEditor(mealId) {
 function openFavoriteEditor(idx) {
   const fav = db.favs()[idx]; if (!fav) return;
   modal.close();
-  state.editing = { favId: fav.id, items: editableItems(fav) };
+  const items = editableItems(fav);
+  state.editing = { favId: fav.id, items, baseItems: items.map(cloneEditRow), portionPct: 100 };
   setEditorMode(true);
+  clearFoodSearch('edit');
   $('#editMealName').value = fav.name;
   $('#editScopeWrap').classList.add('hidden');
   renderMealEditor();
   dirtyGuard.reset('mealModal');
   modal.open('mealModal');
+}
+/** Scales all items in #mealModal relative to the initial baseItems snapshot (¼ / ½ / ¾ / 100%). */
+function applyEditPortionPreset(pct) {
+  const ed = state.editing; if (!ed || !Number.isFinite(pct) || !(pct > 0)) return;
+  if (!Array.isArray(ed.baseItems) || ed.baseItems.length !== ed.items.length) ed.baseItems = ed.items.map(cloneEditRow);
+  const factor = pct / 100;
+  ed.items = ed.baseItems.map(b => scaleEditRow(b, factor));
+  ed.portionPct = pct;
+  dirtyGuard.mark('mealModal');
+  renderMealEditor();
 }
 /** What an edit may also touch: the linked favorite and other records that are still identical copies. */
 function editScopeTargets(meal) {
@@ -506,29 +682,47 @@ function renderEditScope(meal) {
 }
 
 function onEditInput(el) {
-  const tr = el.closest('[data-idx]'), i = Number(tr.dataset.idx), item = state.editing?.items[i]; if (!item) return;
+  const tr = el.closest('[data-idx]'), i = Number(tr.dataset.idx), ed = state.editing, item = ed?.items[i]; if (!item) return;
   dirtyGuard.mark('mealModal');
   const field = el.dataset.edit;
-  if (field === 'name') { item.name = el.value; return; }
+  if (field === 'name') {
+    item.name = el.value;
+    if (ed.baseItems?.[i]) ed.baseItems[i].name = el.value;
+    return;
+  }
   const v = num(el.value, NaN); if (!Number.isFinite(v) || v < 0) return;
+  let row;
   if (field === 'weight') {
-    const row = rescaleEditRow(item, Math.round(v));
-    state.editing.items[i] = row;
+    row = rescaleEditRow(item, Math.round(v));
+    ed.items[i] = row;
     EDIT_FIELDS.forEach(f => { $(`[data-edit="${f}"]`, tr).value = row[f]; });
   } else {
-    const row = setEditRowValue(item, field, v);
-    state.editing.items[i] = row;
+    row = setEditRowValue(item, field, v);
+    ed.items[i] = row;
     if (field !== 'cal') $('[data-edit="cal"]', tr).value = row.cal;
   }
+  if (Array.isArray(ed.baseItems) && ed.baseItems[i]) {
+    ed.baseItems[i] = scaleEditRow(row, ed.portionPct > 0 ? 100 / ed.portionPct : 1);
+  }
+  if (ed.portionPct !== 100) { ed.portionPct = null; renderEditPortionButtons(); }
   renderMealEditorTotals();
 }
 function addEditItem() {
   dirtyGuard.mark('mealModal');
-  state.editing.items.push(toEditRow({ name: t('newItem'), weight: 100, cal: 0, p: 0, c: 0, f: 0 }));
+  const row = toEditRow({ name: t('newItem'), weight: 100, cal: 0, p: 0, c: 0, f: 0 });
+  state.editing.items.push(row);
+  if (Array.isArray(state.editing.baseItems)) {
+    state.editing.baseItems.push(scaleEditRow(row, state.editing.portionPct > 0 ? 100 / state.editing.portionPct : 1));
+  }
   renderMealEditor();
   $('#editItemsBody > [data-idx]:last-child [data-edit="name"]')?.select();
 }
-function removeEditItem(idx) { dirtyGuard.mark('mealModal'); state.editing.items.splice(idx, 1); renderMealEditor(); }
+function removeEditItem(idx) {
+  dirtyGuard.mark('mealModal');
+  state.editing.items.splice(idx, 1);
+  state.editing.baseItems?.splice(idx, 1);
+  renderMealEditor();
+}
 /**
  * Saves the edit to this record, plus — when ticked — the linked favorite and/or the records
  * still identical to this one before the edit (each keeps its own date/time).
@@ -828,6 +1022,9 @@ function clearAll() {
   liveJobs.forEach(ctrl => ctrl.abort('USER'));
   state.jobs = []; persistJobs(); renderJobs();
   photoHooks.clear();
+  abortRefine();
+  clearFoodSearch('analysis');
+  const refineInp = $('#refineInput'); if (refineInp) refineInp.value = '';
   state.analysis = null; renderAnalysis();
   state.suggest = null;
   validation.ctrl?.abort?.('USER');
@@ -1052,6 +1249,8 @@ function switchTab(tab, { syncUrl = true, render = true } = {}) {
   });
   $('#todayPanel')?.classList.toggle('hidden', state.tab !== 'today');
   $('#favoritesBar')?.classList.toggle('hidden', state.tab !== 'today');
+  if (state.tab !== 'today') $('#recentMealsBar')?.classList.add('hidden');
+  else if (render) renderRecentMeals(db.meals());
   $('#timeline')?.classList.toggle('hidden', state.tab !== 'today');
   $('#historyWrap')?.classList.toggle('hidden', state.tab !== 'history');
   if (render && state.tab === 'history') renderHistory(db.meals());
@@ -1113,10 +1312,14 @@ const ACTIONS = {
   'toggle-menu': (el, e) => appMenu.set(!appMenu.isOpen(), { focus: e?.detail === 0 ? 'first' : null }),
   'toggle-password': el => togglePasswordVisibility(el),
   'portion': el => applyPortion(Number(el.dataset.pct)),
+  'edit-portion-preset': el => applyEditPortionPreset(Number(el.dataset.pct)),
+  'scale-item': el => scaleItem(el.dataset.scope, Number(el.dataset.idx), Number(el.dataset.mult)),
+  'pick-food-row': el => pickFoodRow(el.dataset.scope, el.dataset.key),
   'delete-meal-edit': deleteMealFromEditor,
   // photos & analysis
   'clear-image': el => clearImage(Number(el.dataset.idx)),
   'analyze': submitAnalysis,
+  'refine-analysis': runRefineAnalysis,
   'job-cancel': el => cancelJob(el.dataset.id),
   'job-retry': el => retryJob(el.dataset.id),
   'job-dismiss': el => dismissJob(el.dataset.id),
@@ -1135,7 +1338,10 @@ const ACTIONS = {
   'edit-remove-item': el => removeEditItem(Number(el.dataset.idx)),
   'save-meal-edit': saveMealEdit,
   'fav-meal': el => toggleFavoriteForMeal(el.dataset.id),
+  'fav-half-toggle': () => { state.favHalf = !state.favHalf; renderFavorites(); },
   'quick-log': el => quickLogFavorite(Number(el.dataset.idx)),
+  'quick-log-recent': el => quickLogRecent(el.dataset.id),
+  'copy-yesterday': copyYesterdayMeals,
   'toggle-fav-form': () => { $('#favForm').classList.toggle('hidden'); setFieldError($('#newFavName'), $('#favError'), ''); },
   'remove-fav': el => removeFavorite(Number(el.dataset.idx)),
   'toggle-ref': el => toggleScaleRef(el.dataset.id),
@@ -1163,6 +1369,7 @@ const ACTIONS = {
   'export-json': exportJSON,
   'delete-weight': () => deleteWeightForDate(),
   'copy-log': copyDiagnostics,
+  'copy-latest-diag': copyLatestDiagnostic,
   'open-validation': openValidation,
   'val-run': runValidation,
   'val-remove-photo': el => removeValidationPhoto(Number(el.dataset.idx)),
@@ -1202,6 +1409,8 @@ const ACTIONS = {
 /** `input` events by element id (data-calc / data-item inputs are matched by attribute). */
 const INPUT_HANDLERS = {
   portionSlider: onPortionInput,
+  resFoodSearch: el => renderFoodSearchResults('analysis', el.value),
+  editFoodSearch: el => renderFoodSearchResults('edit', el.value),
   apiModelSelect: onModelSelectInput,
   customModelInput: () => { $('#currentModelTag').textContent = modalModelTagText(modalModel()); renderTierStatus(); syncApiDirty(); },
   apiKeyInput: () => { $('#apiVerifyStatus').classList.add('hidden'); renderTierStatus(); syncApiDirty(); },
@@ -1239,6 +1448,19 @@ const CHANGE_HANDLERS = {
 };
 const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, favForm: addFavoriteFromForm, refForm: addRefFromForm };
 
+/** Closes an open FOOD_TABLE dropdown (returns true if one was open). */
+function closeOpenFoodSearch(target = null) {
+  let closed = false;
+  for (const [scope, inpId, boxId] of [['edit', '#editFoodSearch', '#editFoodResults'], ['analysis', '#resFoodSearch', '#resFoodResults']]) {
+    const box = $(boxId);
+    if (!box || box.classList.contains('hidden')) continue;
+    if (target && (target.closest?.(boxId) || target.closest?.(inpId))) continue;
+    clearFoodSearch(scope);
+    closed = true;
+  }
+  return closed;
+}
+
 function bindEvents() {
   document.addEventListener('click', e => {
     const el = e.target.closest?.('[data-action]');
@@ -1247,12 +1469,18 @@ function bindEvents() {
       appMenu.set(false, { restoreFocus: fromMenu });   // any click closes the menu; restore focus when activated inside
     }
     if (el) ACTIONS[el.dataset.action]?.(el, e);
+    closeOpenFoodSearch(e.target);
     if (e.target.classList?.contains('modal')) modal.requestClose();   // click on the backdrop
     if (e.target.id === 'keyGuide') closeKeyGuide();
   });
   document.addEventListener('keydown', e => {
     if (dialogA11y.handleTab(e)) return;
     if (appMenu.handleKeydown(e)) return;
+    if (e.key === 'Enter' && e.target?.id === 'refineInput' && !e.isComposing) {
+      e.preventDefault();
+      runRefineAnalysis();
+      return;
+    }
     const tab = e.target?.closest?.('[role="tab"]');
     if (tab && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
       const list = tab.closest?.('[role="tablist"]');
@@ -1270,6 +1498,7 @@ function bindEvents() {
     }
     if (e.key !== 'Escape') return;
     // Closes the innermost layer; first-run onboarding closes via "Set up later" (replays allow Esc)
+    if (closeOpenFoodSearch()) return;
     if (appMenu.isOpen()) appMenu.set(false, { restoreFocus: true });
     else if (keyGuideOpen()) closeKeyGuide();
     else if (onboardingOpen() && onboarding.replay) closeOnboarding();

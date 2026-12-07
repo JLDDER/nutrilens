@@ -490,6 +490,23 @@
 
         <!-- One row per food item: name, then grams / kcal / P / C / F (same layout as the meal editor) -->
         <div id="resTableBody" class="divide-y divide-slate-100 dark:divide-night-border"></div>
+
+        <!-- Inline 332-item FOOD_TABLE live search -->
+        <div class="relative">
+          <input
+            type="search"
+            id="resFoodSearch"
+            autocomplete="off"
+            data-food-search="analysis"
+            data-i18n-placeholder="foodSearchPh"
+            data-i18n-aria-label="foodSearchLabel"
+            class="field w-full py-1.5 text-base sm:text-sm" />
+          <div
+            id="resFoodResults"
+            role="listbox"
+            class="hidden mt-1 panel max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-night-border"></div>
+        </div>
+
         <div class="flex flex-wrap items-center justify-between gap-2">
           <button type="button" data-action="add-analysis-item" class="btn btn-soft text-xs">
             <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
@@ -502,6 +519,28 @@
             <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
             <span data-i18n="btnDiscardResult"></span>
           </button>
+        </div>
+
+        <!-- Post-scan conversational refinement -->
+        <div id="refineBar" class="panel p-2.5 space-y-1.5">
+          <label for="refineInput" class="block text-xs font-bold text-slate-600 dark:text-slate-300" data-i18n="refineLabel"></label>
+          <div class="flex items-center gap-1.5 min-w-0">
+            <input
+              type="text"
+              id="refineInput"
+              maxlength="300"
+              data-i18n-placeholder="refinePlaceholder"
+              data-i18n-aria-label="refineLabel"
+              class="field flex-1 min-w-0 py-1.5 text-base sm:text-sm" />
+            <button
+              type="button"
+              id="refineBtn"
+              data-action="refine-analysis"
+              class="btn btn-soft px-3 py-1.5 text-xs font-bold shrink-0 whitespace-nowrap">
+              <svg id="refineIcon" class="icon text-emerald-700 dark:text-emerald-400" aria-hidden="true"><use href="#i-refresh"/></svg>
+              <span id="refineBtnText" data-i18n="refineBtn"></span>
+            </button>
+          </div>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -535,6 +574,13 @@
           </summary>
           <p id="resReasoning" class="mt-2 text-slate-600 dark:text-slate-300 leading-relaxed text-pretty"></p>
           <p id="resMeta" class="mt-2 text-xs text-slate-500 mono"></p>
+          <div id="resDiagRow" class="mt-2.5 flex justify-end">
+            <button
+              type="button"
+              data-action="copy-latest-diag"
+              class="btn btn-soft text-xs px-3 py-1.5"
+              data-i18n="btnCopyLatestDiag"></button>
+          </div>
         </details>
       </div>
     </section>
@@ -584,11 +630,33 @@
         </div>
 
         <div id="favoritesBar" class="mb-4">
-          <div class="text-sm text-slate-600 dark:text-slate-300 mb-2 flex items-center gap-1.5">
-            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-star"/></svg>
-            <span data-i18n="favTitle"></span>
+          <div class="text-sm text-slate-600 dark:text-slate-300 mb-2 flex items-center justify-between gap-2">
+            <span class="flex items-center gap-1.5 min-w-0">
+              <svg class="icon text-slate-500 dark:text-night-muted shrink-0" aria-hidden="true"><use href="#i-star"/></svg>
+              <span data-i18n="favTitle"></span>
+            </span>
+            <button
+              type="button"
+              id="favHalfToggle"
+              data-action="fav-half-toggle"
+              aria-pressed="false"
+              data-i18n-aria-label="favHalfAria"
+              class="inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full border text-xs mono shrink-0
+                     border-slate-200 dark:border-night-border bg-white dark:bg-night-panel text-slate-600 dark:text-slate-300
+                     hover:border-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2
+                     focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+              <span id="favHalfLabel" data-i18n="favHalfMode"></span>
+            </button>
           </div>
           <div id="favoritesList" class="flex flex-wrap gap-2"></div>
+        </div>
+
+        <div id="recentMealsBar" class="hidden mb-4">
+          <div class="text-xs text-slate-500 dark:text-slate-400 mb-1.5 flex items-center gap-1.5">
+            <svg class="icon text-slate-400 dark:text-night-muted" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
+            <span data-i18n="recentMealsTitle"></span>
+          </div>
+          <div id="recentMealsList" class="flex gap-2 overflow-x-auto pb-1"></div>
         </div>
 
         <div id="timeline" class="divide-y divide-slate-100 dark:divide-night-border"></div>
@@ -1173,13 +1241,17 @@
           <div class="grid grid-cols-2 gap-2">
             <button
               type="button"
-              data-action="copy-log"
-              class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLog"></span></button>
+              data-action="copy-latest-diag"
+              class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLatestDiag"></span></button>
             <button
               type="button"
-              data-action="clear-log"
-              class="btn btn-soft text-xs py-2"><span data-i18n="btnClearLog"></span></button>
+              data-action="copy-log"
+              class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLog"></span></button>
           </div>
+          <button
+            type="button"
+            data-action="clear-log"
+            class="btn btn-soft text-xs py-2 w-full"><span data-i18n="btnClearLog"></span></button>
           <button type="button" data-action="open-validation" class="btn btn-soft text-xs py-2 w-full">
             <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-scale"/></svg>
             <span data-i18n="valOpen"></span>
@@ -1549,8 +1621,45 @@
           <input type="time" id="editMealTime" class="field w-full" />
         </label>
       </div>
+      <!-- Whole-meal portion presets (relative to initial snapshot when modal opened) -->
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between text-xs font-bold text-slate-600 dark:text-slate-300">
+          <span data-i18n="portionLabel"></span>
+          <span id="editPortionPctText" class="mono text-emerald-700 dark:text-emerald-400">100%</span>
+        </div>
+        <div class="grid grid-cols-4 gap-2" role="group" id="editPortionButtons" data-i18n-aria-label="portionLabel">
+          <button type="button" data-action="edit-portion-preset" data-pct="25" aria-pressed="false" class="btn btn-soft py-1.5 text-xs">¼</button>
+          <button type="button" data-action="edit-portion-preset" data-pct="50" aria-pressed="false" class="btn btn-soft py-1.5 text-xs">½</button>
+          <button type="button" data-action="edit-portion-preset" data-pct="75" aria-pressed="false" class="btn btn-soft py-1.5 text-xs">¾</button>
+          <button
+            type="button"
+            data-action="edit-portion-preset"
+            data-pct="100"
+            aria-pressed="true"
+            class="btn btn-primary py-1.5 text-xs"
+            data-i18n="portionAll"></button>
+        </div>
+      </div>
+
       <!-- One card per food item: name, grams and the four nutrient values -->
       <div id="editItemsBody" class="space-y-2"></div>
+
+      <!-- Inline 332-item FOOD_TABLE live search -->
+      <div class="relative">
+        <input
+          type="search"
+          id="editFoodSearch"
+          autocomplete="off"
+          data-food-search="edit"
+          data-i18n-placeholder="foodSearchPh"
+          data-i18n-aria-label="foodSearchLabel"
+          class="field w-full py-1.5 text-base sm:text-sm" />
+        <div
+          id="editFoodResults"
+          role="listbox"
+          class="hidden mt-1 panel max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-night-border"></div>
+      </div>
+
       <div class="flex flex-wrap items-center justify-between gap-3">
         <button type="button" data-action="edit-add-item" class="btn btn-soft text-xs">
           <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>

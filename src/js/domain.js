@@ -524,13 +524,54 @@ function linkMealsToFavoritesByName(meals, favs) {
 }
 
 const favoriteFromMeal = m => ({ name: m.name, cal: m.cal, p: m.p, c: m.c, f: m.f, reasoning: m.reasoning || '', items: m.items });
-function mealFromFavorite(fav, date, time) {
-  const items = Array.isArray(fav.items) && fav.items.length ? fav.items.map(sanitizeItem)
+function mealFromFavorite(fav, date, time, mult = 1) {
+  const k = Number.isFinite(mult) && mult > 0 ? mult : 1;
+  const baseItems = Array.isArray(fav.items) && fav.items.length ? fav.items.map(sanitizeItem)
     : [{ name: fav.name, weight: 350, cal: fav.cal, p: fav.p, c: fav.c, f: fav.f }];   // legacy favorites have no item list
+  const items = k === 1 ? baseItems : baseItems.map(it => roundItem({
+    ...it, weight: Math.round(it.weight * k), cal: it.cal * k, p: it.p * k, c: it.c * k, f: it.f * k
+  }));
+  const name = k === 0.5 ? `${fav.name}${t('halfPortionSuffix')}`.slice(0, 120) : fav.name;
   return {
-    id: uid(), date, time, name: fav.name, angleCount: 0, reasoning: fav.reasoning || '',
-    cal: fav.cal, p: fav.p, c: fav.c, f: fav.f, items, favId: fav.id
+    id: uid(), date, time, name, angleCount: 0, reasoning: fav.reasoning || '',
+    cal: k === 1 ? fav.cal : Math.round(fav.cal * k),
+    p: k === 1 ? fav.p : Math.round(fav.p * k),
+    c: k === 1 ? fav.c : Math.round(fav.c * k),
+    f: k === 1 ? fav.f : Math.round(fav.f * k),
+    items, favId: fav.id
   };
+}
+/** Distinct non-demo meals in [today - days .. today] not already in favorites, ranked by frequency then recency. Pure. */
+function recentUniqueMeals(meals, favorites, today = todayStr(), days = 7, limit = 6) {
+  if (!DATE_RE.test(today) || !(limit > 0)) return [];
+  const norm = s => cleanText(s, 120).toLowerCase();
+  const favNames = new Set((Array.isArray(favorites) ? favorites : []).map(f => norm(f?.name)).filter(Boolean));
+  const from = shiftDate(today, -Math.max(0, Math.round(num(days, 7))));
+  const groups = new Map();
+  for (const m of Array.isArray(meals) ? meals : []) {
+    if (!m || m.demo || !DATE_RE.test(m.date) || m.date < from || m.date > today) continue;
+    const key = norm(m.name);
+    if (!key || favNames.has(key)) continue;
+    const stamp = `${m.date} ${TIME_RE.test(m.time) ? m.time : '00:00'}`;
+    const cur = groups.get(key);
+    if (!cur) groups.set(key, { count: 1, latest: stamp, meal: m });
+    else {
+      cur.count += 1;
+      if (stamp >= cur.latest) { cur.latest = stamp; cur.meal = m; }
+    }
+  }
+  return [...groups.values()]
+    .sort((a, b) => (b.count - a.count) || b.latest.localeCompare(a.latest))
+    .slice(0, limit)
+    .map(g => ({ ...g.meal, count: g.count }));
+}
+/** Non-demo meals from the day before `targetDate`, sorted chronologically by time. Pure. */
+function yesterdayMealsFor(meals, targetDate = todayStr()) {
+  if (!DATE_RE.test(targetDate)) return [];
+  const prev = shiftDate(targetDate, -1);
+  return (Array.isArray(meals) ? meals : [])
+    .filter(m => m && !m.demo && m.date === prev)
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 }
 /** A hand-entered favorite always has kcal and protein; carbs and fat are optional.
  *  When both are omitted/blank, carbs default to 50 % of energy (capped by protein) and fat takes the rest. */

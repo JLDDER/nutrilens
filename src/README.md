@@ -26,7 +26,7 @@ Non-photos modules never reference `photos.*` or `photoStore.*` directly; they c
 | # | File | Responsibility |
 |---|---|---|
 | 1 | `js/i18n.js` | Bilingual UI strings (`zh` / `en`), one key per line |
-| 2 | `js/foods.js` | **332** as-served cooked-food & topping composition rows (generated; every row cites 衛福部 TFND, 日本食品標準成分表 八訂, or USDA; organized into 8 semantic buckets via `groupedFoodKeys()`) |
+| 2 | `js/foods.js` | **332** as-served cooked-food & topping composition rows (generated; every row cites 衛福部 TFND / HPA, 日本食品標準成分表 八訂, or USDA; organized into 8 semantic buckets via `groupedFoodKeys()`) |
 | 3 | `js/fat.js` | Pure fat ledger (《NutriLens_脂肪帳本規格》 v9.2): cooking oil absorption (八訂 表 13 / 14), note parsing (`湯沒喝完`, `在家煮沒放油`, `去皮`, 1-char core & `REMOVE` oil guards), context, dish & topping rules, soup oil |
 | 4 | `js/config.js` | App constants, `STORAGE_KEYS`, `CONFIG`, `AUTO_MODEL`, pure utilities (`sha256Hex`, `keyHash`, `csvCell`, `fmtNum`), `t()`, and `photoHooks` / `registerPhotoHooks` |
 | 5 | `js/storage.js` | `localStorage` wrapper, Claude cloud sync, sanitizers, `db` repository, `keyTierCache`, ordered data migrations (`nutrilens_schema_version` = 3), demo seeding, and JSON/CSV backup I/O |
@@ -88,7 +88,7 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
 
 - **Precise (default)** — prompt **v15**, up to 3 requests. The model identifies foods, cooking method and portion
   (from container, area and thickness); composition comes from `js/foods.js` (**332** as-served foods and toppings in
-  8 semantic buckets via `groupedFoodKeys()`, citing 衛福部 TFND, 日本食品標準成分表 八訂, and USDA) when food and
+  8 semantic buckets via `groupedFoodKeys()`, citing 衛福部 TFND / HPA, 日本食品標準成分表 八訂, and USDA) when food and
   method match (`findFoodFor` handles units, Chinese numerals, drink sweetness, cooking prefixes, plain-veg stir-fry
   fallback, and liquid-whey / skinless `meat_fat` negative guards), otherwise from the model;
   oil is added from measured absorption rates only when the value excludes it (`#29` guard without an upper cliff,

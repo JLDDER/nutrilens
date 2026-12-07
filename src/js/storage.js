@@ -667,7 +667,9 @@ const db = {
     return cached?.freeFlash || CONFIG.gemini.defaultModel;
   },
   /** Precise is the default (validation: ~89% vs ~77% kcal accuracy); only an explicit choice selects standard. */
-  analysisMode: () => (store.str(STORAGE_KEYS.analysisMode) === 'standard' ? 'standard' : 'precise')
+  analysisMode: () => (store.str(STORAGE_KEYS.analysisMode) === 'standard' ? 'standard' : 'precise'),
+  perfLog: () => perfLog.all(),
+  recordPerf: record => perfLog.push(record)
 };
 const isAutoModel = () => !IS_CLAUDE && db.modelSetting() === AUTO_MODEL;
 
@@ -914,4 +916,18 @@ async function copyDiagnostics() {
   const text = JSON.stringify([...records].reverse(), null, 2);     // newest first: survives a truncated paste
   try { await navigator.clipboard.writeText(text); toast(t('logCopied', { n: records.length })); }
   catch { download(new Blob([text], { type: 'application/json' }), `NutriLens_diag_${todayStr()}.json`).then(ok => ok && toast(t('logDownloaded'))); }
+}
+/** Formatted JSON of the single newest perfLog entry, or null when empty. */
+function formatLatestDiagnostic() {
+  const latest = db.perfLog().at(-1);
+  return latest ? JSON.stringify(latest, null, 2) : null;
+}
+/** Copies only the single latest diagnostic entry to clipboard (falls back to JSON download). */
+async function copyLatestDiagnostic() {
+  const text = formatLatestDiagnostic(); if (!text) return toast(t('logEmpty'), 'error');
+  try { await navigator.clipboard.writeText(text); toast(t('logLatestCopied')); }
+  catch {
+    download(new Blob([text], { type: 'application/json' }), `NutriLens_diag_latest_${todayStr()}.json`)
+      .then(ok => ok && toast(t('logDownloaded')));
+  }
 }

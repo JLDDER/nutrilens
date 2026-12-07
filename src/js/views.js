@@ -142,10 +142,11 @@ function renderAll() {
   const dayMeals = meals.filter(m => m.date === date);
   renderDateChrome(date);
   renderDashboard(dayMeals, db.goalsFor(date), date);
-  renderTimeline(dayMeals);
+  renderTimeline(dayMeals, meals);
   if (state.tab === 'history') renderHistory(meals);
   renderWeight();
   renderFavorites();
+  renderRecentMeals(meals);
   renderBanner();
 }
 
@@ -367,12 +368,20 @@ const emptyPlateIllustration = () => `
     <path d="M27 32a15 15 0 0 1 13-7" class="stroke-emerald-600/60 dark:stroke-emerald-400/60" stroke-width="1.75" stroke-linecap="round"/>
   </svg>`;
 
-function renderTimeline(dayMeals) {
+function renderTimeline(dayMeals, allMeals = null) {
   const el = $('#timeline');
   if (!dayMeals.length) {
+    const prev = yesterdayMealsFor(allMeals || db.meals(), selectedDate());
+    const copyBtn = prev.length ? `<div class="mt-4">
+      <button type="button" data-action="copy-yesterday"
+        class="btn btn-outline border-emerald-300 dark:border-emerald-700/70 bg-emerald-50/70
+               dark:bg-emerald-950/35 text-emerald-800 dark:text-emerald-300
+               hover:bg-emerald-100/70 dark:hover:bg-emerald-950/60 text-sm px-4 py-2">
+        ${icon('rotate-ccw')}<span>${esc(t(prev.length === 1 ? 'copyYesterdayBtnOne' : 'copyYesterdayBtn', { n: prev.length }))}</span>
+      </button></div>` : '';
     el.innerHTML = `<div class="text-center py-10 text-slate-500 dark:text-night-muted">${emptyPlateIllustration()}
       <div class="text-base font-bold text-slate-700 dark:text-slate-200">${t('noMeals')}</div>
-      <p class="text-sm mt-1 text-pretty">${t('noMealsHint')}</p></div>`;
+      <p class="text-sm mt-1 text-pretty">${t('noMealsHint')}</p>${copyBtn}</div>`;
     return;
   }
   const favIds = new Set(db.favs().map(f => f.id));               // ★ = the meal is linked to an existing favorite
@@ -509,13 +518,50 @@ function renderHistory(meals) {
   }).join('');
 }
 
+const FAV_HALF_CLS = {
+  on: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full border text-xs font-bold mono shrink-0 '
+    + 'bg-emerald-600 border-emerald-600 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 '
+    + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
+  off: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full border text-xs mono shrink-0 '
+    + 'border-slate-200 dark:border-night-border bg-white dark:bg-night-panel text-slate-600 dark:text-slate-300 '
+    + 'hover:border-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2 '
+    + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
+};
+
 function renderFavorites() {
-  const favs = db.favs();
-  $('#favoritesList').innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
+  const favs = db.favs(), half = !!state.favHalf, mult = half ? 0.5 : 1;
+  const toggle = $('#favHalfToggle'), label = $('#favHalfLabel');
+  if (toggle) {
+    toggle.setAttribute('aria-pressed', String(half));
+    toggle.className = FAV_HALF_CLS[half ? 'on' : 'off'];
+    toggle.classList.toggle('hidden', favs.length === 0);
+  }
+  if (label) {
+    label.dataset.i18n = half ? 'favHalfOn' : 'favHalfMode';
+    label.textContent = t(label.dataset.i18n);
+  }
+  const list = $('#favoritesList');
+  if (!list) return;
+  list.innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
     <button type="button" data-action="quick-log" data-idx="${i}"
       class="btn btn-soft px-3 py-2 max-w-full text-left">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
       <span class="min-w-0 [overflow-wrap:anywhere]">${esc(f.name)}</span>
-      <span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1 shrink-0 whitespace-nowrap">${fmtNum(Math.round(f.cal))} kcal</span></button>`).join('');
+      <span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1 shrink-0 whitespace-nowrap">${half ? '½ · ' : ''}${fmtNum(Math.round(f.cal * mult))} kcal</span></button>`).join('');
+}
+
+/** Compact horizontal chip strip for recent non-favorite meals (hidden when empty). */
+function renderRecentMeals(meals = db.meals()) {
+  const bar = $('#recentMealsBar'), list = $('#recentMealsList');
+  if (!bar || !list) return;
+  const recent = recentUniqueMeals(meals, db.favs(), todayStr(), 7, 6);
+  bar.classList.toggle('hidden', !recent.length || state.tab !== 'today');
+  list.innerHTML = recent.map(m => `
+    <button type="button" data-action="quick-log-recent" data-id="${esc(m.id)}"
+      class="btn btn-outline shrink-0 px-3 py-1.5 text-xs max-w-[220px] text-left">
+      ${icon('plus', 'text-emerald-600 dark:text-emerald-400 shrink-0')}
+      <span class="truncate">${esc(m.name)}</span>
+      <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0 whitespace-nowrap">${fmtNum(Math.round(m.cal))} kcal</span>
+    </button>`).join('');
 }
 
 function renderFavManage() {
@@ -635,8 +681,29 @@ const itemNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
   <input type="text" inputmode="decimal" data-numeric data-item="${field}" value="${esc(value)}"
     class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
            dark:text-slate-100 w-full" /></label>`;
+const itemScaleChips = (scope, i) => `
+  <div class="flex items-center gap-1 shrink-0">
+    <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="0.5"
+      aria-label="${esc(t('scaleItemHalf'))}"
+      class="px-2 min-h-[28px] rounded-md border border-slate-200 dark:border-night-border
+             bg-slate-50 dark:bg-night-panel hover:bg-emerald-50 dark:hover:bg-night-hover
+             text-xs mono text-slate-600 dark:text-slate-300 transition-colors
+             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+             dark:focus-visible:ring-emerald-400">½</button>
+    <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="1.5"
+      aria-label="${esc(t('scaleItemMore'))}"
+      class="px-2 min-h-[28px] rounded-md border border-slate-200 dark:border-night-border
+             bg-slate-50 dark:bg-night-panel hover:bg-emerald-50 dark:hover:bg-night-hover
+             text-xs mono text-slate-600 dark:text-slate-300 transition-colors
+             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+             dark:focus-visible:ring-emerald-400">1.5×</button>
+  </div>`;
+
 function analysisItemTemplate(it, i) {
   const n = itemNutrients(it, state.portion);
+  const sub = it.src
+    ? `<p class="text-xs text-slate-500 dark:text-slate-400 min-w-0 flex-1">${esc(itemSourceText(it.src))}</p>`
+    : `<span class="text-xs text-slate-400 dark:text-night-muted">${esc(t('scaleItemLabel'))}</span>`;
   return `<div data-idx="${i}" class="py-3 first:pt-0 last:pb-0 space-y-2">
     <div class="flex items-center gap-2">
       <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
@@ -646,7 +713,9 @@ function analysisItemTemplate(it, i) {
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
                dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>
-    ${it.src ? `<p class="text-xs text-slate-500 dark:text-slate-400">${esc(itemSourceText(it.src))}</p>` : ''}
+    <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
+      ${sub}${itemScaleChips('analysis', i)}
+    </div>
     <div class="${NUM_GRID}">
       ${itemNum('weight', Math.round(effectiveWeight(it, state.portion)), 'unitGram')}
       ${itemNum('cal', n.cal, 'unitKcal')}
@@ -655,6 +724,45 @@ function analysisItemTemplate(it, i) {
       ${itemNum('f', n.f, 'shortF')}
     </div>
   </div>`;
+}
+
+/** Renders the clickable FOOD_TABLE match dropdown for #analysisResultBox ('analysis') or #mealModal ('edit'). */
+function renderFoodSearchResults(scope, query) {
+  const box = $(scope === 'edit' ? '#editFoodResults' : '#resFoodResults');
+  if (!box) return;
+  const q = String(query || '').trim();
+  if (!q) { box.innerHTML = ''; box.classList.add('hidden'); return; }
+  const hits = searchFoods(q, 8);
+  box.classList.remove('hidden');
+  if (!hits.length) {
+    box.innerHTML = `<div class="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">${esc(t('foodSearchEmpty'))}</div>`;
+    return;
+  }
+  box.innerHTML = hits.map(r => `
+    <button type="button" role="option" data-action="pick-food-row" data-scope="${scope}" data-key="${esc(r.key)}"
+      class="w-full text-left px-3 py-2 min-h-[40px] flex items-center justify-between gap-2 text-xs
+             hover:bg-emerald-50/70 dark:hover:bg-night-hover transition-colors
+             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+             dark:focus-visible:ring-emerald-400">
+      <span class="min-w-0">
+        <span class="font-bold text-sm text-slate-800 dark:text-slate-100 block truncate">${esc(r.key)}</span>
+        <span class="mono text-slate-500 dark:text-slate-400">100 g · P ${r.p} · C ${r.c} · F ${r.f}</span>
+      </span>
+      <span class="mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap">${fmtNum(Math.round(r.cal))} kcal</span>
+    </button>`).join('');
+}
+
+/** Syncs #refineInput / #refineBtn busy state without rebuilding the whole analysis editor. */
+function renderRefineState() {
+  const busy = !!state.analysis?.refining;
+  const inp = $('#refineInput'), btn = $('#refineBtn'), txt = $('#refineBtnText'), ic = $('#refineIcon');
+  if (inp) inp.disabled = busy;
+  if (btn) btn.disabled = busy;
+  if (txt) txt.textContent = t(busy ? 'refineBusy' : 'refineBtn');
+  if (ic) {
+    ic.querySelector?.('use')?.setAttribute?.('href', busy ? '#i-loader' : '#i-refresh');
+    ic.classList?.toggle('animate-spin', busy);
+  }
 }
 
 /** "查表：白飯（衛福部…）· 炒，含油約 6 g · 1.5 碗" — where each number came from (precise mode). */
@@ -720,8 +828,11 @@ function renderAnalysis() {
   }
   $('#resReasoning').textContent = a.reasoning;
   $('#resMeta').textContent = analysisMetaText(a);
+  const diagRow = $('#resDiagRow');
+  if (diagRow) diagRow.classList.toggle('hidden', !!a.isDemo || !db.perfLog().length);
   $('#resTableBody').innerHTML = a.items.map(analysisItemTemplate).join('');
   $('#firstResultHint').classList.toggle('hidden', store.has(STORAGE_KEYS.hintResult));
+  renderRefineState();
   renderAnalysisTotals();
 }
 
@@ -1123,6 +1234,10 @@ function editRowTemplate(it, i) {
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
                dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>
+    <div class="flex items-center justify-between gap-2">
+      <span class="text-xs text-slate-500 dark:text-night-muted">${esc(t('scaleItemLabel'))}</span>
+      ${itemScaleChips('edit', i)}
+    </div>
     <div class="${NUM_GRID}">
       ${editNum('weight', Math.round(it.weight), 'unitGram')}
       ${editNum('cal', Math.round(it.cal), 'unitKcal')}
@@ -1132,13 +1247,26 @@ function editRowTemplate(it, i) {
     </div>
   </div>`;
 }
+function renderEditPortionButtons(pct = state.editing?.portionPct) {
+  const txt = $('#editPortionPctText');
+  if (txt) txt.textContent = Number.isFinite(pct) ? `${pct}%` : '--';
+  $$('[data-action="edit-portion-preset"]').forEach(b => {
+    const on = Number.isFinite(pct) && Number(b.dataset.pct) === pct;
+    b.classList.toggle('btn-primary', on);
+    b.classList.toggle('btn-soft', !on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
 function renderMealEditor() {
-  $('#editItemsBody').innerHTML = state.editing.items.map(editRowTemplate).join('');
+  const body = $('#editItemsBody');
+  if (body) body.innerHTML = state.editing.items.map(editRowTemplate).join('');
+  renderEditPortionButtons();
   renderMealEditorTotals();
 }
 function renderMealEditorTotals() {
   const tot = roundedTotals(state.editing.items);
-  $('#editTotals').textContent = `${fmtNum(tot.cal)} kcal · P ${tot.p} g · C ${tot.c} g · F ${tot.f} g`;
+  const el = $('#editTotals');
+  if (el) el.textContent = `${fmtNum(tot.cal)} kcal · P ${tot.p} g · C ${tot.c} g · F ${tot.f} g`;
 }
 
 function renderCloudStatus() {

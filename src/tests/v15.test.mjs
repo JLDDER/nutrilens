@@ -398,6 +398,9 @@ describe('Wave A — API, slots, mediaResolution, search resilience & Stage 2', 
       });
     });
     app.run(`
+      globalThis.__suggestTimeouts = [];
+      const __origSetTimeout = globalThis.setTimeout;
+      globalThis.setTimeout = (fn, ms, ...args) => { globalThis.__suggestTimeouts.push(ms); return __origSetTimeout(fn, ms, ...args); };
       renderSuggest = () => {};
       toast = () => {};
       state.suggest = {
@@ -408,6 +411,9 @@ describe('Wave A — API, slots, mediaResolution, search resilience & Stage 2', 
     await app.get('runSuggest')();
     assert.deepEqual(modelsCalled, ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.8-flash'],
       'round 2 must reuse winning backup model gemini-3.8-flash instead of retrying failed gemini-4-neon');
+    const maxTimeoutMs = Math.max(...plain(app.get('__suggestTimeouts')));
+    assert.ok(maxTimeoutMs >= 255_000,
+      `2-call Gemini 4 suggest outerTimeoutMs must be >= 255_000, got ${maxTimeoutMs}`);
   });
 
   test('13. validation.js blocks concurrent re-entry when validation.ctrl is active', async () => {

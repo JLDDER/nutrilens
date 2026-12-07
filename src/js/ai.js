@@ -661,6 +661,14 @@ const SUGGEST_TASK = {
   summarize: r => ({ meals: Array.isArray(r.parsed?.meals) ? r.parsed.meals.length : 0 })
 };
 
+const REFINE_TASK = {
+  get schema() { return PRECISE_SCHEMA; },
+  search: true,
+  parse: PRECISE_TASK.parse,
+  thinking: thinkingAttemptsMinLow,
+  summarize: PRECISE_TASK.summarize
+};
+
 /** Maps a Stage 2 opinion aligned to `unlabeledItems` back into full `totalLen`-sized arrays (`fromLabel` indices stay empty). Pure. */
 function remapAlignedEstimates(aligned, unlabeledIdx, totalLen) {
   if (unlabeledIdx.length === totalLen) return aligned;
@@ -838,3 +846,116 @@ const jobTimeoutMs = (mode, thinkingLevel = null, modelTimeoutMs = 0) => {
   return thinkingLevel === 'medium' || thinkingLevel === 'high' || modelTimeoutMs >= 90_000
     ? Math.max(base, 210_000) : base;
 };
+
+/** Resolves single-call fast model/thinking/backups for post-scan conversational refinement. Pure. */
+function resolveRefineTarget(route) {
+  if (IS_CLAUDE || route?.routeKind === 'claude') {
+    return { model: route.model, thinkingLevel: null, timeoutMs: null, autoMode: false, freeModel: null, backups: [] };
+  }
+  const fastPaid = CONFIG.precise.paidWeightModels[0];
+  const isPaidNeon = route.routeKind === 'paidNoLabel' && route.model === CONFIG.gemini.autoRoutes.paidNoLabel.model && fastPaid;
+  const model = isPaidNeon ? fastPaid : route.model;
+  const backups = isPaidNeon
+    ? [...new Set([route.model, ...(route.backups || [])])].filter(m => m !== model)
+    : (route.backups || []);
+  return {
+    model, thinkingLevel: 'low', timeoutMs: route.timeoutMs || modelTimeoutFor(model),
+    autoMode: !!route.auto, freeModel: route.freeModel ?? null, backups
+  };
+}
+
+/** Builds a perfLog diagnostic record for a single post-scan refinement call. Pure. */
+function buildRefineDiagRecord(opts, { instruction, images, slots, hasNutritionLabel, replyLang }) {
+  return {
+    id: opts.jobId || uid().slice(0, 8), at: new Date().toISOString(), mode: 'refine', analysisMode: 'refine',
+    model: db.model(), lang: replyLang, hasNutritionLabel,
+    slots: slots ? [...slots] : images.map((_, i) => i), promptVersion: CONFIG.precise.promptVersion,
+    photoCount: images.length, refs: Array.isArray(opts.refs) ? opts.refs : [],
+    noteChars: String(opts.note || '').length, instructionChars: instruction.length,
+    runs: [], outcome: 'unknown', ua: navigator.userAgent
+  };
+}
+
+/** Dispatches one refinement request to Claude (no Gemini-only flags) or Gemini (fast fallback chain). */
+async function callRefineModel({ apiKey, target, parts, system, signal, rec }) {
+  if (!IS_CLAUDE) {
+    return gemini.generateWithFallback({
+      key: apiKey, model: target.model, parts, system, signal, rec, task: REFINE_TASK,
+      backups: target.backups, thinkingLevel: target.thinkingLevel, timeoutMs: target.timeoutMs,
+      autoMode: target.autoMode, freeModel: target.freeModel
+    });
+  }
+  const run = { model: target.model, startMs: 0, attempts: [] };
+  rec.runs.push(run);
+  try {
+    const res = await claudeAI.generate({ model: target.model, parts, system, signal, run, task: REFINE_TASK });
+    Object.assign(run, { result: 'ok', endMs: res.meta.ms });
+    rec.winner = res.meta.model;
+    return res;
+  } catch (err) {
+    Object.assign(run, { result: signal.aborted ? 'aborted' : 'error', error: String(err.message || err).slice(0, 400) });
+    throw err;
+  }
+}
+
+/**
+ * Single-call conversational refinement on an existing meal analysis (no redundant Stage 2 re-estimation).
+ * Applies combined note (`note` + `instruction`) through combinePrecise + scaleToPackage and logs a `mode: 'refine'` perf record.
+ */
+async function refineAnalysis(opts = {}) {
+  const apiKey = opts.apiKey ?? db.apiKey();
+  if (!apiKey) throw new Error(t('refineNeedKey'));
+  const instruction = cleanText(opts.instruction, 300);
+  if (!instruction) throw new Error(t('refineNeedText'));
+  const images = Array.isArray(opts.images) ? opts.images.filter(Boolean) : [];
+  const slots = Array.isArray(opts.slots) && opts.slots.length === images.length ? opts.slots : null;
+  const hasNutritionLabel = Boolean(opts.hasNutritionLabel), replyLang = opts.replyLang || opts.lang || lang;
+  const startedAt = Date.now();
+  const rec = buildRefineDiagRecord(opts, { instruction, images, slots, hasNutritionLabel, replyLang });
+  const ctrl = new AbortController(), extSignal = opts.signal || null;
+  const forwardAbort = () => ctrl.abort(extSignal.reason);
+  if (extSignal?.aborted) forwardAbort();
+  else extSignal?.addEventListener('abort', forwardAbort, { once: true });
+  let timer = null;
+  try {
+    const route = await resolveJobRoute(apiKey, { hasNutritionLabel, images }, { signal: ctrl.signal });
+    const target = resolveRefineTarget(route);
+    rec.model = target.model; rec.route = route.routeKind;
+    const outerTimeoutMs = Math.max(CONFIG.gemini.timeoutMs, (target.timeoutMs || CONFIG.gemini.modelTimeoutMs) + 15_000);
+    timer = armTimeout(() => ctrl.abort('TIMEOUT'), outerTimeoutMs);
+    const prompt = buildRefinePrompt({
+      currentName: opts.currentName || '', currentItems: opts.currentItems || [], instruction,
+      note: opts.note || '', refs: opts.refs || [], hasNutritionLabel, slots, photoCount: images.length, replyLang
+    });
+    const parts = [{ text: prompt.user }, ...buildImageParts(images, slots, { model: target.model, hasNutritionLabel })];
+    const res = await callRefineModel({ apiKey, target, parts, system: prompt.system, signal: ctrl.signal, rec });
+    const combinedNote = [opts.note, instruction].filter(Boolean).join('；');
+    const items = scaleToPackage(combinePrecise(res.rawItems, { note: combinedNote }), res.packageKcal);
+    rec.outcome = 'ok';
+    rec.precise = {
+      weightSets: 0, weightStrategy: 'refine', mainWeight: 1, packageKcal: res.packageKcal,
+      items: items.map(it => ({
+        n: it.name, med: it.weight, src: it.src.kind, sub: it.src.sub,
+        oil: it.src.oilG, led: it.src.ledger, fr: it.src.fatRange, unc: it.src.uncertain
+      }))
+    };
+    return {
+      name: String(res.name || opts.currentName || '').slice(0, 120),
+      reasoning: String(res.reasoning || ''), summary: String(res.reasoning || ''),
+      items, modelUsed: res.modelUsed, meta: res.meta, totalMs: Date.now() - startedAt, precise: true, refined: true
+    };
+  } catch (err) {
+    const aborted = err?.name === 'AbortError' || ctrl.signal.aborted;
+    const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
+    rec.outcome = timedOut ? 'timeout' : aborted ? 'cancelled' : 'error';
+    rec.error = String(err?.message || err).slice(0, 300);
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    extSignal?.removeEventListener('abort', forwardAbort);
+    rec.totalMs = Date.now() - startedAt;
+    db.recordPerf(rec);
+  }
+}
+
+const ai = { refineAnalysis };

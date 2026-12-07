@@ -25,6 +25,8 @@ const state = {
   tab: 'today',
   dataTab: 'favs',
   theme: 'light',
+  /** Half-portion quick-log toggle on #favoritesBar (false = 1x default, true = 0.5x). */
+  favHalf: false,
   /** Meal-suggestion dialog: { slots, result, avoid, busy, correcting, error, ctrl } (see openSuggest), or null before first use. */
   suggest: null
 };
@@ -424,7 +426,7 @@ const dirtyGuard = {
     return false;
   }
 };
-const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysisDirty || dirtyGuard.anyDirty();
+const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysis?.refining || !!state.analysisDirty || dirtyGuard.anyDirty();
 function onBeforeUnload(e) {
   if (!hasUnsavedWork()) return;
   e.preventDefault();
@@ -472,6 +474,10 @@ const modal = {
     mealModal: () => {
       const fromFavorites = !!state.editing?.favId;
       state.editing = null;
+      const inp = $('#editFoodSearch');
+      if (inp) inp.value = '';
+      const box = $('#editFoodResults');
+      if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
       if (fromFavorites) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true, tab: 'favs' }));
     }
   },
