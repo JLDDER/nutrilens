@@ -336,7 +336,7 @@ function readGoalForm() {
     : (f.goal === 'lose' && base.goalMode === 'recomp' && deficit === base.deficit ? 'recomp' : f.goal);
   const candidate = {
     ...base, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight),
-    activity: f.activity, deficit, goalMode
+    activity: f.activity, deficit, goalMode, adaptiveTdee: null
   };
   return autoSafeOnboardingFat(candidate, base);
 }

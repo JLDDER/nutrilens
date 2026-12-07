@@ -4,7 +4,7 @@
  * ===================================================================== */
 
 /* 10.14 Meal suggestions (#suggestModal): options for the meals left today, proposed by the model for targets the
- * app computes (mealTargets). A suggestion is never logged: what was actually eaten is photographed as usual. */
+ * app computes (mealTargets); users can photograph what they eat or load an option into #analysisResultBox via suggest-log. */
 const suggestPrefs = () => sanitizeSuggestPrefs(store.get(STORAGE_KEYS.suggestPrefs, {}));
 const saveSuggestPrefs = patch => store.set(STORAGE_KEYS.suggestPrefs, { ...suggestPrefs(), ...patch });
 const mealsOn = date => db.meals().filter(m => m.date === date);
@@ -170,7 +170,7 @@ function suggestOptionHtml(o, target, slot = '', optIdx = 0) {
     <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
       ${o.why ? `<p class="text-xs text-slate-500 dark:text-slate-400 text-pretty flex-1 min-w-0">${esc(o.why)}</p>` : '<span></span>'}
       <button type="button" data-action="suggest-log" data-slot="${esc(slot)}" data-opt="${optIdx}"
-        class="btn btn-soft text-xs px-3 py-1.5 shrink-0">${icon('plus')}<span>${t('suggestLogBtn')}</span></button>
+        class="btn btn-soft text-xs px-3 py-1.5 shrink-0">${icon('plus')}<span data-i18n="suggestLogBtn">${t('suggestLogBtn')}</span></button>
     </div>
   </article>`;
 }
@@ -195,14 +195,12 @@ function logSuggestedOption(slot, optIdx, el = null) {
     angleCount: 0, refCount: 0, modelUsed: '', meta: null, totalMs: 0,
     isDemo: false, precise: Array.isArray(opt.items) && opt.items.length > 0, fromSuggest: true,
     jobId: null, date: ctxDate, time, dirty: false,
-    items: rawItems.map(toEditableItem),
+    items: rawItems.map(it => toEditableItem(it.src ? { ...it, src: { ...it.src, fromSuggest: true } } : it)),
     source: 'text'
   };
   modal.close();
   if (state.tab !== 'today') switchTab('today');
   if (typeof setSelectedDate === 'function' && selectedDate() !== ctxDate) setSelectedDate(ctxDate);
-  const timeInp = $('#mealTimeInput');
-  if (timeInp) { timeInp.value = time; mealTime.auto = false; }
   setPortion(100);
   confirmTwice.reset();
   renderAnalysis();

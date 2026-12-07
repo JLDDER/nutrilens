@@ -603,7 +603,19 @@ function deleteWeightForDate(date = selectedDate()) {
 }
 function calcDraftSnapshot(d) {
   const s = sanitizeCalcProfile(d);
-  return { ...s, customGoals: s.goalMode === 'custom' ? s.customGoals : null };
+  return {
+    ...s,
+    customGoals: s.goalMode === 'custom' ? s.customGoals : null,
+    weekendBoostPct: s.weekendFlex ? s.weekendBoostPct : DEFAULT_CALC.weekendBoostPct
+  };
+}
+const FORMULA_TDEE_KEYS = new Set(['activity', 'gender', 'age', 'height', 'bodyFatPct']);
+function setCalcDraftField(key, next) {
+  const d = state.calcDraft;
+  if (d[key] === next) return false;
+  d[key] = next;
+  if (FORMULA_TDEE_KEYS.has(key) && d.adaptiveTdee != null) d.adaptiveTdee = null;
+  return true;
 }
 function openGoalModal() {
   const latest = db.weights().filter(w => !w.demo).at(-1);
@@ -644,7 +656,7 @@ function applyCalcMode(mode) {
 function onCalcInput(el) {
   const key = el.dataset.calc;
   if (key === 'activity') {
-    state.calcDraft.activity = num(el.value, DEFAULT_CALC.activity);
+    setCalcDraftField('activity', num(el.value, DEFAULT_CALC.activity));
     dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
     return renderCalc();
   }
@@ -654,7 +666,7 @@ function onCalcInput(el) {
   el.classList.toggle('invalid', isInvalid);
   if (isInvalid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   if (valid || el.type === 'range') {
-    state.calcDraft[key] = valid ? v : clamp(v, cfg.min, cfg.max);
+    setCalcDraftField(key, valid ? v : clamp(v, cfg.min, cfg.max));
     if (key === 'deficit') syncModeFromSliders(state.calcDraft);
     dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
     renderCalc();
@@ -663,7 +675,7 @@ function onCalcInput(el) {
 /** Leaving a typed field (blur / Enter) commits it: out-of-range values snap to the nearest limit. */
 function onCalcCommit(el) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === el.dataset.calc), v = num(el.value, NaN); if (!cfg) return;
-  if (Number.isFinite(v)) state.calcDraft[cfg.key] = clamp(v, cfg.min, cfg.max);
+  if (Number.isFinite(v)) setCalcDraftField(cfg.key, clamp(v, cfg.min, cfg.max));
   if (cfg.key === 'deficit') syncModeFromSliders(state.calcDraft);
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid'); el.value = state.calcDraft[cfg.key];
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
@@ -673,7 +685,7 @@ function onCalcOptInput(el) {
   const key = el.dataset.calcOpt, cfg = CALC_OPT_BOUNDS[key]; if (!cfg) return;
   const raw = el.value.trim();
   if (!raw) {
-    state.calcDraft[key] = null;
+    setCalcDraftField(key, null);
     el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
     dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
     return renderCalc();
@@ -682,7 +694,7 @@ function onCalcOptInput(el) {
   el.classList.toggle('invalid', !valid);
   if (!valid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   if (valid) {
-    state.calcDraft[key] = round1(v);
+    setCalcDraftField(key, round1(v));
     dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
     renderCalc();
   }
@@ -690,8 +702,8 @@ function onCalcOptInput(el) {
 function onCalcOptCommit(el) {
   const key = el.dataset.calcOpt, cfg = CALC_OPT_BOUNDS[key]; if (!cfg) return;
   const raw = el.value.trim(), v = num(raw, NaN);
-  if (!raw) state.calcDraft[key] = null;
-  else if (Number.isFinite(v)) state.calcDraft[key] = round1(clamp(v, cfg.min, cfg.max));
+  if (!raw) setCalcDraftField(key, null);
+  else if (Number.isFinite(v)) setCalcDraftField(key, round1(clamp(v, cfg.min, cfg.max)));
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
   el.value = state.calcDraft[key] ?? '';
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
@@ -734,7 +746,7 @@ function onCalcCustomCommit(el) {
 function stepCalc(key, dir) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === key); if (!cfg) return;
   const decimals = String(cfg.step).split('.')[1]?.length ?? 0;
-  state.calcDraft[key] = Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals));
+  setCalcDraftField(key, Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals)));
   if (key === 'deficit') syncModeFromSliders(state.calcDraft);
   const numEl = $('#calc-num-' + key);
   numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid');
@@ -1135,7 +1147,11 @@ const ACTIONS = {
   'calc-reset-adaptive': resetCalcAdaptive,
   'calc-weekend-boost': el => setCalcWeekendBoost(Number(el.dataset.boost)),
   'calc-mode': el => applyCalcMode(el.dataset.mode),
-  'calc-gender': el => { state.calcDraft.gender = el.dataset.gender; dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft)); renderCalc(); },
+  'calc-gender': el => {
+    setCalcDraftField('gender', el.dataset.gender);
+    dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
+    renderCalc();
+  },
   'calc-step': el => stepCalc(el.dataset.key, Number(el.dataset.dir)),
   'save-goals': applyGoals,
   'adaptive-apply': applyAdaptiveTdee,

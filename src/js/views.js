@@ -666,8 +666,10 @@ function itemSourceText(src) {
   if (src.cut) parts.push(t('srcCut', { cut: src.cut }));
   if (src.wholeDish || src.oilIncluded) parts.push(t('srcOilIn'));
   else if (src.oilG > 0) {
-    const how = src.methodFromNote ? t('srcByNote') : t('srcByPhoto');
-    parts.push(src.methodSplit ? t('srcOilSplit', { g: src.oilG }) : t('srcOil', { method: t('method_' + src.method), how, g: src.oilG }));
+    const method = t('method_' + src.method);
+    if (src.methodSplit) parts.push(t('srcOilSplit', { g: src.oilG }));
+    else if (src.fromSuggest && !src.methodFromNote) parts.push(t('srcOilPlain', { method, g: src.oilG }));
+    else parts.push(t('srcOil', { method, how: src.methodFromNote ? t('srcByNote') : t('srcByPhoto'), g: src.oilG }));
   }
   if (src.drizzleG > 0) parts.push(t('srcDrizzle', { g: src.drizzleG }));
   if (src.sauceOilG > 0) parts.push(t('srcSauceOil', { g: src.sauceOilG }));
@@ -739,8 +741,9 @@ function renderAnalysisTotals() {
   const ranged = !a.dirty && a.items.length && a.items.every(it => it.range);
   const lo = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.lowCal, 0) * state.portion) : 0;
   const hi = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.highCal, 0) * state.portion) : 0;
-  $('#resRange').textContent = ranged ? t('rangeText', { lo: fmtNum(lo), hi: fmtNum(hi) }) : '';
-  $('#resRange').classList.toggle('hidden', !ranged);
+  const showRange = ranged && hi > lo;
+  $('#resRange').textContent = showRange ? t('rangeText', { lo: fmtNum(lo), hi: fmtNum(hi) }) : '';
+  $('#resRange').classList.toggle('hidden', !showRange);
   // Fat ledger (precise mode): where the fat comes from and its plausible range, until the user edits.
   const ledger = !a.dirty && a.items.length ? fatLedger(a.items, state.portion) : null;
   const box = $('#resFatLedger');
@@ -1187,7 +1190,9 @@ function backupReminder() {
 /** The weight the goals were calculated with vs the latest real weight, when they differ by enough. */
 function recalcReminder() {
   const latest = db.weights().filter(w => !w.demo).at(-1); if (!latest) return null;
-  const from = num(db.calcProfile().weight), snoozedAt = store.get(STORAGE_KEYS.reminders, {}).recalcSnoozedAt;
+  const prof = db.calcProfile();
+  if (prof.adaptiveTdee !== null) return null;
+  const from = num(prof.weight), snoozedAt = store.get(STORAGE_KEYS.reminders, {}).recalcSnoozedAt;
   const far = (a, b) => Math.abs(a - b) >= CONFIG.reminders.recalcKg;
   if (!far(latest.weight, from) || (Number.isFinite(snoozedAt) && !far(latest.weight, snoozedAt))) return null;
   return { from: round1(from), to: round1(latest.weight) };

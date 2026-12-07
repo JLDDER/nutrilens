@@ -280,7 +280,7 @@ function weeklySummary(meals, goalsForDate, endDate = todayStr()) {
   const weekStart = shiftDate(endDate, dow === 0 ? -6 : 1 - dow);
   const weekEnd = shiftDate(weekStart, 6);
   const weekDates = Array.from({ length: 7 }, (_, i) => shiftDate(weekStart, i));
-  const weekLoggedDates = weekDates.filter(d => byDate.has(d));
+  const weekLoggedDates = weekDates.filter(d => d <= endDate && byDate.has(d));
   const weekEatenCal = Math.round(weekLoggedDates.reduce((s, d) => s + byDate.get(d).cal, 0));
   const weekTotalBudget = weekDates.reduce((s, d) => s + Math.round(num(goalAt(d)?.cal)), 0);
   const weekTargetSoFar = weekDates.filter(d => d <= endDate).reduce((s, d) => s + Math.round(num(goalAt(d)?.cal)), 0);
@@ -383,15 +383,15 @@ function estimateAdaptiveTdee(meals, weights, calcProfile, today = todayStr()) {
   const weighIns = ewmaInWin.length;
   const rawSpan = weighIns >= 2 ? daysBetween(ewmaInWin[0].date, ewmaInWin.at(-1).date) : 0;
   const win = pickAdaptiveWeightWindow(ewmaInWin);
-  const paused = (vf, sp) => ({
+  const paused = (vf, sp, minFood = ADAPTIVE_MIN_FOOD_DAYS) => ({
     status: 'paused', currentTdee, formulaTdee, validFoodDays: vf, weighIns, spanDays: sp,
-    minFoodDays: ADAPTIVE_MIN_FOOD_DAYS, minWeighIns: ADAPTIVE_MIN_WEIGH_INS, minSpanDays: ADAPTIVE_MIN_SPAN_DAYS
+    minFoodDays: minFood, minWeighIns: ADAPTIVE_MIN_WEIGH_INS, minSpanDays: ADAPTIVE_MIN_SPAN_DAYS
   });
   if (valid21.length < ADAPTIVE_MIN_FOOD_DAYS || !win || win.spanDays < ADAPTIVE_MIN_SPAN_DAYS) {
     return paused(valid21.length, win ? win.spanDays : rawSpan);
   }
   const aligned = [...dayCals.entries()].filter(([d, cal]) => d >= win.startPt.date && d <= win.endPt.date && cal >= minDayCal);
-  if (aligned.length < ADAPTIVE_MIN_ALIGNED_DAYS) return paused(aligned.length, win.spanDays);
+  if (aligned.length < ADAPTIVE_MIN_ALIGNED_DAYS) return paused(aligned.length, win.spanDays, ADAPTIVE_MIN_ALIGNED_DAYS);
   const avgIntake = aligned.reduce((s, [, cal]) => s + cal, 0) / aligned.length;
   const deltaKg = win.endPt.trend - win.startPt.trend;
   const rawImplied = avgIntake - (deltaKg * KCAL_PER_KG) / win.spanDays;

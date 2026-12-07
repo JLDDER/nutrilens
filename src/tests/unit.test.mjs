@@ -3214,6 +3214,8 @@ function makePhase1Dom({ storage = {}, globals = {} } = {}) {
       },
       removeAttribute(k) { attrs.delete(k); },
       scrollIntoView() {},
+      querySelector: sel => walk(el).find(n => matchesSel(n, sel)) || null,
+      querySelectorAll: sel => walk(el).filter(n => matchesSel(n, sel)),
       append(...nodes) {
         for (const n of nodes) { if (n && typeof n === 'object') { n.parentNode = el; el.children.push(n); } }
         return el;
@@ -3222,8 +3224,8 @@ function makePhase1Dom({ storage = {}, globals = {} } = {}) {
     for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
     return el;
   }
-  const body = mkEl('body');
   const walk = (root, out = []) => { for (const c of root.children) { out.push(c); walk(c, out); } return out; };
+  const body = mkEl('body');
   const listeners = {};
   const doc = {
     body, documentElement: mkEl('html'), activeElement: null, hidden: false, title: 'NutriLens AI',
@@ -4211,9 +4213,232 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
       assert.ok(saved && saved.cal > 200 && saved.p > 25 && saved.items.length === 2);
     }
   });
+
+  test('Phase 2 Review Fixes 1 & 2: suggest-log preserves mealTime.auto and confirmTwice swaps data-i18n="suggestLogBtn"', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('modal.close = () => {}; switchTab = t => { state.tab = t; }; setSelectedDate = () => {};');
+    a.run('renderAnalysis = () => {}; toast = () => {}; renderAll = () => {};');
+    const timeInp = mkEl('input', { id: 'mealTimeInput', value: '08:00' });
+    const nameInp = mkEl('input', { id: 'resMealName', value: '' });
+    body.append(mkEl('div', { id: 'analysisResultBox' }), timeInp, nameInp);
+
+    const parsed = plain(a.get('parseSuggestions')({
+      meals: [{
+        slot: 'dinner',
+        options: [{
+          title: '清爽高蛋白晚餐', place: '自助餐', why: '補蛋白',
+          foods: [{ name: '舒肥雞胸肉', portion: '1 份', grams: 120, foodKey: '舒肥雞胸肉', method: 'plain' }]
+        }]
+      }],
+      tip: ''
+    }, { meals: [{ slot: 'dinner', cal: 400, p: 35, c: 30, f: 10 }] }));
+
+    // Fix 2 markup: suggestOptionHtml includes data-i18n="suggestLogBtn" on the button span
+    const optHtml = a.get('suggestOptionHtml')(parsed.meals[0].options[0], { cal: 400, p: 35, c: 30, f: 10 }, 'dinner', 0);
+    assert.match(optHtml, /data-action="suggest-log"[\s\S]*?<span data-i18n="suggestLogBtn">/);
+
+    // Fix 1: loading a suggested option does NOT mutate #mealTimeInput or disable mealTime.auto
+    a.get('mealTime').auto = true;
+    a.get('state').suggest = { result: parsed };
+    assert.equal(a.get('ACTIONS')['suggest-log']({ dataset: { slot: 'dinner', opt: '0' } }), true);
+    assert.equal(a.get('mealTime').auto, true, 'suggest-log must not disable mealTime.auto');
+    assert.equal(timeInp.value, '08:00', 'suggest-log must not overwrite #mealTimeInput');
+    const expectedTime = a.get('state').analysis.time;
+    assert.ok(/^\d{2}:\d{2}$/.test(expectedTime));
+    nameInp.value = '清爽高蛋白晚餐';
+    a.get('saveAnalysisAsMeal')();
+    assert.equal(plain(a.get('db').meals()).at(-1).time, expectedTime, 'saved meal must use state.analysis.time');
+
+    // Fix 2 behavior: when state.analysis is dirty, confirmTwice swaps span text to discardEdits, then loads on 2nd tap
+    a.run('state.analysis = { name: "編輯中", dirty: true, items: [] };');
+    const logBtn = mkEl('button', { type: 'button', dataset: { action: 'suggest-log', slot: 'dinner', opt: '0' } });
+    const logSpan = mkEl('span', { dataset: { i18n: 'suggestLogBtn' }, textContent: a.get('t')('suggestLogBtn') });
+    logBtn.append(logSpan);
+    a.get('ACTIONS')['suggest-log'](logBtn);
+    assert.equal(a.get('state').analysis.name, '編輯中', 'first tap on dirty analysis must arm confirmTwice');
+    assert.equal(logSpan.textContent, a.get('t')('discardEdits'));
+    a.get('ACTIONS')['suggest-log'](logBtn);
+    assert.equal(a.get('state').analysis.name, '清爽高蛋白晚餐', 'second tap must replace dirty analysis');
+    assert.equal(logSpan.textContent, a.get('t')('suggestLogBtn'));
+  });
+
+  test('Phase 2 Review Fix 3: stale adaptiveTdee clears in Onboarding Step 2 & #goalModal formula edits, and recalcReminder is suppressed', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderCalc = () => {}; modal.open = () => {}; toast = () => {};');
+
+    // 1. Onboarding Step 2: readGoalForm explicitly clears adaptiveTdee so activity edits visibly update #obGoalResult
+    a.get('db').saveCalcProfile({
+      ...a.get('DEFAULT_CALC'), gender: 'male', age: 30, height: 175, weight: 75, activity: 1.2, deficit: 15, adaptiveTdee: 2100
+    });
+    a.get('onboarding').save({ status: 'done', step: 0 });
+    a.get('onboarding').replay = true;
+    a.get('prefillOnboardingForm')();
+    const gEl = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'male', checked: true });
+    const ageEl = mkEl('input', { id: 'obAge', value: '30' });
+    const hEl = mkEl('input', { id: 'obHeight', value: '175' });
+    const wEl = mkEl('input', { id: 'obWeight', value: '75' });
+    const act120 = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.2', checked: true });
+    const act172 = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.725', checked: false });
+    const goalLose = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'lose', checked: true });
+    const resEl = mkEl('div', { id: 'obGoalResult' });
+    body.append(gEl, ageEl, hEl, wEl, act120, act172, goalLose, resEl);
+
+    a.get('renderGoalPreview')();
+    assert.equal(a.get('readGoalForm')().adaptiveTdee, null);
+    const lowActText = resEl.textContent;
+    act120.checked = false; act172.checked = true;
+    a.get('renderGoalPreview')();
+    assert.notEqual(resEl.textContent, lowActText, 'changing activity in onboarding must visibly recalculate #obGoalResult');
+
+    // 2. #goalModal: non-formula edits & no-op commits preserve adaptiveTdee; formula edits clear it (Cancel discards)
+    a.get('db').saveCalcProfile({
+      ...a.get('DEFAULT_CALC'), gender: 'male', age: 30, height: 175, weight: 75, activity: 1.55, deficit: 15, adaptiveTdee: 2250
+    });
+    const mkCalcNum = key => mkEl('input', { id: 'calc-num-' + key, type: 'text', dataset: { calc: key } });
+    body.append(mkCalcNum('age'), mkCalcNum('height'), mkCalcNum('deficit'), mkCalcNum('protein_g_kg'), mkCalcNum('fat_pct'));
+    const mkInp = (ds, value, type = 'text') => ({
+      dataset: ds, value: String(value), type, classList: { toggle() {}, remove() {} }, setAttribute() {}, removeAttribute() {}
+    });
+
+    a.get('openGoalModal')();
+    assert.equal(a.get('state').calcDraft.adaptiveTdee, 2250);
+    // Non-formula edits keep adaptiveTdee intact
+    a.get('onCalcInput')(mkInp({ calc: 'deficit' }, 20));
+    a.get('stepCalc')('protein_g_kg', 1);
+    a.get('onCalcInput')(mkInp({ calc: 'fat_pct' }, 25));
+    a.get('onCalcOptInput')(mkInp({ calcOpt: 'targetWeight' }, '70'));
+    a.get('CHANGE_HANDLERS').calcWeekendFlex({ checked: true });
+    // No-op formula commits / same-gender clicks also keep adaptiveTdee intact
+    a.get('onCalcCommit')(mkInp({ calc: 'age' }, '30'));
+    a.get('ACTIONS')['calc-gender']({ dataset: { gender: 'male' } });
+    assert.equal(a.get('state').calcDraft.adaptiveTdee, 2250, 'non-formula edits & no-ops must keep adaptiveTdee intact');
+
+    // Formula inputs each clear adaptiveTdee: activity, gender, age (stepCalc), height (onCalcCommit), bodyFatPct (onCalcOptInput/Commit)
+    const formulaActions = [
+      () => a.get('onCalcInput')(mkInp({ calc: 'activity' }, '1.725', 'select-one')),
+      () => a.get('ACTIONS')['calc-gender']({ dataset: { gender: 'female' } }),
+      () => a.get('stepCalc')('age', 1),
+      () => a.get('onCalcCommit')(mkInp({ calc: 'height' }, '180')),
+      () => a.get('onCalcOptInput')(mkInp({ calcOpt: 'bodyFatPct' }, '20')),
+      () => a.get('onCalcOptCommit')(mkInp({ calcOpt: 'bodyFatPct' }, '65'))
+    ];
+    for (const runEdit of formulaActions) {
+      a.get('openGoalModal')();
+      assert.equal(a.get('state').calcDraft.adaptiveTdee, 2250);
+      runEdit();
+      assert.equal(a.get('state').calcDraft.adaptiveTdee, null, 'formula input edit must clear adaptiveTdee');
+      assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
+    }
+    // Cancel without saving preserves persisted adaptiveTdee
+    assert.equal(a.get('db').calcProfile().adaptiveTdee, 2250);
+
+    // 3. recalcReminder suppresses formula weight-drift banner when adaptiveTdee !== null
+    a.get('db').saveWeights([{ date: '2026-12-10', weight: 71.0 }]);
+    a.get('db').clearRecalcSnooze();
+    assert.equal(a.get('recalcReminder')(), null, 'recalcReminder must be suppressed when adaptiveTdee is active');
+    a.get('db').saveCalcProfile({ ...a.get('db').calcProfile(), adaptiveTdee: null });
+    assert.deepEqual(plain(a.get('recalcReminder')()), { from: 75, to: 71 }, 'recalcReminder must trigger once reset to formula');
+  });
+
+  test('Phase 2 Review Fix 4: suggest-log hides degenerate equal-bound #resRange and omits photo attribution in itemSourceText', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('modal.close = () => {}; switchTab = () => {}; setSelectedDate = () => {}; toast = () => {};');
+    const ids = ['analysisResultBox', 'resMealName', 'resBadge', 'resReasoning', 'resMeta', 'resTableBody',
+      'firstResultHint', 'resRange', 'resFatLedger', 'resFatLedgerLine', 'resFatRange',
+      'resTotalCal', 'resTotalP', 'resTotalC', 'resTotalF'];
+    const els = Object.fromEntries(ids.map(id => [id, mkEl('div', { id })]));
+    body.append(...Object.values(els));
+
+    const parsed = plain(a.get('parseSuggestions')({
+      meals: [{
+        slot: 'lunch',
+        options: [{
+          title: '高蛋白清炒午餐', place: '自助餐', why: '清爽均衡',
+          foods: [
+            { name: '舒肥雞胸肉', portion: '1 份', grams: 120, foodKey: '舒肥雞胸肉', method: 'plain' },
+            { name: '炒青菜', portion: '1 份', grams: 120, foodKey: '燙青菜', method: 'stirfry', foodType: 'veg' }
+          ]
+        }]
+      }],
+      tip: ''
+    }, { meals: [{ slot: 'lunch', cal: 400, p: 35, c: 20, f: 12 }] }));
+
+    a.get('state').suggest = { result: parsed };
+    a.get('ACTIONS')['suggest-log']({ dataset: { slot: 'lunch', opt: '0' } });
+    const items = plain(a.get('state').analysis.items);
+    assert.equal(items.every(it => it.src?.fromSuggest === true), true, 'suggested items must carry src.fromSuggest');
+    assert.equal(parsed.meals[0].options[0].items[0].src.fromSuggest, undefined, 'cached suggest items must not be mutated');
+
+    // Stir-fried suggested item omits "照片判斷" / "from the photo" while keeping method & oil amount
+    const vegSrc = items.find(it => it.src?.oilG > 0)?.src;
+    assert.ok(vegSrc, 'stir-fried veg must have oilG > 0');
+    const zhSrc = a.get('itemSourceText')(vegSrc);
+    assert.doesNotMatch(zhSrc, /照片判斷|（）/, `zh suggest source must omit photo attribution, got: ${zhSrc}`);
+    assert.match(zhSrc, /炒・烹調油約/);
+    const zhPhoto = a.get('itemSourceText')({ ...vegSrc, fromSuggest: false });
+    assert.match(zhPhoto, /照片判斷/, 'non-suggest photo item must keep photo attribution');
+
+    a.run('lang = "en";');
+    const enSrc = a.get('itemSourceText')(vegSrc);
+    assert.doesNotMatch(enSrc, /from the photo|\(\)/i, `en suggest source must omit photo attribution, got: ${enSrc}`);
+    assert.match(enSrc, /stir-fried · about/);
+    a.run('lang = "zh";');
+
+    // Degenerate range (lo === hi) hides #resRange; real range (hi > lo) displays #resRange
+    a.run(`state.portion = 1; state.analysis = { name: '單項', dirty: false,
+      items: [{ name: '雞胸', weight: 120, d: { cal: 1.5, p: 0.25, c: 0, f: 0.03 }, range: { lowCal: 336, highCal: 336 } }] };`);
+    a.get('renderAnalysisTotals')();
+    assert.equal(els.resRange.classList.contains('hidden'), true, 'degenerate 336-336 range must stay hidden');
+    assert.equal(els.resRange.textContent, '');
+
+    a.run(`state.analysis.items[0].range = { lowCal: 300, highCal: 380 };`);
+    a.get('renderAnalysisTotals')();
+    assert.equal(els.resRange.classList.contains('hidden'), false, 'non-degenerate range must be visible');
+    assert.match(els.resRange.textContent, /300.*380/);
+  });
+
+  test('Phase 2 Review Fixes 5, 6 & 7: weeklySummary excludes future meals, calcDraftSnapshot normalizes weekendBoostPct, aligned pause uses minFoodDays=10', () => {
+    // Fix 5: future-dated meals in the same Mon-Sun week (d > endDate) do not skew weekLoggedDays / weekEatenCal / weekBalanceSoFar
+    const ws = fn('weeklySummary');
+    const goals = () => ({ cal: 2000, p: 140, c: 210, f: 60 });
+    const mealsWithFuture = [
+      { date: '2026-12-07', cal: 2100, p: 150, c: 210, f: 65 }, // Mon
+      { date: '2026-12-09', cal: 1950, p: 140, c: 205, f: 58 }, // Wed (endDate)
+      { date: '2026-12-11', cal: 1800, p: 130, c: 190, f: 55 }, // Fri (future)
+      { date: '2026-12-13', cal: 2200, p: 160, c: 220, f: 70 }  // Sun (future)
+    ];
+    const sum = plain(ws(mealsWithFuture, goals, '2026-12-09'));
+    assert.equal(sum.weekLoggedDays, 2);
+    assert.equal(sum.weekEatenCal, 4050);
+    assert.equal(sum.weekLoggedTarget, 4000);
+    assert.equal(sum.weekBalanceSoFar, -50);
+    assert.equal(sum.weekRemainingBudget, 9950);
+
+    // Fix 6: toggling weekendFlex on -> changing boost -> toggling off does not leave #goalModal falsely dirty
+    const { app: a } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderCalc = () => {}; modal.open = () => {}; toast = () => {};');
+    a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC'), weekendFlex: false, weekendBoostPct: 12 });
+    a.get('openGoalModal')();
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false);
+    a.get('CHANGE_HANDLERS').calcWeekendFlex({ checked: true });
+    a.get('ACTIONS')['calc-weekend-boost']({ dataset: { boost: '15' } });
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
+    a.get('CHANGE_HANDLERS').calcWeekendFlex({ checked: false });
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'weekendFlex on -> boost -> off must stay clean');
+
+    // Fix 7: estimateAdaptiveTdee reports minFoodDays = 10 when pausing on aligned.length < 10
+    const est = fn('estimateAdaptiveTdee'), shift = fn('shiftDate');
+    const today = '2026-12-21';
+    const prof = { ...fn('DEFAULT_CALC'), gender: 'male', weight: 75, height: 175, age: 30, activity: 1.55, deficit: 15 };
+    // 12 valid food days in last 21d: 3 before weight window + 9 inside [today-12..today]
+    const mealsAligned9 = [
+      ...[-19, -18, -17].map(d => ({ date: shift(today, d), cal: 2000 })),
+      ...[-12, -11, -10, -8, -7, -5, -4, -2, 0].map(d => ({ date: shift(today, d), cal: 2000 }))
+    ];
+    const weights12d = [-12, -9, -6, -3, 0].map(d => ({ date: shift(today, d), weight: 75.0 }));
+    const paused = plain(est(mealsAligned9, weights12d, prof, today));
+    assert.equal(paused.status, 'paused');
+    assert.equal(paused.validFoodDays, 9);
+    assert.equal(paused.minFoodDays, 10, 'aligned-days pause must report minFoodDays=10 (e.g. 9/10)');
+  });
 });
-
-
-
-
-
