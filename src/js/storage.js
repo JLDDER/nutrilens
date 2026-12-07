@@ -480,7 +480,8 @@ const sanitizeFavorite = f => ({
 });
 const sanitizeGoalEntry = g => (DATE_RE.test(g?.from) && num(g?.cal) > 0
   ? { from: g.from, cal: Math.round(num(g.cal)), p: Math.max(0, Math.round(num(g.p))),
-    c: Math.max(0, Math.round(num(g.c))), f: Math.max(0, Math.round(num(g.f))) } : null);
+    c: Math.max(0, Math.round(num(g.c))), f: Math.max(0, Math.round(num(g.f))),
+    ...(g.demo === true ? { demo: true } : {}) } : null);
 const sanitizeGoals = (g, fallback = DEMO_GOALS) => {
   const src = g && typeof g === 'object' && !Array.isArray(g) ? g : {};
   const rawCal = num(src.cal, NaN);
@@ -491,6 +492,25 @@ const sanitizeGoals = (g, fallback = DEMO_GOALS) => {
     f: Math.max(0, Math.round(num(src.f, fallback.f)))
   };
 };
+function sanitizeOptionalBound(raw, bounds) {
+  if (raw === null || raw === undefined || String(raw).trim() === '') return null;
+  const v = num(raw, NaN);
+  return Number.isFinite(v) && v >= bounds.min && v <= bounds.max ? round1(v) : null;
+}
+function sanitizeCustomGoals(cg) {
+  if (!cg || typeof cg !== 'object' || Array.isArray(cg)) return null;
+  const p = Math.round(num(cg.p, NaN)), c = Math.round(num(cg.c, NaN)), f = Math.round(num(cg.f, NaN));
+  if (![p, c, f].every(v => Number.isFinite(v) && v >= 0)) return null;
+  const rawCal = Math.round(num(cg.cal, NaN));
+  const derived = Math.round(kcalFromMacros(p, c, f));
+  const cal = Number.isFinite(rawCal) && rawCal > 0 ? rawCal : derived;
+  return cal > 0 ? { cal, p, c, f } : null;
+}
+function deriveGoalMode(out) {
+  if (out.deficit === 0) return 'maintain';
+  if (out.deficit < 0) return 'gain';
+  return out.deficit <= 5 && out.protein_g_kg >= 1.9 ? 'recomp' : 'lose';
+}
 function sanitizeCalcProfile(p) {
   const src = p && typeof p === 'object' && !Array.isArray(p) ? p : {};
   const act = num(src.activity, NaN);
@@ -499,6 +519,11 @@ function sanitizeCalcProfile(p) {
     activity: ACTIVITY_LEVELS.some(a => a.factor === act) ? act : DEFAULT_CALC.activity
   };
   for (const sl of ALL_CALC_SLIDERS) out[sl.key] = clamp(num(src[sl.key], DEFAULT_CALC[sl.key]), sl.min, sl.max);
+  out.bodyFatPct = sanitizeOptionalBound(src.bodyFatPct, CALC_OPT_BOUNDS.bodyFatPct);
+  out.targetWeight = sanitizeOptionalBound(src.targetWeight, CALC_OPT_BOUNDS.targetWeight);
+  out.customGoals = sanitizeCustomGoals(src.customGoals);
+  const mode = GOAL_MODES.includes(src.goalMode) ? src.goalMode : deriveGoalMode(out);
+  out.goalMode = mode === 'custom' && !out.customGoals ? deriveGoalMode(out) : mode;
   return out;
 }
 /** A reference needs a name and a size containing a number; anything else is dropped. */
@@ -587,11 +612,21 @@ const db = {
   },
   saveGoalHistory: list => store.set(STORAGE_KEYS.goalHistory, list),
   /** Replaces the whole history with one set of goals, in force from `from` (first visit, "clear all", old backups). */
-  resetGoals(goals, from = todayStr()) { db.saveGoalHistory([{ from, ...goals }]); return store.set(STORAGE_KEYS.goals, goals); },
+  resetGoals(goals, from = todayStr(), { demo = false } = {}) {
+    db.saveGoalHistory([{ from, ...goals, ...(demo ? { demo: true } : {}) }]);
+    return store.set(STORAGE_KEYS.goals, goals);
+  },
   /** Earliest date with a meal or weight, or today: goals of unknown age are taken to apply from there. */
   firstRecordedDate: () => [...db.meals(), ...db.weights()].map(r => r.date).sort()[0] || todayStr(),
   calcProfile: () => sanitizeCalcProfile(store.get(STORAGE_KEYS.calc, {})),
   saveCalcProfile: profile => store.set(STORAGE_KEYS.calc, profile),
+  clearRecalcSnooze() {
+    const rem = store.get(STORAGE_KEYS.reminders, null);
+    if (!rem || typeof rem !== 'object' || !('recalcSnoozedAt' in rem)) return;
+    const next = { ...rem };
+    delete next.recalcSnoozedAt;
+    store.set(STORAGE_KEYS.reminders, next);
+  },
 
   favs: () => { const v = store.get(STORAGE_KEYS.favs, null); return Array.isArray(v) ? v.map(sanitizeFavorite).filter(f => f.name) : [...DEFAULT_FAVORITES]; },
   saveFavs: list => store.set(STORAGE_KEYS.favs, list),
@@ -681,10 +716,21 @@ function runMigrations() {
  * (they are real records); only their link to the removed favorite is dropped. */
 const DEMO_FAV_IDS = new Set(DEFAULT_FAVORITES.map(f => f.id));
 const hasDemoData = () => db.meals().some(m => m.demo) || db.weights().some(w => w.demo);
+const isSameGoals = (a, b) => !!a && !!b && ['cal', 'p', 'c', 'f'].every(k => a[k] === b[k]);
+const isDemoProfile = p => ['gender', 'weight', 'height', 'age', 'activity', 'deficit', 'protein_g_kg', 'fat_pct']
+  .every(k => p[k] === DEMO_CALC[k]) && p.bodyFatPct === null && p.targetWeight === null && p.goalMode !== 'custom';
 function clearDemoData() {
+  const hadDemo = hasDemoData();
   db.saveMeals(db.meals().filter(m => !m.demo).map(m => DEMO_FAV_IDS.has(m.favId) ? { ...m, favId: undefined } : m));
   db.saveWeights(db.weights().filter(w => !w.demo));
   db.saveFavs(db.favs().filter(f => !DEMO_FAV_IDS.has(f.id)));
+  const history = db.goalHistory(), prof = db.calcProfile();
+  const kept = history.filter((g, idx) => {
+    if (g.demo) return false;
+    if (hadDemo && idx === 0 && isSameGoals(g, DEMO_GOALS) && (history.length > 1 || isDemoProfile(prof))) return false;
+    return true;
+  });
+  if (kept.length !== history.length) db.saveGoalHistory(kept);
 }
 
 /**
@@ -723,7 +769,7 @@ function seedDemo({ withProfile = false } = {}) {
   ]);
   const favs = db.favs(), favIds = new Set(favs.map(f => f.id));
   db.saveFavs([...favs, ...DEFAULT_FAVORITES.filter(f => !favIds.has(f.id))]);
-  if (withProfile) { db.saveCalcProfile(DEMO_CALC); db.resetGoals(DEMO_GOALS); }
+  if (withProfile) { db.saveCalcProfile(DEMO_CALC); db.resetGoals(DEMO_GOALS, today, { demo: true }); }
 }
 /** First visit gets demo data; later visits only backfill missing goals. */
 function initData({ unknownUser = false } = {}) {
@@ -737,7 +783,10 @@ function initData({ unknownUser = false } = {}) {
   else if (!store.has(STORAGE_KEYS.goals)) db.resetGoals(goalsFromMacros(computeMacros(db.calcProfile())), db.firstRecordedDate());
   // The current goals may have been changed by a version without goal history (e.g. the site was
   // opened in an older cached copy): record that change from today so today uses the current goals.
-  else db.saveGoalHistory(withGoalChange(db.goalHistory(), db.goals(), todayStr()));
+  else {
+    const history = db.goalHistory(), cur = db.goals(), active = goalsOn(history, todayStr());
+    if (!active || !isSameGoals(active, cur)) db.saveGoalHistory(withGoalChange(history, cur, todayStr()));
+  }
 }
 
 function persistJobs() {

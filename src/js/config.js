@@ -157,8 +157,14 @@ const SUGGEST_PLACES = {
   fastfood: '速食店', asian: '日式／韓式餐廳', hotpot: '火鍋', home: '自己煮'
 };
 
-const DEFAULT_CALC = { gender: 'male', weight: 70, height: 170, age: 30, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22 };
-const DEMO_CALC = { gender: 'male', weight: 72, height: 172, age: 28, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22 };
+const DEFAULT_CALC = {
+  gender: 'male', weight: 70, height: 170, age: 30, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22,
+  bodyFatPct: null, targetWeight: null, goalMode: 'lose', customGoals: null
+};
+const DEMO_CALC = {
+  gender: 'male', weight: 72, height: 172, age: 28, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22,
+  bodyFatPct: null, targetWeight: null, goalMode: 'lose', customGoals: null
+};
 /** Built-in favorites have fixed ids so meals quick-logged from them stay linked. */
 const DEFAULT_FAVORITES = [
   { id: 'fav-default-1', name: '無糖豆漿＋茶葉蛋2顆', cal: 305, p: 26, c: 12, f: 17, reasoning: '400ml 無糖高纖豆漿搭配兩顆超商茶葉蛋' },
@@ -194,7 +200,7 @@ const FOOD_TYPES = ['veg', 'meat', 'mixed', 'starch', 'other'];
 /* UI tables: adding a row here adds it to the page; no template changes needed. */
 const CALC_SLIDERS = {
   body: [
-    { key: 'weight', min: 35, max: 180, step: 0.5, unit: 'kg', label: 'calcWeight' },
+    { key: 'weight', min: CONFIG.weight.min, max: CONFIG.weight.max, step: 0.5, unit: 'kg', label: 'calcWeight' },
     { key: 'height', min: 130, max: 220, step: 1, unit: 'cm', label: 'calcHeight' },
     { key: 'age', min: 18, max: 90, step: 1, unit: 'unitYrs', label: 'calcAge' }
   ],
@@ -205,6 +211,19 @@ const CALC_SLIDERS = {
   ]
 };
 const ALL_CALC_SLIDERS = [...CALC_SLIDERS.body, ...CALC_SLIDERS.strategy];
+/** Bounds for optional calculator inputs (body fat % and target weight). */
+const CALC_OPT_BOUNDS = {
+  bodyFatPct: { min: 5, max: 60, step: 0.5 },
+  targetWeight: { min: CONFIG.weight.min, max: CONFIG.weight.max, step: 0.5 }
+};
+const CALC_GOAL_MODES = [
+  { id: 'lose', label: 'calcModeLose' },
+  { id: 'maintain', label: 'calcModeMaintain' },
+  { id: 'gain', label: 'calcModeGain' },
+  { id: 'recomp', label: 'calcModeRecomp' },
+  { id: 'custom', label: 'calcModeCustom' }
+];
+const GOAL_MODES = CALC_GOAL_MODES.map(m => m.id);
 const ACTIVITY_LEVELS = [
   { factor: 1.2, label: 'act1' }, { factor: 1.375, label: 'act2' }, { factor: 1.55, label: 'act3' },
   { factor: 1.725, label: 'act4' }, { factor: 1.9, label: 'act5' }

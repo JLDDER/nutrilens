@@ -7,27 +7,103 @@
 
 /** Energy per gram (Atwater factors). */
 const KCAL_PER_G = { p: 4, c: 4, f: 9 };
+const KCAL_PER_KG = 7700;
+const BMI_ADJ_THRESHOLD = 27.5;
+const BMI_IBW_REF = 24;
+const BMI_UNDERWEIGHT = 18.5;
+const FAT_FLOOR_MIN_G = 35;
+const FAT_FLOOR_G_KG = 0.6;
+const LBM_REF_DIVISOR = 0.80;
+
+/** Body Mass Index (kg / m^2). Pure. */
+const computeBmi = (weight, height) => (height > 0 ? weight / ((height / 100) ** 2) : 0);
+
+/** Validates optional body fat percentage (5-60%); returns rounded number or null. Pure. */
+function validBodyFatPct(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  const n = num(v, NaN);
+  return Number.isFinite(n) && n >= CALC_OPT_BOUNDS.bodyFatPct.min && n <= CALC_OPT_BOUNDS.bodyFatPct.max ? round1(n) : null;
+}
+
+/** Resolves BMR formula (Katch-McArdle when body fat % is known, else Mifflin-St Jeor) and protein reference weight. */
+function computeBodyBasis(s) {
+  const rawBmi = computeBmi(s.weight, s.height), bmi = round1(rawBmi);
+  const bf = validBodyFatPct(s.bodyFatPct);
+  if (bf !== null) {
+    const rawLbm = s.weight * (1 - bf / 100);
+    const bmr = 370 + 21.6 * rawLbm;
+    const proteinRefWeight = round1(Math.min(s.weight, rawLbm / LBM_REF_DIVISOR));
+    return { rawBmi, bmi, lbm: round1(rawLbm), bmr, bmrMethod: 'katch', proteinRefWeight, proteinBasis: 'lbm' };
+  }
+  const bmr = 10 * s.weight + 6.25 * s.height - 5 * s.age + (s.gender === 'female' ? -161 : 5);
+  if (rawBmi > BMI_ADJ_THRESHOLD) {
+    const ibw = BMI_IBW_REF * ((s.height / 100) ** 2);
+    const adjWeight = ibw + 0.25 * (s.weight - ibw);
+    return { rawBmi, bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(Math.min(s.weight, adjWeight)), proteinBasis: 'adj' };
+  }
+  return { rawBmi, bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(s.weight), proteinBasis: 'bw' };
+}
 
 /**
- * Mifflin-St Jeor BMR → TDEE → deficit target, then protein by body weight,
- * fat by share of target calories and carbs as the remainder.
- * Intermediate values are whole numbers so the step-by-step explanation in the
- * calculator (target − protein kcal − fat kcal = carb kcal) adds up exactly.
+ * Katch-McArdle (when body fat % is provided) or Mifflin-St Jeor BMR → TDEE → deficit target,
+ * then protein by reference weight (body weight, LBM-scaled, or high-BMI adjusted body weight),
+ * fat by share of target calories and carbs as the remainder (or direct custom macros when goalMode is 'custom').
+ * Intermediate values are whole numbers so the step-by-step explanation adds up exactly.
  */
 function computeMacros(s) {
-  const bmr = 10 * s.weight + 6.25 * s.height - 5 * s.age + (s.gender === 'female' ? -161 : 5);
-  const tdee = bmr * s.activity;
-  const target = Math.round(tdee * (1 - s.deficit / 100));
-  const pG = Math.round(s.weight * s.protein_g_kg), pKcal = pG * KCAL_PER_G.p;
-  const fKcal = Math.round(target * (s.fat_pct / 100));
+  const basis = computeBodyBasis(s);
+  const tdeeRaw = basis.bmr * s.activity;
+  const bmr = Math.round(basis.bmr), tdee = Math.round(tdeeRaw);
+  const fatFloorG = Math.max(FAT_FLOOR_MIN_G, Math.round((basis.proteinRefWeight || s.weight) * FAT_FLOOR_G_KG));
+  const custom = s.goalMode === 'custom' && s.customGoals && typeof s.customGoals === 'object' ? s.customGoals : null;
+  if (custom) {
+    const pG = Math.max(0, Math.round(num(custom.p))), cG = Math.max(0, Math.round(num(custom.c))), fG = Math.max(0, Math.round(num(custom.f)));
+    const pKcal = pG * KCAL_PER_G.p, cKcal = cG * KCAL_PER_G.c, fKcal = fG * KCAL_PER_G.f;
+    const target = Math.max(0, Math.round(num(custom.cal, pKcal + cKcal + fKcal)));
+    const pShare = target > 0 ? Math.round((pKcal / target) * 100) : 0;
+    const fShare = target > 0 ? Math.round((fKcal / target) * 100) : 0;
+    return {
+      bmr, tdee, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
+      proteinRefWeight: basis.proteinRefWeight, proteinBasis: basis.proteinBasis,
+      fatFloorG, lowFat: fG < fatFloorG, overflow: target <= 0 || pKcal + fKcal > target,
+      underweightCut: basis.rawBmi > 0 && basis.rawBmi < BMI_UNDERWEIGHT && target < tdee,
+      p: { g: pG, kcal: pKcal, share: pShare },
+      f: { g: fG, kcal: fKcal, share: fShare },
+      c: { g: cG, kcal: cKcal, share: Math.max(0, 100 - pShare - fShare) }
+    };
+  }
+  const target = Math.round(tdeeRaw * (1 - s.deficit / 100));
+  const pG = Math.round(basis.proteinRefWeight * s.protein_g_kg), pKcal = pG * KCAL_PER_G.p;
+  const fKcal = Math.round(target * (s.fat_pct / 100)), fG = Math.round(fKcal / KCAL_PER_G.f);
   const cKcal = Math.max(0, target - pKcal - fKcal);
-  const pShare = Math.round((pKcal / target) * 100), fShare = Math.round((fKcal / target) * 100);
+  const pShare = target > 0 ? Math.round((pKcal / target) * 100) : 0;
+  const fShare = target > 0 ? Math.round((fKcal / target) * 100) : 0;
   return {
-    bmr: Math.round(bmr), tdee: Math.round(tdee), target,
+    bmr, tdee, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
+    proteinRefWeight: basis.proteinRefWeight, proteinBasis: basis.proteinBasis,
+    fatFloorG, lowFat: fG < fatFloorG, overflow: pKcal + fKcal > target,
+    underweightCut: basis.rawBmi > 0 && basis.rawBmi < BMI_UNDERWEIGHT && s.deficit > 0,
     p: { g: pG, kcal: pKcal, share: pShare },
-    f: { g: Math.round(fKcal / KCAL_PER_G.f), kcal: fKcal, share: fShare },
+    f: { g: fG, kcal: fKcal, share: fShare },
     c: { g: Math.round(cKcal / KCAL_PER_G.c), kcal: cKcal, share: Math.max(0, 100 - pShare - fShare) }
   };
+}
+/** Expected weekly weight pace (kg/wk and % BW/wk, 7700 kcal/kg) and optional timeline to targetWeight. Pure. */
+function computeGoalPace(s, r = computeMacros(s)) {
+  const dailyDelta = r.target - r.tdee;
+  const weeklyKg = Math.round(((dailyDelta * 7) / KCAL_PER_KG) * 100) / 100;
+  const weeklyPct = s.weight > 0 ? Math.round((weeklyKg / s.weight) * 1000) / 10 : 0;
+  const rawTw = s.targetWeight;
+  const tw = rawTw !== null && rawTw !== undefined && String(rawTw).trim() !== '' ? num(rawTw, NaN) : NaN;
+  const targetWeight = Number.isFinite(tw) && tw >= CONFIG.weight.min && tw <= CONFIG.weight.max ? round1(tw) : null;
+  if (targetWeight === null) {
+    return { dailyDelta, weeklyKg, weeklyPct, targetWeight: null, diffKg: null, weeks: null, reached: false, directionMismatch: false };
+  }
+  const diffKg = round1(targetWeight - s.weight);
+  const reached = Math.abs(diffKg) < 0.1;
+  const sameDir = (diffKg < 0 && weeklyKg < -0.01) || (diffKg > 0 && weeklyKg > 0.01);
+  const weeks = !reached && sameDir ? Math.max(1, Math.round(Math.abs(diffKg / weeklyKg))) : null;
+  return { dailyDelta, weeklyKg, weeklyPct, targetWeight, diffKg, weeks, reached, directionMismatch: !reached && !sameDir };
 }
 /** "Eat 20% less per day" / "Maintain" / "Eat 10% more" — avoids the double negative of "deficit −10%". */
 const deficitText = d => d > 0 ? t('deficitLess', { n: d }) : d < 0 ? t('deficitMore', { n: -d }) : t('deficitKeep');
@@ -49,18 +125,18 @@ function goalsOn(history, date) {
   return { cal: entry.cal, p: entry.p, c: entry.c, f: entry.f };
 }
 /** History with `goals` in force from `from`: replaces a change made the same day, keeps it sorted,
- *  and adds nothing when the goals in force already match. Pure. */
+ *  and adds nothing when the non-demo goals in force already match. Pure. */
 function withGoalChange(history, goals, from) {
   const others = history.filter(g => g.from !== from);
-  const current = goalsOn(others, from);
-  const same = current && ['cal', 'p', 'c', 'f'].every(k => current[k] === goals[k]) && others.some(g => g.from <= from);
+  const prior = others.filter(g => g.from <= from).at(-1);
+  const same = prior && !prior.demo && ['cal', 'p', 'c', 'f'].every(k => prior[k] === goals[k]);
   if (same) return others;
   return [...others, { from, cal: goals.cal, p: goals.p, c: goals.c, f: goals.f }].sort((a, b) => a.from.localeCompare(b.from));
 }
 /** Demo goals come from the demo profile, so the dashboard and the calculator always agree. */
 const DEMO_GOALS = goalsFromMacros(computeMacros(DEMO_CALC));
 /** True when protein + fat alone exceed the target, i.e. carbs had to be clamped to 0. */
-const macrosExceedTarget = s => { const r = computeMacros(s); return r.p.kcal + r.f.kcal > r.target; };
+const macrosExceedTarget = s => computeMacros(s).overflow;
 
 /**
  * Rounding rule used everywhere a number is shown or stored: kcal to integers,
@@ -84,12 +160,31 @@ function movingAverage(list, days = 7) {
   });
 }
 
-/** Latest weight minus the last entry at least `days` days earlier; null when there is none. */
-function weightChange(list, days) {
-  if (!list.length) return null;
-  const latest = list.at(-1), cutoff = shiftDate(latest.date, -days);
-  const base = [...list].reverse().find(w => w.date <= cutoff);
-  return base ? round1(latest.weight - base.weight) : null;
+/** Compares the latest weigh-in to the best ~`days`-old entry (preferring days..maxAgeDays, then 4..days-1,
+ *  else the most recent earlier entry) and returns { delta, days, baseDate, nearWeek } or null. Pure. */
+function weightChangeDetail(list, days = 7, maxAgeDays = 14) {
+  if (!Array.isArray(list) || list.length < 2) return null;
+  const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+  const latest = sorted.at(-1);
+  const earlier = sorted.slice(0, -1).filter(w => w.date < latest.date);
+  if (!earlier.length) return null;
+  const minNear = Math.min(days, 4), maxNear = Math.max(maxAgeDays, days);
+  const withAge = earlier.map(w => ({ w, age: daysBetween(w.date, latest.date) }));
+  const ideal = withAge.filter(x => x.age >= days && x.age <= maxNear).at(-1);
+  const close = !ideal ? withAge.find(x => x.age >= minNear && x.age < days) : null;
+  const pick = ideal || close || withAge.at(-1);
+  return {
+    delta: round1(latest.weight - pick.w.weight),
+    days: pick.age,
+    baseDate: pick.w.date,
+    nearWeek: pick.age >= minNear && pick.age <= maxNear
+  };
+}
+
+/** Latest weight minus the last entry `days`..`maxAgeDays` days earlier; null when none falls in that window. */
+function weightChange(list, days = 7, maxAgeDays = Math.max(days * 2, 14)) {
+  const d = weightChangeDetail(list, days, maxAgeDays);
+  return d && d.days >= days && d.days <= maxAgeDays ? d.delta : null;
 }
 
 /** 'weightOnly' | 'onTarget' | 'over' | 'under' for one day in the history table. */

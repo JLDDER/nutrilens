@@ -112,9 +112,16 @@ const activitySelectTemplate = () => `
     </select>
   </div>`;
 
+const calcModeButton = m => `<button type="button" data-action="calc-mode" data-mode="${m.id}" aria-pressed="false"
+  class="px-3 py-1.5 min-h-[36px] rounded-full border text-xs transition
+         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+         dark:focus-visible:ring-emerald-400" data-i18n="${m.label}"></button>`;
+
 function renderStaticTemplates() {
   $('#macroBars').innerHTML = MACROS.map(macroBarTemplate).join('');
   $('#uploadSlots').innerHTML = UPLOAD_SLOTS.map(uploadSlotTemplate).join('');
+  const modes = $('#calcModes');
+  if (modes) modes.innerHTML = CALC_GOAL_MODES.map(calcModeButton).join('');
   $('#calcBody').innerHTML = CALC_SLIDERS.body.map(calcSliderTemplate).join('') + activitySelectTemplate();
   $('#calcStrategy').innerHTML = CALC_SLIDERS.strategy.map(calcSliderTemplate).join('');
 }
@@ -455,13 +462,15 @@ function renderWeight() {
     input.placeholder = list.length ? String(list.at(-1).weight) : '';
   }
   if (list.length) {
-    const latest = list.at(-1), change = weightChange(list, 7);
+    const latest = list.at(-1), detail = weightChangeDetail(list, 7, 14);
+    const changeLabel = detail && !detail.nearWeek ? t('statChangeAlt') : t('statChangeW');
+    const changeVal = detail === null ? '--' : kgHtml((detail.delta > 0 ? '+' : '') + detail.delta.toFixed(1));
+    const changeSub = detail === null
+      ? t('statChangeNone')
+      : t('statChangeVsDays', { n: detail.days, d: detail.baseDate.slice(5).replace('-', '/') });
     $('#weightStats').innerHTML =
       statTile(t('statLatestW'), kgHtml(latest.weight.toFixed(1)), latest.date.slice(5).replace('-', '/')) +
-      statTile(t('statChangeW'),
-        change === null ? '--' : kgHtml((change > 0 ? '+' : '') + change.toFixed(1)),
-        change === null ? t('statChangeNone') : '',
-        'text-slate-900 dark:text-white');
+      statTile(changeLabel, changeVal, changeSub, 'text-slate-900 dark:text-white');
   } else {
     $('#weightStats').innerHTML = statTile(t('statLatestW'), '--', t('noData')) + statTile(t('statChangeW'), '--');
   }
@@ -469,14 +478,31 @@ function renderWeight() {
   renderWeightChart(list);
 }
 
-/** Explains the numbers: kcal per gram, then protein → fat → carbs, each as grams ↔ kcal. */
+/** Explains the numbers: BMR method, then protein → fat → carbs, each as grams ↔ kcal. */
 function renderCalcExplain(cs, r) {
-  const v = { w: cs.weight, pk: cs.protein_g_kg, fp: cs.fat_pct, cal: fmtNum(r.target),
-    p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal) };
+  const methodEl = $('#calc-bmr-method');
+  if (methodEl) methodEl.textContent = r.bmrMethod === 'katch' ? t('calcBmrKatch', { lbm: r.lbm }) : t('calcBmrMifflin');
+  const v = {
+    w: r.proteinRefWeight, pk: cs.protein_g_kg, fp: cs.fat_pct, cal: fmtNum(r.target),
+    p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal)
+  };
   const line = (cls, key) => `<div class="flex gap-1.5"><span class="${cls} font-bold shrink-0">●</span><span class="mono">${esc(t(key, v))}</span></div>`;
+  if (cs.goalMode === 'custom') {
+    $('#calcExplain').innerHTML = `<div class="font-bold">${esc(t('calcExplainHead'))}</div>`
+      + `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainCustom', v))}</div>`
+      + line('text-rose-600 dark:text-rose-300', 'calcExplainCustomP')
+      + line('text-amber-700 dark:text-amber-400', 'calcExplainCustomC')
+      + line('text-sky-600 dark:text-sky-300', 'calcExplainCustomF');
+    return;
+  }
+  const basisNote = r.proteinBasis === 'adj'
+    ? `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainBasisAdj', { bmi: r.bmi.toFixed(1), ref: r.proteinRefWeight }))}</div>`
+    : r.proteinBasis === 'lbm' && r.proteinRefWeight < cs.weight
+      ? `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainBasisLbm', { bf: cs.bodyFatPct, lbm: r.lbm, ref: r.proteinRefWeight }))}</div>`
+      : '';
   $('#calcExplain').innerHTML = `<div class="font-bold">${esc(t('calcExplainHead'))}</div>`
-    + line('text-rose-600 dark:text-rose-300', 'calcExplainP') + line('text-sky-600 dark:text-sky-300', 'calcExplainF')
-    + line('text-amber-700 dark:text-amber-400', macrosExceedTarget(cs) ? 'calcExplainCZero' : 'calcExplainC');
+    + basisNote + line('text-rose-600 dark:text-rose-300', 'calcExplainP') + line('text-sky-600 dark:text-sky-300', 'calcExplainF')
+    + line('text-amber-700 dark:text-amber-400', r.overflow ? 'calcExplainCZero' : 'calcExplainC');
 }
 
 /* Number grid for one food item. Phones: grams + kcal on the first row, P / C / F on the second,
@@ -612,15 +638,123 @@ function renderAnalysisTotals() {
   $('#resTotalC').textContent = total.c; $('#resTotalF').textContent = total.f;
 }
 
+const CALC_MODE_CLS = {
+  on: 'px-3 py-1.5 min-h-[36px] rounded-full border text-xs font-bold transition bg-emerald-600 border-emerald-600 '
+    + 'text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
+  off: 'px-3 py-1.5 min-h-[36px] rounded-full border text-xs font-normal transition bg-white dark:bg-night-panel '
+    + 'border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200 hover:border-emerald-400 '
+    + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
+};
+
+function renderCalcModes(cs, r) {
+  const mode = cs.goalMode || 'lose', isCustom = mode === 'custom';
+  $$('[data-action="calc-mode"]').forEach(b => {
+    const on = b.dataset.mode === mode;
+    b.className = CALC_MODE_CLS[on ? 'on' : 'off'];
+    b.setAttribute('aria-pressed', String(on));
+  });
+  $('#calcStrategy')?.classList.toggle('hidden', isCustom);
+  $('#calcCustomBox')?.classList.toggle('hidden', !isCustom);
+  if (isCustom) {
+    const cg = cs.customGoals || goalsFromMacros(r);
+    for (const k of ['cal', 'p', 'c', 'f']) {
+      const inp = $('#calc-custom-' + k);
+      if (inp && document.activeElement !== inp) {
+        inp.value = cg[k];
+        inp.classList.remove('invalid'); inp.removeAttribute('aria-invalid');
+      }
+    }
+  }
+}
+
+function renderCalcOptionalFields(cs, r) {
+  const bfEl = $('#calc-bodyFatPct'), twEl = $('#calc-targetWeight');
+  if (bfEl && document.activeElement !== bfEl) {
+    bfEl.value = cs.bodyFatPct ?? '';
+    bfEl.classList.remove('invalid'); bfEl.removeAttribute('aria-invalid');
+  }
+  if (twEl && document.activeElement !== twEl) {
+    twEl.value = cs.targetWeight ?? '';
+    twEl.classList.remove('invalid'); twEl.removeAttribute('aria-invalid');
+  }
+  const bfHint = $('#calc-bf-hint');
+  if (bfHint) {
+    bfHint.textContent = r.bmrMethod === 'katch'
+      ? t('calcBfHintKatch', { lbm: r.lbm })
+      : r.proteinBasis === 'adj'
+        ? t('calcBfHintAdj', { bmi: r.bmi.toFixed(1), ref: r.proteinRefWeight })
+        : t('calcBfHintOpt');
+  }
+  const twHint = $('#calc-tw-hint');
+  if (twHint) {
+    if (Number.isFinite(cs.targetWeight)) {
+      const diff = round1(cs.targetWeight - cs.weight);
+      twHint.textContent = Math.abs(diff) < 0.1
+        ? t('calcTwHintReached')
+        : t('calcTwHintDiff', { d: `${diff > 0 ? '+' : ''}${diff.toFixed(1)}` });
+    } else twHint.textContent = t('calcTwHintOpt');
+  }
+}
+
+function renderCalcPace(cs, r) {
+  const el = $('#calcPaceLine'); if (!el) return;
+  const p = computeGoalPace(cs, r);
+  const fmtSigned = (v, d = 2) => `${v > 0 ? '+' : ''}${v.toFixed(d)}`;
+  const kg = fmtSigned(p.weeklyKg, 2), pct = fmtSigned(p.weeklyPct, 1);
+  let text = '';
+  if (p.reached) text = t('calcPaceReached', { tw: p.targetWeight });
+  else if (p.weeks !== null) text = t('calcPaceTarget', { kg, pct, w: p.weeks, tw: p.targetWeight });
+  else if (Math.abs(p.weeklyKg) < 0.02) {
+    text = p.directionMismatch ? t('calcPaceMaintainMismatch', { tw: p.targetWeight }) : t('calcPaceMaintain');
+  } else if (p.directionMismatch) {
+    text = t('calcPaceMismatch', { kg, pct, tw: p.targetWeight });
+  } else text = t('calcPaceOnly', { kg, pct });
+  el.textContent = text;
+  const warn = p.directionMismatch;
+  el.classList.toggle('text-amber-700', warn);
+  el.classList.toggle('dark:text-amber-400', warn);
+  el.classList.toggle('text-emerald-700', !warn);
+  el.classList.toggle('dark:text-emerald-400', !warn);
+}
+
+function renderCalcWarnings(cs, r) {
+  $('#calcWarn')?.classList.toggle('hidden', !r.overflow);
+  const floor = lowTargetFloor(cs, r), tooLow = r.target < floor, bmrWarn = $('#calcBmrWarn');
+  bmrWarn.textContent = tooLow ? t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[cs.gender] ?? KCAL_FLOOR.female) }) : '';
+  bmrWarn.classList.toggle('hidden', !tooLow);
+  // The warning sits mid-form; the sticky total turns amber too so it is seen without scrolling
+  $('#calc-target').classList.toggle('text-amber-700', tooLow);
+  $('#calc-target').classList.toggle('dark:text-amber-400', tooLow);
+  $('#calc-bmr-flag').classList.toggle('hidden', !tooLow);
+  // Low-carb note only when carbs are above 0 (0 g already has its own, stronger warning)
+  $('#calcLowCarbWarn').classList.toggle('hidden', !(r.c.g > 0 && r.c.g < CARB_MIN_G));
+  const fatWarn = $('#calcLowFatWarn');
+  if (fatWarn) {
+    fatWarn.textContent = r.lowFat ? t('calcLowFatWarn', { g: r.fatFloorG }) : '';
+    fatWarn.classList.toggle('hidden', !r.lowFat);
+  }
+  const uwWarn = $('#calcUnderweightWarn');
+  if (uwWarn) {
+    uwWarn.textContent = r.underweightCut ? t('calcUnderweightWarn', { bmi: r.bmi.toFixed(1) }) : '';
+    uwWarn.classList.toggle('hidden', !r.underweightCut);
+  }
+  const applyBtn = $('#saveGoalsBtn');
+  if (applyBtn) {
+    const blocked = r.overflow || r.target <= 0;
+    applyBtn.setAttribute('aria-disabled', String(blocked));
+    applyBtn.classList.toggle('opacity-60', blocked);
+  }
+}
+
 function renderCalc() {
   const cs = state.calcDraft, r = computeMacros(cs);
   ALL_CALC_SLIDERS.forEach(s => {
     const range = $('#calc-range-' + s.key), numEl = $('#calc-num-' + s.key);
-    if (range.value !== String(cs[s.key])) range.value = cs[s.key];
-    if (document.activeElement !== numEl) { numEl.value = cs[s.key]; numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid'); }
-    range.style.setProperty('--progress', ((cs[s.key] - s.min) / (s.max - s.min)) * 100 + '%');
+    if (range && range.value !== String(cs[s.key])) range.value = cs[s.key];
+    if (numEl && document.activeElement !== numEl) { numEl.value = cs[s.key]; numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid'); }
+    if (range) range.style.setProperty('--progress', ((cs[s.key] - s.min) / (s.max - s.min)) * 100 + '%');
   });
-  $('#calc-activity').value = String(cs.activity);
+  const actEl = $('#calc-activity'); if (actEl) actEl.value = String(cs.activity);
   $$('[data-action="calc-gender"]').forEach(b => {
     const on = b.dataset.gender === cs.gender;
     b.className = `px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full transition
@@ -633,17 +767,11 @@ function renderCalc() {
   $('#calc-bmr').textContent = fmtNum(r.bmr); $('#calc-tdee').textContent = fmtNum(r.tdee);
   $('#calc-target').textContent = fmtNum(r.target);
   ['p', 'c', 'f'].forEach(k => { $(`#calc-${k}-g`).textContent = r[k].g + ' g'; });
-  $('#calcWarn').classList.toggle('hidden', !macrosExceedTarget(cs));
-  $('#calc-live-deficit').textContent = deficitText(cs.deficit);
-  const floor = lowTargetFloor(cs, r), tooLow = r.target < floor, bmrWarn = $('#calcBmrWarn');
-  bmrWarn.textContent = tooLow ? t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[cs.gender] ?? KCAL_FLOOR.female) }) : '';
-  bmrWarn.classList.toggle('hidden', !tooLow);
-  // The warning sits mid-form; the sticky total turns amber too so it is seen without scrolling
-  $('#calc-target').classList.toggle('text-amber-700', tooLow);
-  $('#calc-target').classList.toggle('dark:text-amber-400', tooLow);
-  $('#calc-bmr-flag').classList.toggle('hidden', !tooLow);
-  // Low-carb note only when carbs are above 0 (0 g already has its own, stronger warning)
-  $('#calcLowCarbWarn').classList.toggle('hidden', !(r.c.g > 0 && r.c.g < CARB_MIN_G));
+  const liveDef = $('#calc-live-deficit'); if (liveDef) liveDef.textContent = deficitText(cs.deficit);
+  renderCalcModes(cs, r);
+  renderCalcOptionalFields(cs, r);
+  renderCalcPace(cs, r);
+  renderCalcWarnings(cs, r);
   renderCalcExplain(cs, r);
 }
 
@@ -919,17 +1047,22 @@ function snoozeReminder(patch) {
   store.set(STORAGE_KEYS.reminders, { ...store.get(STORAGE_KEYS.reminders, {}), ...patch });
   renderBanner();
 }
+const bannerItemTemplate = banner => `<div
+  class="panel bg-amber-50 dark:bg-amber-950/40 border-amber-200
+         dark:border-amber-800/60 px-4 py-3 flex flex-wrap items-center
+         justify-between gap-2 text-sm">
+  <span class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold">${icon('circle-alert')}${t(banner.text, banner.vars)}</span>
+  <span class="flex flex-wrap gap-2">${banner.actions.map(([action, label, cls, modalId]) =>
+    `<button type="button" data-action="${action}" ${modalId ? `data-modal="${modalId}"` : ''}
+      class="btn ${cls} text-xs px-3 py-1.5">${t(label)}</button>`).join('')}</span>
+</div>`;
+function activeBanners() {
+  const primary = BANNER_STATES.slice(0, 5).map(s => s()).find(Boolean);
+  const recalc = onboarding.status() === 'done' && !hasDemoData() ? BANNER_STATES[5]() : null;
+  return [primary, recalc].filter(Boolean);
+}
 function renderBanner() {
-  const banner = BANNER_STATES.map(s => s()).find(Boolean), el = $('#appBanner');
-  el.classList.toggle('hidden', !banner);
-  if (!banner) { el.innerHTML = ''; return; }
-  el.innerHTML = `<div
-    class="panel bg-amber-50 dark:bg-amber-950/40 border-amber-200
-           dark:border-amber-800/60 px-4 py-3 flex flex-wrap items-center
-           justify-between gap-2 text-sm">
-    <span class="flex items-center gap-2 text-amber-900 dark:text-amber-200 font-bold">${icon('circle-alert')}${t(banner.text, banner.vars)}</span>
-    <span class="flex flex-wrap gap-2">${banner.actions.map(([action, label, cls, modalId]) =>
-      `<button type="button" data-action="${action}" ${modalId ? `data-modal="${modalId}"` : ''}
-        class="btn ${cls} text-xs px-3 py-1.5">${t(label)}</button>`).join('')}</span>
-  </div>`;
+  const banners = activeBanners(), el = $('#appBanner');
+  el.classList.toggle('hidden', !banners.length);
+  el.innerHTML = banners.map(bannerItemTemplate).join('');
 }

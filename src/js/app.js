@@ -602,13 +602,38 @@ function deleteWeightForDate(date = selectedDate()) {
   } });
 }
 function openGoalModal() {
-  const latest = db.weights().at(-1);
-  const draft = { ...db.calcProfile(), ...(latest ? { weight: latest.weight } : {}) };
+  const latest = db.weights().filter(w => !w.demo).at(-1);
+  const saved = db.calcProfile();
+  const draft = {
+    ...saved,
+    customGoals: saved.customGoals ? { ...saved.customGoals } : null,
+    ...(latest ? { weight: latest.weight } : {})
+  };
   // Profiles saved before a range changed (e.g. deficit 30 % when the maximum is now 25 %) are brought into range
   ALL_CALC_SLIDERS.forEach(sl => { draft[sl.key] = clamp(num(draft[sl.key], DEFAULT_CALC[sl.key]), sl.min, sl.max); });
   state.calcDraft = draft;
   dirtyGuard.reset('goalModal', draft);
   modal.open('goalModal'); renderCalc();
+}
+function syncModeFromSliders(d) {
+  if (d.goalMode === 'custom') return;
+  if (d.deficit === 0) d.goalMode = 'maintain';
+  else if (d.deficit < 0) d.goalMode = 'gain';
+  else if (!(d.goalMode === 'recomp' && d.deficit <= 8)) d.goalMode = 'lose';
+}
+function applyCalcMode(mode) {
+  if (!GOAL_MODES.includes(mode)) return;
+  const d = state.calcDraft;
+  if (mode === 'lose') { d.goalMode = 'lose'; d.deficit = d.activity <= 1.2 ? 12 : 15; }
+  else if (mode === 'maintain') { d.goalMode = 'maintain'; d.deficit = 0; }
+  else if (mode === 'gain') { d.goalMode = 'gain'; d.deficit = -10; }
+  else if (mode === 'recomp') { d.goalMode = 'recomp'; d.deficit = 5; d.protein_g_kg = 2.0; }
+  else if (mode === 'custom') {
+    if (!d.customGoals) d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: d.goalMode === 'custom' ? 'lose' : d.goalMode }));
+    d.goalMode = 'custom';
+  }
+  dirtyGuard.syncBaseline('goalModal', d);
+  renderCalc();
 }
 /** Typing: a value inside the range applies immediately; outside it is only marked (red border)
  *  so the user can keep typing — e.g. "1" on the way to "175" must not jump to 130. */
@@ -626,6 +651,7 @@ function onCalcInput(el) {
   if (isInvalid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   if (valid || el.type === 'range') {
     state.calcDraft[key] = valid ? v : clamp(v, cfg.min, cfg.max);
+    if (key === 'deficit') syncModeFromSliders(state.calcDraft);
     dirtyGuard.syncBaseline('goalModal', state.calcDraft);
     renderCalc();
   }
@@ -634,26 +660,99 @@ function onCalcInput(el) {
 function onCalcCommit(el) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === el.dataset.calc), v = num(el.value, NaN); if (!cfg) return;
   if (Number.isFinite(v)) state.calcDraft[cfg.key] = clamp(v, cfg.min, cfg.max);
+  if (cfg.key === 'deficit') syncModeFromSliders(state.calcDraft);
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid'); el.value = state.calcDraft[cfg.key];
   dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+  renderCalc();
+}
+function onCalcOptInput(el) {
+  const key = el.dataset.calcOpt, cfg = CALC_OPT_BOUNDS[key]; if (!cfg) return;
+  const raw = el.value.trim();
+  if (!raw) {
+    state.calcDraft[key] = null;
+    el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
+    dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+    return renderCalc();
+  }
+  const v = num(raw, NaN), valid = Number.isFinite(v) && v >= cfg.min && v <= cfg.max;
+  el.classList.toggle('invalid', !valid);
+  if (!valid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  if (valid) {
+    state.calcDraft[key] = round1(v);
+    dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+    renderCalc();
+  }
+}
+function onCalcOptCommit(el) {
+  const key = el.dataset.calcOpt, cfg = CALC_OPT_BOUNDS[key]; if (!cfg) return;
+  const raw = el.value.trim(), v = num(raw, NaN);
+  if (!raw) state.calcDraft[key] = null;
+  else if (Number.isFinite(v)) state.calcDraft[key] = round1(clamp(v, cfg.min, cfg.max));
+  el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
+  el.value = state.calcDraft[key] ?? '';
+  dirtyGuard.syncBaseline('goalModal', state.calcDraft);
+  renderCalc();
+}
+function onCalcCustomInput(el) {
+  const field = el.dataset.calcCustom;
+  if (!['cal', 'p', 'c', 'f'].includes(field)) return;
+  const d = state.calcDraft;
+  const base = d.customGoals || goalsFromMacros(computeMacros({ ...d, goalMode: 'lose' }));
+  const v = num(el.value, NaN), max = field === 'cal' ? 10000 : 1500;
+  const valid = Number.isFinite(v) && v >= 0 && v <= max;
+  el.classList.toggle('invalid', !valid);
+  if (!valid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
+  if (!valid) return;
+  const cg = { ...base, [field]: Math.round(v) };
+  if (field === 'cal') cg.c = Math.max(0, Math.round((cg.cal - cg.p * KCAL_PER_G.p - cg.f * KCAL_PER_G.f) / KCAL_PER_G.c));
+  else cg.cal = Math.round(kcalFromMacros(cg.p, cg.c, cg.f));
+  d.customGoals = cg;
+  dirtyGuard.syncBaseline('goalModal', d);
+  renderCalc();
+}
+function onCalcCustomCommit(el) {
+  const field = el.dataset.calcCustom;
+  if (!['cal', 'p', 'c', 'f'].includes(field)) return;
+  const d = state.calcDraft;
+  const cg = d.customGoals || goalsFromMacros(computeMacros({ ...d, goalMode: 'lose' }));
+  const v = num(el.value, NaN), max = field === 'cal' ? 10000 : 1500;
+  if (Number.isFinite(v)) {
+    const next = { ...cg, [field]: Math.round(clamp(v, 0, max)) };
+    if (field === 'cal') next.c = Math.max(0, Math.round((next.cal - next.p * KCAL_PER_G.p - next.f * KCAL_PER_G.f) / KCAL_PER_G.c));
+    else next.cal = Math.round(kcalFromMacros(next.p, next.c, next.f));
+    d.customGoals = next;
+  }
+  el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
+  el.value = (d.customGoals || cg)[field];
+  dirtyGuard.syncBaseline('goalModal', d);
   renderCalc();
 }
 function stepCalc(key, dir) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === key); if (!cfg) return;
   const decimals = String(cfg.step).split('.')[1]?.length ?? 0;
   state.calcDraft[key] = Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals));
+  if (key === 'deficit') syncModeFromSliders(state.calcDraft);
   const numEl = $('#calc-num-' + key);
   numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid');
   dirtyGuard.syncBaseline('goalModal', state.calcDraft);
   renderCalc(); numEl.value = state.calcDraft[key];
 }
 function applyGoals() {
-  const draft = state.calcDraft, goals = goalsFromMacros(computeMacros(draft));
-  db.saveGoals(goals); db.saveCalcProfile(draft);
-  // Record the weight only when it was changed in the calculator; otherwise this would
-  // copy the latest weight onto whatever date happens to be selected.
-  if ($('#syncWeightOnSaveGoal').checked && draft.weight !== db.weights().at(-1)?.weight) saveWeight(draft.weight);
+  const draft = state.calcDraft, r = computeMacros(draft);
+  if (r.overflow || r.target <= 0) {
+    toast(t('calcOverflowBlock'), 'error');
+    $('#calcWarn')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest' });
+    return false;
+  }
+  const goals = goalsFromMacros(r);
+  const latestReal = db.weights().filter(w => !w.demo).at(-1);
+  db.saveGoals(goals);
+  db.saveCalcProfile(sanitizeCalcProfile(draft));
+  db.clearRecalcSnooze();
+  // Record weight to today (matching goal effective date) only when it changed from the latest real weigh-in.
+  if ($('#syncWeightOnSaveGoal')?.checked && draft.weight !== latestReal?.weight) saveWeight(draft.weight, todayStr());
   modal.close(); toast(t('goalApplied', { ...goals, cal: fmtNum(goals.cal) })); renderAll();
+  return true;
 }
 function resetCalc() {
   state.calcDraft = { ...DEFAULT_CALC };
@@ -987,6 +1086,7 @@ const ACTIONS = {
   'manage-refs': () => openRefManager(),
   // goals calculator
   'calc-reset': resetCalc,
+  'calc-mode': el => applyCalcMode(el.dataset.mode),
   'calc-gender': el => { state.calcDraft.gender = el.dataset.gender; dirtyGuard.syncBaseline('goalModal', state.calcDraft); renderCalc(); },
   'calc-step': el => stepCalc(el.dataset.key, Number(el.dataset.dir)),
   'save-goals': applyGoals,
@@ -1115,6 +1215,8 @@ function bindEvents() {
       if (clean !== el.value) el.value = clean;
     }
     if (el.dataset.calc) onCalcInput(el);
+    else if (el.dataset.calcOpt) onCalcOptInput(el);
+    else if (el.dataset.calcCustom) onCalcCustomInput(el);
     else if (el.dataset.item) onItemInput(el);
     else if (el.dataset.edit) onEditInput(el);
     else INPUT_HANDLERS[el.id]?.(el);
@@ -1135,8 +1237,11 @@ function bindEvents() {
     else if (el.dataset.valPhoto !== undefined) onValidationPhoto(el);
     else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre' || el.id === 'valHasLabel') updateValidationCost();
     else if (el.dataset.calc && el.type === 'text') onCalcCommit(el);
-    else if (el.name === 'obGender' || el.name === 'obActivity' || el.name === 'obGoal') {
+    else if (el.dataset.calcOpt) onCalcOptCommit(el);
+    else if (el.dataset.calcCustom) onCalcCustomCommit(el);
+    else if (el.name === 'obGender' || el.name === 'obActivity' || el.name === 'obGoal' || el.name === 'obPace') {
       if (el.name === 'obGender') $$('input[name="obGender"]').forEach(r => setFieldError(r, $('#obGoalError'), ''));
+      if (el.name === 'obPace') { onboarding.form.paceManual = true; onboarding.form.loseDeficit = num(el.value, 15); }
       renderGoalPreview();
     } else CHANGE_HANDLERS[el.id]?.(el);
   });

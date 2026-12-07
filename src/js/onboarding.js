@@ -8,9 +8,14 @@
  * (chose to look at the demo first) → 'done'. The step is persisted, so leaving to
  * create a key in AI Studio, or a reload, resumes where the user was. */
 const GOAL_PRESETS = [
-  { key: 'lose', deficit: 20, label: 'goalLose', desc: 'goalLoseDesc' },
+  { key: 'lose', deficit: 15, label: 'goalLose', desc: 'goalLoseDesc' },
   { key: 'keep', deficit: 0, label: 'goalKeep', desc: 'goalKeepDesc' },
   { key: 'gain', deficit: -10, label: 'goalGain', desc: 'goalGainDesc' }
+];
+const OB_LOSE_PACES = [
+  { deficit: 10, label: 'obPaceGentle', tag: '-10%' },
+  { deficit: 15, label: 'obPaceStandard', tag: '-15%' },
+  { deficit: 20, label: 'obPaceFast', tag: '-20%' }
 ];
 /** AI Studio screenshots for the key guide (personal data masked), stored next to index.html. */
 const GUIDE_IMAGE_FILES = { list: 'images/guide-list.jpg', create: 'images/guide-create.jpg', copied: 'images/guide-copied.jpg' };
@@ -33,11 +38,37 @@ const onboarding = {
   load: () => ({ status: 'done', step: 0, ...store.get(STORAGE_KEYS.onboarding, {}) }),
   status: () => onboarding.load().status,
   save(patch) { store.set(STORAGE_KEYS.onboarding, { ...onboarding.load(), ...patch }); },
-  /** In-memory form state for the current visit. */
-  form: { keyStatus: null, gender: null, age: '', height: '', weight: '', activity: 1.375, goal: 'lose' },
+  /** In-memory form state for the current visit (activity aligned with DEFAULT_CALC.activity). */
+  form: {
+    keyStatus: null, gender: null, age: '', height: '', weight: '',
+    activity: DEFAULT_CALC.activity, goal: 'lose', loseDeficit: null, paceManual: false
+  },
   replay: false
 };
 const onboardingOpen = () => !!$('#onboarding') && !$('#onboarding').classList.contains('hidden');
+
+/** Smart default fat-loss deficit: sedentary defaults to 10% (stays above BMR), active to 15%. */
+function resolveOnboardingLoseDeficit(f) {
+  if (f.paceManual && Number.isFinite(f.loseDeficit) && f.loseDeficit > 0) return f.loseDeficit;
+  return Number(f.activity) <= 1.2 ? 10 : 15;
+}
+
+/** Prefills onboarding Step 2 from the saved calculator profile (plus latest real weight) on replay or returning setup. */
+function prefillOnboardingForm() {
+  const p = db.calcProfile();
+  const latestW = db.weights().filter(w => !w.demo).at(-1)?.weight;
+  const goal = p.deficit > 0 ? 'lose' : p.deficit < 0 ? 'gain' : 'keep';
+  Object.assign(onboarding.form, {
+    gender: p.gender,
+    age: String(p.age),
+    height: String(p.height),
+    weight: String(latestW ?? p.weight),
+    activity: p.activity,
+    goal,
+    loseDeficit: goal === 'lose' ? p.deficit : null,
+    paceManual: goal === 'lose'
+  });
+}
 
 /** Maps key-verification errors to a sentence with a next step. */
 function keyErrorMessage(err) {
@@ -52,11 +83,17 @@ function openOnboarding(step = 'welcome', { replay = false } = {}) {
   const el = $('#onboarding');
   const trigger = document.activeElement;
   const wasClosed = el.classList.contains('hidden');
+  const isReplay = Boolean(replay || onboarding.status() === 'done');
   if (wasClosed) {
-    onboarding.replay = Boolean(replay || onboarding.status() === 'done');
+    onboarding.replay = isReplay;
+    const hasCustomSaved = !onboarding.form.gender && store.has(STORAGE_KEYS.calc) && !isDemoProfile(db.calcProfile());
+    if (isReplay || hasCustomSaved || (onboarding.load().step >= 3 && !onboarding.form.gender && store.has(STORAGE_KEYS.calc))) {
+      prefillOnboardingForm();
+    }
     scrollLock.lock();
   } else if (replay) {
     onboarding.replay = true;
+    prefillOnboardingForm();
   }
   el.classList.remove('hidden');
   showOnboardingStep(step);
@@ -177,10 +214,13 @@ const OB_STEP_VIEWS = {
   2: () => {
     const f = onboarding.form, numField = (id, key, unit, s) => `
       <label class="flex flex-col gap-1 text-xs font-bold">${t(key)}
-        <span class="relative"><input type="text" id="${id}" inputmode="decimal" data-numeric value="${esc(f[id.slice(2).toLowerCase()])}"
+        <span class="relative"><input type="text" id="${id}" inputmode="decimal" data-numeric min="${s.min}" max="${s.max}"
+          aria-describedby="${id}Hint" value="${esc(f[id.slice(2).toLowerCase()])}"
           class="field w-full pr-10 mono" />
-        <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-normal">${unit}</span></span></label>`;
+        <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-normal">${unit}</span></span>
+        <span id="${id}Hint" class="text-xs font-normal text-slate-500 dark:text-slate-400 mono">${s.min}–${s.max}</span></label>`;
     const slider = k => CALC_SLIDERS.body.find(s => s.key === k);
+    const paceDeficit = resolveOnboardingLoseDeficit(f);
     return `${obHeading('obGoalTitle', 'obGoalSub')}
     <div class="space-y-1.5">
       <div class="text-xs font-bold">${t('obGender')}</div>
@@ -203,6 +243,19 @@ const OB_STEP_VIEWS = {
       <div class="text-xs font-bold">${t('obGoal')}</div>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         ${GOAL_PRESETS.map(g => choiceCard('obGoal', g.key, f.goal === g.key, t(g.label), t(g.desc))).join('')}
+      </div>
+    </div>
+    <div id="obLosePaceWrap" class="space-y-1.5 ${f.goal === 'lose' ? '' : 'hidden'}">
+      <div class="text-xs font-bold">${t('obPaceLabel')}</div>
+      <div class="grid grid-cols-3 gap-2">
+        ${OB_LOSE_PACES.map(p => `
+          <label class="panel flex flex-col items-center justify-center text-center p-2 min-h-[44px] cursor-pointer
+            focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50
+            has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50 dark:has-[:checked]:bg-emerald-950/40">
+            <input type="radio" name="obPace" value="${p.deficit}" ${paceDeficit === p.deficit ? 'checked' : ''} class="sr-only" />
+            <span class="text-xs font-bold">${t(p.label)}</span>
+            <span class="text-xs text-slate-500 dark:text-slate-400 mono">${p.tag}</span>
+          </label>`).join('')}
       </div>
     </div>
     <div id="obGoalResult" class="panel p-3 text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
@@ -232,29 +285,60 @@ const OB_STEP_VIEWS = {
     </div>`
 };
 
-/** Reads the goal form; returns a calculator profile, or null if something is missing or out of range. */
+/** Reads the goal form; returns a calculator profile preserving existing custom macro ratios, or null if invalid. */
 function readGoalForm() {
   const f = onboarding.form, val = id => num($('#' + id)?.value, NaN);
   Object.assign(f, {
     gender: $('input[name="obGender"]:checked')?.value ?? null,
     age: $('#obAge').value, height: $('#obHeight').value, weight: $('#obWeight').value,
-    activity: num($('input[name="obActivity"]:checked')?.value, 1.375), goal: $('input[name="obGoal"]:checked')?.value || 'lose'
+    activity: num($('input[name="obActivity"]:checked')?.value, DEFAULT_CALC.activity),
+    goal: $('input[name="obGoal"]:checked')?.value || 'lose'
   });
   const inRange = (v, k) => { const s = CALC_SLIDERS.body.find(x => x.key === k); return Number.isFinite(v) && v >= s.min && v <= s.max; };
   const age = val('obAge'), height = val('obHeight'), weight = val('obWeight');
   if (!f.gender || !inRange(age, 'age') || !inRange(height, 'height') || !inRange(weight, 'weight')) return null;
-  const deficit = GOAL_PRESETS.find(g => g.key === f.goal)?.deficit ?? 20;
-  return { ...DEFAULT_CALC, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight), activity: f.activity, deficit };
+  const base = db.calcProfile();
+  const deficit = f.goal === 'lose' ? resolveOnboardingLoseDeficit(f) : (GOAL_PRESETS.find(g => g.key === f.goal)?.deficit ?? 0);
+  const goalMode = f.goal === 'keep' ? 'maintain'
+    : (f.goal === 'lose' && base.goalMode === 'recomp' && deficit === base.deficit ? 'recomp' : f.goal);
+  return { ...base, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight), activity: f.activity, deficit, goalMode };
+}
+function onboardingGoalWarnings(profile, r) {
+  const warns = [];
+  if (r.target < lowTargetFloor(profile, r)) {
+    warns.push(t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[profile.gender] ?? KCAL_FLOOR.female) }));
+  }
+  if (r.overflow) warns.push(t('calcOverWarn'));
+  else if (r.c.g > 0 && r.c.g < CARB_MIN_G) warns.push(t('calcLowCarbWarn'));
+  if (r.lowFat) warns.push(t('calcLowFatWarn', { g: r.fatFloorG }));
+  if (r.underweightCut) warns.push(t('calcUnderweightWarn', { bmi: r.bmi.toFixed(1) }));
+  return warns;
+}
+function syncOnboardingPaceUI() {
+  const f = onboarding.form, wrap = $('#obLosePaceWrap');
+  if (wrap) wrap.classList.toggle('hidden', f.goal !== 'lose');
+  if (!f.paceManual && f.goal === 'lose') {
+    const want = resolveOnboardingLoseDeficit(f);
+    $$('input[name="obPace"]').forEach(r => { r.checked = Number(r.value) === want; });
+  }
 }
 function renderGoalPreview() {
-  const profile = readGoalForm(), el = $('#obGoalResult'); if (!el) return;
-  if (!profile) { el.textContent = t('obResultEmpty'); el.classList.add('text-slate-400'); return; }
-  const r = computeMacros(profile);
-  el.classList.remove('text-slate-400');
-  const tooLow = r.target < lowTargetFloor(profile, r);
-  const warn = tooLow ? '\n' + t('belowBmrWarn', { bmr: fmtNum(r.bmr), floor: fmtNum(KCAL_FLOOR[profile.gender]) }) : '';
-  el.textContent = t('obResult', { cal: fmtNum(r.target), p: r.p.g, c: r.c.g, f: r.f.g }) + warn;
-  el.classList.add('whitespace-pre-line');
+  const profile = readGoalForm(), el = $('#obGoalResult');
+  syncOnboardingPaceUI();
+  if (!el) return;
+  const okCls = ['text-emerald-700', 'dark:text-emerald-400'];
+  const warnCls = ['text-amber-700', 'dark:text-amber-300'];
+  if (!profile) {
+    el.textContent = t('obResultEmpty');
+    el.classList.remove(...okCls, ...warnCls);
+    el.classList.add('text-slate-400');
+    return;
+  }
+  const r = computeMacros(profile), warns = onboardingGoalWarnings(profile, r);
+  el.classList.remove('text-slate-400', ...(warns.length ? okCls : warnCls));
+  el.classList.add(...(warns.length ? warnCls : okCls), 'whitespace-pre-line');
+  el.textContent = t('obResult', { cal: fmtNum(r.target), p: r.p.g, c: r.c.g, f: r.f.g })
+    + (warns.length ? '\n' + warns.join('\n') : '');
 }
 const OB_STEP_AFTER = { 2: renderGoalPreview };
 
@@ -301,8 +385,11 @@ function onboardingSaveGoals() {
     return;
   }
   checks.forEach(c => setFieldError(c.el, errEl, ''));
+  const r = computeMacros(profile);
+  if (r.overflow || r.target <= 0) { toast(t('calcOverflowBlock'), 'error'); return; }
   db.saveCalcProfile(profile);
-  db.saveGoals(goalsFromMacros(computeMacros(profile)));
+  db.saveGoals(goalsFromMacros(r));
+  db.clearRecalcSnooze();
   db.upsertWeight(todayStr(), profile.weight);
   showOnboardingStep(3);
 }

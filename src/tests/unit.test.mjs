@@ -1014,7 +1014,7 @@ describe('storage, uid, import validation & abort robustness', () => {
     assert.equal(a.get('db').goals().cal, 2100, 'negative goal cal must be blocked');
     const prof = plain(a.get('db').calcProfile());
     assert.equal(prof.gender, 'male');
-    assert.equal(prof.weight, 180);
+    assert.equal(prof.weight, 250);
     assert.equal(prof.height, 130);
     assert.equal(prof.age, 18);
     assert.equal(prof.activity, 1.55);
@@ -3153,5 +3153,469 @@ describe('Multi-Persona QA Fix Wave regressions', () => {
     assert.equal(els.mealCountDisplay.textContent, 'Logged 0 meals today');
   });
 });
+
+describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
+  function makePhase1Dom({ storage = {} } = {}) {
+    const matchesSel = (el, sel) => {
+      if (!el || !sel) return false;
+      if (sel.includes(',')) return sel.split(',').some(s => matchesSel(el, s.trim()));
+      const wantChecked = sel.endsWith(':checked');
+      const base = wantChecked ? sel.slice(0, -8) : sel;
+      if (wantChecked && !el.checked) return false;
+      const m = base.match(/^([a-z0-9]*)((?:[#.][^#.[\s]+|\[[^\]]+\])*)$/i);
+      if (!m) return false;
+      const [, tag, rest] = m;
+      if (tag && el.tagName !== tag.toUpperCase()) return false;
+      for (const tok of rest.match(/#[^#.[\s]+|\.[^#.[\s]+|\[[^\]]+\]/g) || []) {
+        if (tok[0] === '#' && el.id !== tok.slice(1)) return false;
+        if (tok[0] === '.' && !el.classList.contains(tok.slice(1))) return false;
+        if (tok[0] === '[') {
+          const am = tok.slice(1, -1).match(/^([^=\]]+)(?:=["']?([^"'\]]*)["']?)?$/);
+          if (!am) return false;
+          const got = el.getAttribute(am[1]);
+          if (am[2] === undefined ? got === null : got !== am[2]) return false;
+        }
+      }
+      return true;
+    };
+    function mkEl(tag = 'div', opts = {}) {
+      const classes = new Set(opts.classes || []);
+      const attrs = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: opts.id || '',
+        type: opts.type || '',
+        value: opts.value ?? '',
+        checked: Boolean(opts.checked),
+        disabled: Boolean(opts.disabled),
+        textContent: opts.textContent ?? '',
+        innerHTML: opts.innerHTML ?? '',
+        placeholder: '',
+        className: '',
+        style: { setProperty(k, v) { this[k] = v; } },
+        dataset: { ...(opts.dataset || {}) },
+        children: [],
+        parentNode: null,
+        classList: {
+          add: (...cs) => cs.forEach(c => classes.add(c)),
+          remove: (...cs) => cs.forEach(c => classes.delete(c)),
+          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: c => classes.has(c)
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); },
+        getAttribute(k) {
+          if (k === 'id') return el.id || null;
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            if (el.dataset[dk] !== undefined) return String(el.dataset[dk]);
+          }
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        removeAttribute(k) { attrs.delete(k); },
+        scrollIntoView() {},
+        append(...nodes) {
+          for (const n of nodes) { if (n && typeof n === 'object') { n.parentNode = el; el.children.push(n); } }
+          return el;
+        }
+      };
+      for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
+      return el;
+    }
+    const body = mkEl('body');
+    const walk = (root, out = []) => { for (const c of root.children) { out.push(c); walk(c, out); } return out; };
+    const doc = {
+      body, documentElement: mkEl('html'), activeElement: null, hidden: false, title: 'NutriLens AI',
+      querySelector: sel => walk(body).find(el => matchesSel(el, sel)) || null,
+      querySelectorAll: sel => walk(body).filter(el => matchesSel(el, sel)),
+      getElementById: id => walk(body).find(el => el.id === id) || null,
+      createElement: tag => mkEl(tag),
+      addEventListener() {}, removeEventListener() {}
+    };
+    const app = loadApp({ storage, globals: { document: doc, window: { scrollY: 0, scrollTo() {}, addEventListener() {} } } });
+    return { app, doc, body, mkEl };
+  }
+
+  test('Bug 1: unified 25-250 kg weight range prevents clamping valid weights in sanitizeCalcProfile and openGoalModal', () => {
+    const a = loadApp();
+    a.run('renderCalc = () => {}; modal.open = () => {};');
+    const sliderW = a.get('CALC_SLIDERS').body.find(s => s.key === 'weight');
+    assert.equal(sliderW.min, 25);
+    assert.equal(sliderW.max, 250);
+
+    assert.equal(a.get('sanitizeCalcProfile')({ weight: 30 }).weight, 30);
+    assert.equal(a.get('sanitizeCalcProfile')({ weight: 215.5 }).weight, 215.5);
+
+    a.get('db').saveWeights([{ date: '2026-12-01', weight: 210 }]);
+    a.get('openGoalModal')();
+    assert.equal(a.get('state').calcDraft.weight, 210, 'openGoalModal must not clamp 210 kg to 180 kg');
+
+    a.get('db').saveWeights([{ date: '2026-12-01', weight: 31.5 }]);
+    a.get('openGoalModal')();
+    assert.equal(a.get('state').calcDraft.weight, 31.5, 'openGoalModal must not clamp 31.5 kg to 35 kg');
+  });
+
+  test('Bug 2 & Bug 7: sedentary lose-fat onboarding stays above BMR with pace selector, amber warnings, and numField range hints', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    // Verify Step 2 markup includes range hints (Bug 7) and 3-step pace selector (Bug 2)
+    const step2Html = a.get('OB_STEP_VIEWS')[2]();
+    assert.match(step2Html, /id="obAge"[^>]*min="18"[^>]*max="90"/);
+    assert.match(step2Html, /id="obHeight"[^>]*min="130"[^>]*max="220"/);
+    assert.match(step2Html, /id="obWeight"[^>]*min="25"[^>]*max="250"/);
+    assert.match(step2Html, /18–90/);
+    assert.match(step2Html, /130–220/);
+    assert.match(step2Html, /25–250/);
+    assert.match(step2Html, /id="obLosePaceWrap"/);
+    assert.match(step2Html, /name="obPace" value="10"/);
+
+    const obGender = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'male' });
+    obGender.checked = true;
+    const obAge = mkEl('input', { id: 'obAge', value: '30' });
+    const obHeight = mkEl('input', { id: 'obHeight', value: '170' });
+    const obWeight = mkEl('input', { id: 'obWeight', value: '70' });
+    const obAct = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.2' });
+    obAct.checked = true;
+    const obGoal = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'lose' });
+    obGoal.checked = true;
+    const obPace10 = mkEl('input', { type: 'radio', attrs: { name: 'obPace' }, value: '10' });
+    const obPace15 = mkEl('input', { type: 'radio', attrs: { name: 'obPace' }, value: '15' });
+    obPace15.checked = true;
+    const obLosePaceWrap = mkEl('div', { id: 'obLosePaceWrap' });
+    const obGoalResult = mkEl('div', { id: 'obGoalResult', classes: ['text-emerald-700', 'dark:text-emerald-400'] });
+    body.append(obGender, obAge, obHeight, obWeight, obAct, obGoal, obPace10, obPace15, obLosePaceWrap, obGoalResult);
+
+    // Sedentary + lose defaults to 10% (stays above BMR, green result)
+    a.get('renderGoalPreview')();
+    assert.equal(obPace10.checked, true, 'sedentary auto-defaults pace radio to 10%');
+    assert.equal(a.get('readGoalForm')().deficit, 10);
+    assert.equal(obGoalResult.classList.contains('text-emerald-700'), true);
+    assert.equal(obGoalResult.classList.contains('text-amber-700'), false);
+
+    // Manually selecting aggressive 20% while sedentary drops below BMR -> amber warning styling
+    a.get('onboarding').form.paceManual = true;
+    a.get('onboarding').form.loseDeficit = 20;
+    a.get('renderGoalPreview')();
+    assert.equal(obGoalResult.classList.contains('text-amber-700'), true, 'below-BMR preview must turn amber');
+    assert.equal(obGoalResult.classList.contains('dark:text-amber-300'), true);
+    assert.equal(obGoalResult.classList.contains('text-emerald-700'), false);
+    assert.match(obGoalResult.textContent, /基礎代謝/);
+
+    // Low-carb warning (above BMR, c = 126 g < 130 g) also turns preview amber
+    a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC'), protein_g_kg: 2.2, fat_pct: 40 });
+    obWeight.value = '65'; obHeight.value = '165'; obAct.value = '1.375';
+    a.get('onboarding').form.loseDeficit = 15;
+    a.get('renderGoalPreview')();
+    assert.equal(obGoalResult.classList.contains('text-amber-700'), true);
+    assert.match(obGoalResult.textContent, /130 g/);
+
+    // Underweight BMI < 18.5 + lose fat also triggers amber warning
+    a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC') });
+    obWeight.value = '48'; obHeight.value = '170'; obAct.value = '1.55';
+    a.get('onboarding').form.loseDeficit = 10;
+    a.get('renderGoalPreview')();
+    assert.equal(obGoalResult.classList.contains('text-amber-700'), true);
+    assert.match(obGoalResult.textContent, /BMI/);
+  });
+
+  test('Bug 3: onboarding replay prefills saved profile and readGoalForm preserves custom macros, bodyFatPct, targetWeight, and customGoals', () => {
+    const { app: a, body, mkEl } = makePhase1Dom();
+    const customProf = {
+      gender: 'female', age: 29, height: 162, weight: 58, activity: 1.55,
+      deficit: 15, protein_g_kg: 2.1, fat_pct: 28, bodyFatPct: 24.5, targetWeight: 54,
+      goalMode: 'lose', customGoals: { cal: 1700, p: 130, c: 170, f: 55 }
+    };
+    a.get('db').saveCalcProfile(customProf);
+    a.get('db').saveWeights([{ date: '2026-12-01', weight: 57.5 }]);
+    a.get('onboarding').save({ status: 'done', step: 0 });
+
+    a.get('prefillOnboardingForm')();
+    const f = plain(a.get('onboarding').form);
+    assert.equal(f.gender, 'female');
+    assert.equal(f.age, '29');
+    assert.equal(f.height, '162');
+    assert.equal(f.weight, '57.5');
+    assert.equal(f.activity, 1.55);
+    assert.equal(f.goal, 'lose');
+    assert.equal(f.loseDeficit, 15);
+
+    const obGender = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'female' });
+    obGender.checked = true;
+    const obAge = mkEl('input', { id: 'obAge', value: '29' });
+    const obHeight = mkEl('input', { id: 'obHeight', value: '162' });
+    const obWeight = mkEl('input', { id: 'obWeight', value: '57.0' });
+    const obAct = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.55' });
+    obAct.checked = true;
+    const obGoal = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'lose' });
+    obGoal.checked = true;
+    body.append(obGender, obAge, obHeight, obWeight, obAct, obGoal);
+
+    const res = plain(a.get('readGoalForm')());
+    assert.equal(res.weight, 57);
+    assert.equal(res.protein_g_kg, 2.1, 'custom protein_g_kg preserved');
+    assert.equal(res.fat_pct, 28, 'custom fat_pct preserved');
+    assert.equal(res.bodyFatPct, 24.5, 'bodyFatPct preserved');
+    assert.equal(res.targetWeight, 54, 'targetWeight preserved');
+    assert.deepEqual(res.customGoals, { cal: 1700, p: 130, c: 170, f: 55 }, 'customGoals preserved');
+  });
+
+  test('Bug 4 & Bug 6: applyGoals logs weight to todayStr (not past selectedDate), clears recalcSnoozedAt, ignores demo weights, prunes demo goalHistory, and keeps recalc banner visible', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderAll = () => {}; modal.close = () => {}; modal.open = () => {}; renderCalc = () => {}; toast = () => {};');
+    const today = a.get('todayStr')();
+    const pastDate = a.get('shiftDate')(today, -5);
+    const selDate = mkEl('input', { id: 'selectedDate', value: pastDate });
+    const syncCb = mkEl('input', { id: 'syncWeightOnSaveGoal', type: 'checkbox' });
+    syncCb.checked = true;
+    const appBanner = mkEl('div', { id: 'appBanner', classes: ['hidden'] });
+    body.append(selDate, syncCb, appBanner);
+
+    // Seed real + demo weight, plus snoozed recalc + backup snooze
+    a.get('db').saveWeights([
+      { date: pastDate, weight: 75.0 },
+      { date: today, weight: 72.0, demo: true }
+    ]);
+    a.get('store').set('nutrilens_reminders_v1', { backupSnoozedUntil: '2099-01-01', recalcSnoozedAt: 75.0 });
+
+    // Bug 6: openGoalModal must ignore demo weight 72.0 and pick real weight 75.0
+    a.get('openGoalModal')();
+    assert.equal(a.get('state').calcDraft.weight, 75.0);
+
+    // Bug 4: editing weight to 73.5 and applying while viewing pastDate writes to todayStr(), leaving pastDate intact
+    a.get('state').calcDraft.weight = 73.5;
+    assert.equal(a.get('applyGoals')(), true);
+    const weights = plain(a.get('db').weights());
+    assert.equal(weights.find(w => w.date === pastDate)?.weight, 75.0, 'past selectedDate weight must not be overwritten');
+    assert.equal(weights.find(w => w.date === today)?.weight, 73.5, 'synced weight must be recorded on todayStr()');
+
+    // Bug 6: recalcSnoozedAt cleared while backupSnoozedUntil preserved
+    const rem = plain(a.get('store').get('nutrilens_reminders_v1', {}));
+    assert.equal('recalcSnoozedAt' in rem, false, 'recalcSnoozedAt must be cleared on applyGoals');
+    assert.equal(rem.backupSnoozedUntil, '2099-01-01');
+
+    // Bug 6: clearDemoData prunes tagged demo goalHistory while keeping user's own goals
+    a.get('seedDemo')({ withProfile: true });
+    assert.equal(plain(a.get('db').goalHistory())[0].demo, true);
+    a.get('db').saveGoals({ cal: 1900, p: 140, c: 200, f: 55 }, a.get('shiftDate')(today, 1));
+    a.get('clearDemoData')();
+    const afterClear = plain(a.get('db').goalHistory());
+    assert.equal(afterClear.length, 1);
+    assert.equal(afterClear[0].cal, 1900);
+    assert.equal(afterClear[0].demo, undefined);
+
+    // Bug 6: legacy untagged DEMO_GOALS entry also pruned safely when demo data existed alongside user goals
+    a.get('seedDemo')();
+    a.get('db').saveGoalHistory([
+      { from: pastDate, ...plain(a.get('DEMO_GOALS')) },
+      { from: today, cal: 1850, p: 135, c: 190, f: 55 }
+    ]);
+    a.get('clearDemoData')();
+    assert.deepEqual(plain(a.get('db').goalHistory()), [{ from: today, cal: 1850, p: 135, c: 190, f: 55 }]);
+
+    // Bug 6: recalcReminder stays visible in #appBanner even when no Gemini API key is configured
+    a.get('onboarding').save({ status: 'done', step: 0 });
+    a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC'), weight: 80 });
+    a.get('db').saveWeights([{ date: today, weight: 76.5 }]);
+    a.get('renderBanner')();
+    assert.equal(appBanner.classList.contains('hidden'), false);
+    assert.match(appBanner.innerHTML, /76\.5/, 'recalc reminder must not be masked by bannerNoKey');
+  });
+
+  test('Bug 5: weightChangeDetail & renderWeight report true elapsed days instead of mislabeling a 30-day gap as vs a week ago', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderWeightChart = () => {};');
+    const detail = a.get('weightChangeDetail'), wc = a.get('weightChange');
+
+    // 30-day gap: weightChange returns null; weightChangeDetail reports actual 30 days & nearWeek=false
+    const gap30 = [{ date: '2026-10-01', weight: 75.0 }, { date: '2026-10-31', weight: 72.0 }];
+    assert.equal(wc(gap30, 7), null);
+    assert.deepEqual(plain(detail(gap30, 7, 14)), { delta: -3.0, days: 30, baseDate: '2026-10-01', nearWeek: false });
+
+    // Verify renderWeight DOM displays real 30-day label instead of "和一週前比"
+    const weightStats = mkEl('div', { id: 'weightStats' });
+    body.append(
+      mkEl('input', { id: 'selectedDate', value: '2026-10-31' }),
+      mkEl('span', { id: 'weightDateLabel' }),
+      mkEl('button', { id: 'weightDeleteBtn' }),
+      mkEl('input', { id: 'dailyWeightInput' }),
+      weightStats
+    );
+    a.get('db').saveWeights(gap30);
+    a.get('renderWeight')();
+    assert.match(weightStats.innerHTML, /體重變化/);
+    assert.match(weightStats.innerHTML, /較 30 天前（10\/01）/);
+    assert.doesNotMatch(weightStats.innerHTML, /和一週前比/);
+
+    // 8-day gap (in 7..14 window): both return -1.2 and nearWeek=true
+    const gap8 = [{ date: '2026-10-01', weight: 74.0 }, { date: '2026-10-03', weight: 73.2 }, { date: '2026-10-11', weight: 72.0 }];
+    assert.equal(wc(gap8, 7), -1.2);
+    assert.deepEqual(plain(detail(gap8, 7, 14)), { delta: -1.2, days: 8, baseDate: '2026-10-03', nearWeek: true });
+
+    // 5-day gap (nearest 4..6 fallback): nearWeek=true with exact 5 days
+    const gap5 = [{ date: '2026-10-06', weight: 72.5 }, { date: '2026-10-11', weight: 72.0 }];
+    assert.deepEqual(plain(detail(gap5, 7, 14)), { delta: -0.5, days: 5, baseDate: '2026-10-06', nearWeek: true });
+
+    // 2-day gap (< 4 days): nearWeek=false with exact 2 days
+    const gap2 = [{ date: '2026-10-09', weight: 72.4 }, { date: '2026-10-11', weight: 72.0 }];
+    assert.deepEqual(plain(detail(gap2, 7, 14)), { delta: -0.4, days: 2, baseDate: '2026-10-09', nearWeek: false });
+  });
+
+  test('Part B1: Katch-McArdle BMR + LBM protein, high-BMI Adjusted Body Weight cap, and zero normal-BMI regression', () => {
+    const a = loadApp();
+    const cm = a.get('computeMacros'), bmiFn = a.get('computeBmi');
+
+    // Normal BMI (70 kg / 170 cm -> BMI 24.2): unchanged Mifflin-St Jeor & full BW protein
+    const normal = plain(cm({ gender: 'male', weight: 70, height: 170, age: 30, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22 }));
+    assert.equal(normal.bmrMethod, 'mifflin');
+    assert.equal(normal.proteinBasis, 'bw');
+    assert.equal(normal.proteinRefWeight, 70);
+    assert.equal(normal.bmr, 1618);
+    assert.equal(normal.target, 2006);
+    assert.equal(normal.p.g, 126);
+    assert.equal(normal.lbm, null);
+
+    // High BMI without BF% (140 kg / 175 cm -> BMI 45.7): Adjusted BW = 73.5 + 0.25*(140-73.5) = 90.1 kg -> 162 g protein
+    near(bmiFn(140, 175), 45.714, 0.01);
+    const highBmi = plain(cm({ gender: 'male', weight: 140, height: 175, age: 35, activity: 1.375, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
+    assert.equal(highBmi.bmrMethod, 'mifflin');
+    assert.equal(highBmi.proteinBasis, 'adj');
+    assert.equal(highBmi.proteinRefWeight, 90.1);
+    assert.equal(highBmi.p.g, 162);
+
+    // Body fat % provided (80 kg, 35% BF -> LBM 52 kg -> Katch BMR = round(370 + 21.6*52) = 1493, ref = 52/0.8 = 65 kg)
+    const katch = plain(cm({ gender: 'female', weight: 80, height: 165, age: 30, activity: 1.375, deficit: 15, protein_g_kg: 1.8, fat_pct: 25, bodyFatPct: 35 }));
+    assert.equal(katch.bmrMethod, 'katch');
+    assert.equal(katch.proteinBasis, 'lbm');
+    assert.equal(katch.lbm, 52);
+    assert.equal(katch.bmr, 1493);
+    assert.equal(katch.proteinRefWeight, 65);
+    assert.equal(katch.p.g, 117);
+
+    // Lean lifter with BF% 15% (70 kg -> LBM 59.5, 59.5/0.8 = 74.4 capped to 70 kg)
+    const lean = plain(cm({ gender: 'male', weight: 70, height: 175, age: 25, activity: 1.55, deficit: 0, protein_g_kg: 2.0, fat_pct: 25, bodyFatPct: 15 }));
+    assert.equal(lean.bmrMethod, 'katch');
+    assert.equal(lean.proteinBasis, 'lbm');
+    assert.equal(lean.proteinRefWeight, 70);
+    assert.equal(lean.p.g, 140);
+  });
+
+  test('Part B2: essential fat floor, BMI < 18.5 fat-loss guard, and hard Apply block on macro overflow', () => {
+    const { app: a } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderAll = () => {}; modal.close = () => {};');
+    a.run('toast = (msg, type = "success") => { globalThis.__p1Toasts.push({ msg, type }); }; globalThis.__p1Toasts = [];');
+    const cm = a.get('computeMacros');
+
+    // Low fat floor: 50 kg woman on ~1170 kcal at 20% fat -> f < floor 35 g
+    const lowFatR = plain(cm({ gender: 'female', weight: 50, height: 160, age: 30, activity: 1.2, deficit: 15, protein_g_kg: 1.6, fat_pct: 20 }));
+    assert.equal(lowFatR.fatFloorG, 35);
+    assert.equal(lowFatR.lowFat, true);
+
+    // Underweight cut guard: 48 kg / 170 cm (BMI 16.6) with deficit > 0 -> underweightCut = true; deficit = 0 -> false
+    const uwCut = plain(cm({ gender: 'female', weight: 48, height: 170, age: 25, activity: 1.375, deficit: 10, protein_g_kg: 1.6, fat_pct: 25 }));
+    const uwKeep = plain(cm({ gender: 'female', weight: 48, height: 170, age: 25, activity: 1.375, deficit: 0, protein_g_kg: 1.6, fat_pct: 25 }));
+    assert.equal(uwCut.underweightCut, true);
+    assert.equal(uwKeep.underweightCut, false);
+
+    // Overflow block: 4P + 9F > target cannot be applied
+    a.get('db').resetGoals({ cal: 2000, p: 130, c: 220, f: 60 }, '2026-12-01');
+    a.get('state').calcDraft = {
+      ...a.get('DEFAULT_CALC'),
+      goalMode: 'custom', customGoals: { cal: 1000, p: 180, c: 0, f: 60 }
+    };
+    assert.equal(cm(a.get('state').calcDraft).overflow, true);
+    assert.equal(a.get('applyGoals')(), false, 'applyGoals must block contradictory 4P + 9F > target goals');
+    assert.equal(a.get('db').goals().cal, 2000, 'existing goals must remain unchanged when overflow is blocked');
+    const errToasts = plain(a.get('globalThis.__p1Toasts'));
+    assert.equal(errToasts.at(-1)?.type, 'error');
+    assert.equal(errToasts.at(-1)?.msg, a.get('t')('calcOverflowBlock'));
+  });
+
+  test('Part B3: 5 goal modes, custom mode P/C/F-kcal sync, target weight timeline, renderCalc UI, and legacy JSON backup compatibility', () => {
+    class FakeFileReader { readAsText(file) { this.onload?.({ target: { result: file.text } }); } }
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderAll = () => {}; modal.close = () => {}; toast = () => {};');
+
+    // Mount calc DOM elements for end-to-end renderCalc verification
+    const calcIds = ['calc-bmr', 'calc-tdee', 'calc-target', 'calc-p-g', 'calc-c-g', 'calc-f-g',
+      'calc-live-deficit', 'calcWarn', 'calcBmrWarn', 'calc-bmr-flag', 'calcLowCarbWarn',
+      'calcLowFatWarn', 'calcUnderweightWarn', 'calcPaceLine', 'calcExplain', 'calc-bmr-method',
+      'calc-bf-hint', 'calc-tw-hint', 'calcStrategy', 'calcCustomBox', 'saveGoalsBtn'];
+    const els = Object.fromEntries(calcIds.map(id => [id, mkEl('div', { id })]));
+    const bfInp = mkEl('input', { id: 'calc-bodyFatPct' });
+    const twInp = mkEl('input', { id: 'calc-targetWeight' });
+    const customInps = Object.fromEntries(['cal', 'p', 'c', 'f'].map(k => [k, mkEl('input', { id: 'calc-custom-' + k })]));
+    body.append(...Object.values(els), bfInp, twInp, ...Object.values(customInps));
+
+    // Quick goal modes including sedentary lose=12%, active lose=15%, recomp=5% + 2.0 g/kg, custom
+    a.get('state').calcDraft = { ...a.get('DEFAULT_CALC'), activity: 1.2 };
+    a.get('applyCalcMode')('lose');
+    assert.equal(a.get('state').calcDraft.deficit, 12);
+    a.get('state').calcDraft.activity = 1.55;
+    a.get('applyCalcMode')('lose');
+    assert.equal(a.get('state').calcDraft.deficit, 15);
+    a.get('applyCalcMode')('maintain');
+    assert.equal(a.get('state').calcDraft.deficit, 0);
+    a.get('applyCalcMode')('gain');
+    assert.equal(a.get('state').calcDraft.deficit, -10);
+    a.get('applyCalcMode')('recomp');
+    assert.equal(a.get('state').calcDraft.deficit, 5);
+    assert.equal(a.get('state').calcDraft.protein_g_kg, 2.0);
+
+    // Custom mode editing P/C/F updates kcal; editing kcal adjusts C; renderCalc updates DOM cleanly
+    a.get('applyCalcMode')('custom');
+    assert.equal(a.get('state').calcDraft.goalMode, 'custom');
+    assert.equal(els.calcStrategy.classList.contains('hidden'), true);
+    assert.equal(els.calcCustomBox.classList.contains('hidden'), false);
+    const mkInp = (field, value) => ({ dataset: { calcCustom: field }, value: String(value), classList: { toggle() {}, remove() {} }, setAttribute() {}, removeAttribute() {} });
+    a.get('onCalcCustomInput')(mkInp('p', 150));
+    a.get('onCalcCustomInput')(mkInp('f', 60));
+    a.get('onCalcCustomInput')(mkInp('cal', 1940));
+    assert.deepEqual(plain(a.get('state').calcDraft.customGoals), { cal: 1940, p: 150, c: 200, f: 60 });
+    assert.match(els.calcExplain.innerHTML, /1,940/, 'custom mode explanation must interpolate {cal}');
+    a.get('onCalcCustomInput')(mkInp('c', 180));
+    assert.equal(a.get('state').calcDraft.customGoals.cal, 1860);
+
+    // Target weight timeline (7700 kcal/kg): ~-495 kcal/day -> -0.45 kg/wk (-0.6% BW), -5 kg -> ~11 weeks
+    const pace = plain(a.get('computeGoalPace')(
+      { gender: 'male', weight: 75, height: 175, age: 30, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22, targetWeight: 70 },
+      { tdee: 2500, target: 2005 }
+    ));
+    assert.equal(pace.weeklyKg, -0.45);
+    assert.equal(pace.weeklyPct, -0.6);
+    assert.equal(pace.weeks, 11);
+    assert.equal(pace.directionMismatch, false);
+
+    // Direction mismatch when maintaining with lower target weight
+    const mismatch = plain(a.get('computeGoalPace')({ weight: 75, targetWeight: 70 }, { tdee: 2500, target: 2500 }));
+    assert.equal(mismatch.weeks, null);
+    assert.equal(mismatch.directionMismatch, true);
+
+    // Legacy v15 JSON backup without optional fields imports cleanly with safe defaults
+    const imp = loadApp({ globals: { FileReader: FakeFileReader } });
+    imp.run('renderAll = () => {}; modal.close = () => {}; toast = () => {};');
+    imp.get('importJSON')({ text: JSON.stringify({
+      calcProfile: { gender: 'female', weight: 60, height: 165, age: 28, activity: 1.375, deficit: 0, protein_g_kg: 1.6, fat_pct: 25 }
+    }) });
+    const legacy = plain(imp.get('db').calcProfile());
+    assert.equal(legacy.bodyFatPct, null);
+    assert.equal(legacy.targetWeight, null);
+    assert.equal(legacy.goalMode, 'maintain');
+    assert.equal(legacy.customGoals, null);
+
+    // v16 backup with bodyFatPct, targetWeight, customGoals round-trips cleanly
+    imp.get('importJSON')({ text: JSON.stringify({
+      calcProfile: {
+        gender: 'male', weight: 82, height: 178, age: 32, activity: 1.55, deficit: 15, protein_g_kg: 1.9, fat_pct: 24,
+        bodyFatPct: 21.5, targetWeight: 76, goalMode: 'custom', customGoals: { cal: 2100, p: 160, c: 220, f: 64 }
+      }
+    }) });
+    const v16Prof = plain(imp.get('db').calcProfile());
+    assert.equal(v16Prof.bodyFatPct, 21.5);
+    assert.equal(v16Prof.targetWeight, 76);
+    assert.equal(v16Prof.goalMode, 'custom');
+    assert.deepEqual(v16Prof.customGoals, { cal: 2100, p: 160, c: 220, f: 64 });
+  });
+});
+
+
 
 
