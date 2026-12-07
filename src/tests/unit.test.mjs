@@ -2057,13 +2057,17 @@ describe('a11y: dialogA11y, menu/tabs keyboard, dirtyGuard, beforeunload, lang d
 });
 
 describe('theme, WCAG contrast & PWA meta', () => {
-  test('applyTheme updates <meta name="theme-color"> to #EDF1EE (light) and #121A17 (dark)', () => {
-    const attrs = new Map([['name', 'theme-color'], ['content', '#EDF1EE'], ['media', '(prefers-color-scheme: light)']]);
-    const meta = {
-      getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
-      setAttribute: (k, v) => attrs.set(k, String(v)),
-      removeAttribute: k => attrs.delete(k)
+  test('applyTheme updates <meta name="theme-color">, <meta name="color-scheme">, and documentElement.style.colorScheme', () => {
+    const mkMeta = initial => {
+      const attrs = new Map(initial);
+      return {
+        getAttribute: k => (attrs.has(k) ? attrs.get(k) : null),
+        setAttribute: (k, v) => attrs.set(k, String(v)),
+        removeAttribute: k => attrs.delete(k)
+      };
     };
+    const themeMeta = mkMeta([['name', 'theme-color'], ['content', '#EDF1EE'], ['media', '(prefers-color-scheme: light)']]);
+    const schemeMeta = mkMeta([['name', 'color-scheme'], ['content', 'light dark']]);
     const useAttrs = new Map();
     const useEl = { setAttribute: (k, v) => useAttrs.set(k, String(v)) };
     const iconAttrs = new Map();
@@ -2072,30 +2076,39 @@ describe('theme, WCAG contrast & PWA meta', () => {
       setAttribute: (k, v) => iconAttrs.set(k, String(v))
     };
     const darkClasses = new Set();
+    const docStyle = {};
     const doc = {
       addEventListener() {}, removeEventListener() {},
       documentElement: {
         lang: 'zh-TW',
+        style: docStyle,
         classList: {
           toggle: (c, f) => (f === undefined ? (darkClasses.has(c) ? (darkClasses.delete(c), false) : (darkClasses.add(c), true))
             : (f ? darkClasses.add(c) : darkClasses.delete(c), f)),
           contains: c => darkClasses.has(c)
         }
       },
-      querySelector: sel => (sel === '#themeIcon' ? themeIcon : sel === 'meta[name="theme-color"]' ? meta : null),
-      querySelectorAll: sel => (sel === 'meta[name="theme-color"]' ? [meta] : []),
+      querySelector: sel => (sel === '#themeIcon' ? themeIcon
+        : sel === 'meta[name="theme-color"]' ? themeMeta
+          : sel === 'meta[name="color-scheme"]' ? schemeMeta : null),
+      querySelectorAll: sel => (sel === 'meta[name="theme-color"]' ? [themeMeta]
+        : sel === 'meta[name="color-scheme"]' ? [schemeMeta] : []),
       getElementById: () => null, createElement: () => ({}), hidden: false, title: ''
     };
     const a = loadApp({ globals: { document: doc } });
 
     a.get('applyTheme')('dark');
     assert.equal(darkClasses.has('dark'), true);
-    assert.equal(meta.getAttribute('content'), '#121A17');
-    assert.equal(meta.getAttribute('media'), null);
+    assert.equal(themeMeta.getAttribute('content'), '#121A17');
+    assert.equal(themeMeta.getAttribute('media'), null);
+    assert.equal(schemeMeta.getAttribute('content'), 'dark');
+    assert.equal(docStyle.colorScheme, 'dark');
 
     a.get('applyTheme')('light');
     assert.equal(darkClasses.has('dark'), false);
-    assert.equal(meta.getAttribute('content'), '#EDF1EE');
+    assert.equal(themeMeta.getAttribute('content'), '#EDF1EE');
+    assert.equal(schemeMeta.getAttribute('content'), 'light dark');
+    assert.equal(docStyle.colorScheme, 'light dark');
   });
 
   test('updateApiDot applies WCAG AA light and dark classes on #apiStatusText', () => {
@@ -2405,6 +2418,77 @@ describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', ()
     assert.equal(a.get('state').analysis.dirty, false);
     a.get('ACTIONS')['discard-analysis'](discardBtn);
     assert.equal(a.get('state').analysis, null, 'clean analysis must discard on first click');
+  });
+
+  test('renderAnalysis and analysisMetaText surface model, thinkingLevel, and Google Search status (zh/en + demo hidden)', () => {
+    const { app: a, body, mkEl } = makeDomEnv();
+    const resBox = mkEl('div', { id: 'analysisResultBox', classes: ['hidden'] });
+    const resMealName = mkEl('input', { id: 'resMealName' });
+    const resBadge = mkEl('span', { id: 'resBadge' });
+    const resModelBadge = mkEl('span', { id: 'resModelBadge', classes: ['hidden'] });
+    const resSearchBadge = mkEl('span', { id: 'resSearchBadge', classes: ['hidden'] });
+    const resReasoning = mkEl('p', { id: 'resReasoning' });
+    const resMeta = mkEl('p', { id: 'resMeta' });
+    const resTableBody = mkEl('div', { id: 'resTableBody' });
+    const firstResultHint = mkEl('div', { id: 'firstResultHint' });
+    const resRange = mkEl('div', { id: 'resRange' });
+    const resFatLedger = mkEl('div', { id: 'resFatLedger' });
+    const resTotalCal = mkEl('span', { id: 'resTotalCal' });
+    const resTotalP = mkEl('b', { id: 'resTotalP' });
+    const resTotalC = mkEl('b', { id: 'resTotalC' });
+    const resTotalF = mkEl('b', { id: 'resTotalF' });
+    resBox.append(resMealName, resBadge, resModelBadge, resSearchBadge, resReasoning, resMeta, resTableBody,
+      firstResultHint, resRange, resFatLedger, resTotalCal, resTotalP, resTotalC, resTotalF);
+    body.append(resBox);
+
+    const baseItem = { name: '烤雞腿', weight: 150, d: { cal: 2.0, p: 0.25, c: 0.02, f: 0.1 } };
+
+    // 1. Gemini 4 Neon (medium) + 2 Google Search queries (zh)
+    a.run(`lang = 'zh'; state.portion = 1; state.analysis = {
+      name: '烤雞腿飯', reasoning: '估算完成', angleCount: 2, refCount: 0, modelUsed: 'gemini-4-neon', isDemo: false,
+      meta: { ms: 39900, attempts: 1, thinkingLevel: 'medium', searches: ['烤雞腿 熱量', '白飯 熱量'], searchOffered: true, thoughts: 500, prompt: 1200, out: 300 },
+      items: [${JSON.stringify(baseItem)}]
+    };`);
+    a.get('renderAnalysis')();
+    assert.equal(resModelBadge.classList.contains('hidden'), false);
+    assert.equal(resModelBadge.textContent, 'gemini-4-neon · medium');
+    assert.equal(resSearchBadge.classList.contains('hidden'), false);
+    assert.match(resSearchBadge.innerHTML, /#i-globe/);
+    assert.match(resSearchBadge.innerHTML, /已搜尋 2 筆/);
+    assert.match(resMeta.textContent, /gemini-4-neon \(medium\)/);
+    assert.match(resMeta.textContent, /Google 搜尋：烤雞腿 熱量、白飯 熱量/);
+
+    // 2. Search offered but 0 queries -> #resSearchBadge hidden, #resMeta shows quiet offered note (zh & en)
+    a.run(`state.analysis.modelUsed = 'gemini-4-hydrogen'; state.analysis.meta.thinkingLevel = 'high'; state.analysis.meta.searches = [];`);
+    a.get('renderAnalysis')();
+    assert.equal(resModelBadge.textContent, 'gemini-4-hydrogen · high');
+    assert.equal(resSearchBadge.classList.contains('hidden'), true);
+    assert.match(resMeta.textContent, /gemini-4-hydrogen \(high\)/);
+    assert.match(resMeta.textContent, /已啟用搜尋（本次免查表）/);
+
+    a.run(`lang = 'en';`);
+    a.get('renderAnalysis')();
+    assert.match(resMeta.textContent, /Search enabled \(not needed\)/);
+    a.run(`state.analysis.meta.searches = ['grilled chicken calories'];`);
+    a.get('renderAnalysis')();
+    assert.equal(resSearchBadge.classList.contains('hidden'), false);
+    assert.match(resSearchBadge.innerHTML, /Searched \(1\)/);
+    assert.match(resMeta.textContent, /Google Search: grilled chicken calories/);
+
+    // 3. Claude / no thinkingLevel -> clean model label without "·" or search note
+    a.run(`lang = 'zh'; state.analysis.modelUsed = 'Claude 預設'; state.analysis.meta = { ms: 12000, attempts: 1, model: 'tier:default', claude: true };`);
+    a.get('renderAnalysis')();
+    assert.equal(resModelBadge.classList.contains('hidden'), false);
+    assert.equal(resModelBadge.textContent, 'Claude 預設');
+    assert.equal(resSearchBadge.classList.contains('hidden'), true);
+    assert.doesNotMatch(resMeta.textContent, /Google|搜尋|undefined/);
+
+    // 4. Demo mode -> hides both #resModelBadge and #resSearchBadge
+    a.run(`state.analysis.isDemo = true;`);
+    a.get('renderAnalysis')();
+    assert.equal(resModelBadge.classList.contains('hidden'), true);
+    assert.equal(resSearchBadge.classList.contains('hidden'), true);
+    assert.equal(resMeta.textContent, '');
   });
 
   test('switching to history tab hides #favoritesBar and renderAll skips rebuilding #historyBody while on today tab', () => {

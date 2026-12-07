@@ -2,7 +2,11 @@
    build.mjs inlines this file into dist/index.html. */
 
 :root {
-  color-scheme: only light;     /* "only": browsers must not auto-darken it; the saved theme decides, not the browser (see the color-scheme meta in index.html) */
+  /* Declare "light dark" at the root so iOS Safari 27.3 Adaptive Dark Mode and Chrome Android Auto Dark
+     never auto-darken our explicit Light theme when OS Dark Mode is on. */
+  color-scheme: light dark;
+  background-color: #EDF1EE;
+  color: #1E2B27;
   --slider-active: #1E2B27;
   --slider-track: #B3C2BA;
   --chart-grid: rgba(30, 43, 39, .08);
@@ -19,6 +23,8 @@
 }
 html.dark {
   color-scheme: dark;
+  background-color: #121A17;
+  color: #E1E8E3;
   --slider-active: #E1E8E3;
   --slider-track: #2E3C36;
   --chart-grid: rgba(225, 232, 227, .09);
@@ -32,6 +38,11 @@ html.dark {
   --chart-tip-muted: #9AABA3;
   --chart-tip-accent: #76AE98;
   --chart-tip-border: rgba(225, 232, 227, .18);
+}
+html:not(.dark) input,
+html:not(.dark) select,
+html:not(.dark) textarea {
+  color-scheme: only light;
 }
 
 body {

@@ -562,6 +562,89 @@ describe('photos.js robustness', () => {
     assert.equal(labelDraw.x, SHARE.pad, 'item label must start at SHARE.pad');
     assert.equal(finalCtx.textAlign, 'left', 'ctx.textAlign must be restored to left after item loop');
   });
+
+  test('renderDayShare(date, true) matches home dashboard remaining-kcal hero and (date, false) keeps total-eaten layout', async () => {
+    const canvases = [];
+    const mkCtx = () => {
+      const draws = [];
+      const fills = [];
+      let lastRect = null;
+      return {
+        font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, textAlign: 'left', textBaseline: 'alphabetic',
+        draws, fills,
+        scale() {}, fillRect() {}, beginPath() { lastRect = []; }, moveTo(x, y) { lastRect?.push([x, y]); },
+        arcTo(x1, y1, x2, y2) { lastRect?.push([x1, y1, x2, y2]); }, arc() {}, closePath() {},
+        fill() { fills.push({ fillStyle: this.fillStyle, pts: lastRect }); lastRect = null; },
+        stroke() {}, save() {}, clip() {}, drawImage() {}, restore() {},
+        measureText: text => ({ width: String(text).length * 14 }),
+        fillText(text, x, y) {
+          draws.push({ text, x, y, font: this.font, fillStyle: this.fillStyle, textAlign: this.textAlign });
+        }
+      };
+    };
+    const makeCanvas = () => {
+      const ctx = mkCtx();
+      const c = { width: 0, height: 0, ctx, getContext: () => ctx };
+      canvases.push(c);
+      return c;
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, body: { style: {} },
+      documentElement: { classList: { add() {}, remove() {}, contains: () => false, toggle() {} }, lang: 'zh-TW' },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null,
+      createElement: tag => (tag === 'canvas' ? makeCanvas() : { style: {}, append() {}, addEventListener() {} }),
+      fonts: { load: async () => [] }, hidden: false, title: ''
+    };
+    const app = loadApp({ globals: { document: doc, window: { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {} } } });
+    const SHARE = app.get('SHARE');
+    const date = '2026-12-06';
+    app.get('db').saveGoals({ cal: 2089, p: 130, c: 220, f: 65 });
+    app.get('db').saveMeals([
+      { id: 'm1', date, time: '08:30', name: '無糖豆漿配蛋餅', cal: 421, p: 24, c: 38, f: 18, items: [] },
+      { id: 'm2', date, time: '12:15', name: '舒肥雞胸餐盒', cal: 650, p: 45, c: 70, f: 18, items: [] }
+    ]);
+
+    // 1. showGoals = true, on-track (remain = 2089 - 1071 = 1018 >= 0)
+    await app.get('renderDayShare')(date, true);
+    const onTrackCtx = canvases.at(-1).ctx;
+    const remainLabel = onTrackCtx.draws.find(d => d.text === '還可以吃');
+    assert.ok(remainLabel, 'must draw 還可以吃 label at top left');
+    assert.equal(remainLabel.textAlign, 'left');
+    const eatenRight = onTrackCtx.draws.find(d => d.text === '已吃 1,071 / 2,089');
+    assert.ok(eatenRight, 'must draw right-aligned 已吃 1,071 / 2,089');
+    assert.equal(eatenRight.textAlign, 'right');
+    assert.equal(eatenRight.x, SHARE.w - SHARE.pad - 16);
+    const heroOnTrack = onTrackCtx.draws.find(d => d.text === '1,018');
+    assert.ok(heroOnTrack, 'must draw remaining kcal 1,018 as hero number');
+    assert.match(heroOnTrack.font, /\b700\s+108px\b/);
+    assert.equal(heroOnTrack.fillStyle, SHARE.green);
+    assert.ok(onTrackCtx.draws.some(d => d.text === '當日已記錄 2 餐'), 'must draw meal count subtitle');
+    assert.ok(onTrackCtx.fills.some(f => f.fillStyle === SHARE.ink), 'on-track progress bar fill must use SHARE.ink');
+    assert.equal(onTrackCtx.textAlign, 'left', 'ctx.textAlign must be restored to left');
+
+    // 2. showGoals = true, over target (total = 2300, remain = -211 < 0)
+    app.get('db').saveMeals([
+      { id: 'm1', date, time: '12:00', name: '大餐', cal: 2300, p: 90, c: 250, f: 95, items: [] }
+    ]);
+    await app.get('renderDayShare')(date, true);
+    const overCtx = canvases.at(-1).ctx;
+    assert.ok(overCtx.draws.some(d => d.text === '超過目標'), 'over-target must draw 超過目標 label');
+    const heroOver = overCtx.draws.find(d => d.text === '211');
+    assert.ok(heroOver, 'over-target must draw abs(remain) 211 as hero number');
+    assert.match(heroOver.font, /\b700\s+108px\b/);
+    assert.equal(heroOver.fillStyle, SHARE.amber);
+    assert.ok(overCtx.fills.some(f => f.fillStyle === SHARE.amber), 'over-target progress bar fill must use SHARE.amber');
+
+    // 3. showGoals = false -> keeps total-eaten hero layout (104px SHARE.ink)
+    await app.get('renderDayShare')(date, false);
+    const hiddenCtx = canvases.at(-1).ctx;
+    assert.ok(hiddenCtx.draws.some(d => d.text === '已記錄 1 餐，共攝取'));
+    const totalHero = hiddenCtx.draws.find(d => d.text === '2,300');
+    assert.ok(totalHero, 'showGoals=false must draw total eaten 2,300');
+    assert.match(totalHero.font, /\b700\s+104px\b/);
+    assert.equal(totalHero.fillStyle, SHARE.ink);
+    assert.equal(hiddenCtx.draws.some(d => d.text === '超過目標' || d.text === '還可以吃'), false);
+  });
 });
 
 

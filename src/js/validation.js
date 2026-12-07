@@ -232,9 +232,10 @@ async function runValidation() {
         const ctrl = new AbortController(), forward = () => ctrl.abort('USER');
         if (validation.ctrl.signal.aborted) forward();
         else validation.ctrl.signal.addEventListener('abort', forward, { once: true });
-        const timer = armTimeout(() => ctrl.abort('TIMEOUT'), jobTimeoutMs(mode)), t0 = Date.now();
+        const perModelTimeout = IS_CLAUDE ? null : modelTimeoutFor(model);
+        const timer = armTimeout(() => ctrl.abort('TIMEOUT'), jobTimeoutMs(mode, null, perModelTimeout || 0)), t0 = Date.now();
         try {
-          const res = await analyzeJob(job, { apiKey, model, signal: ctrl.signal, rec, mode, backups: [] });   // model fixed
+          const res = await analyzeJob(job, { apiKey, model, signal: ctrl.signal, rec, mode, backups: [], timeoutMs: perModelTimeout });   // model fixed
           const tot = roundedTotals(res.items);
           tc.runs.push({ mode, ok: true, ...tot, ms: Date.now() - t0, model: res.modelUsed });
           rec.outcome = 'ok';

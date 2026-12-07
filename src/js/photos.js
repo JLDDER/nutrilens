@@ -538,21 +538,27 @@ async function renderMealShare(meal) {
   });
 }
 
-/** Summary card of a day: kcal eaten, optionally against the target, and the macros. Returns its height. */
+/** Summary card of a day: matches the dashboard remaining-kcal hero when showGoals is true, or total eaten when hidden. Returns its height. */
 function drawDaySummary(ctx, y, meals, total, goals, showGoals) {
   const { pad, w } = SHARE, inner = w - 2 * pad, x = pad + 16, barW = inner - 32;
-  const h = showGoals ? 470 : 380;
+  const h = showGoals ? 474 : 380;
   fillRoundRect(ctx, SHARE.card, pad - 16, y, inner + 32, h, 28);
-  drawRun(ctx, x, y + 64, [[t('shareEaten', { n: meals.length }), 32, 400, SHARE.muted]]);
-  drawRun(ctx, x, y + 170, [[fmtNum(total.cal), 104, 700, SHARE.ink], [showGoals ? ` / ${fmtNum(goals.cal)} kcal` : ' kcal', 40, 700, SHARE.muted]]);
   let macrosY = y + 200;
   if (showGoals) {
     const remain = goals.cal - total.cal, color = remain >= 0 ? SHARE.green : SHARE.amber;
-    const remainTxt = remain >= 0 ? t('shareRemain', { n: fmtNum(remain) }) : t('shareOver', { n: fmtNum(-remain) });
-    drawRun(ctx, x, y + 232, [[remainTxt, 36, 700, color]]);
-    fillRoundRect(ctx, SHARE.line, x, y + 256, barW, 16, 8);
-    fillRoundRect(ctx, color, x, y + 256, Math.max(16, barW * Math.min(1, goals.cal > 0 ? total.cal / goals.cal : 0)), 16, 8);
-    macrosY = y + 310;
+    drawRun(ctx, x, y + 60, [[t(remain >= 0 ? 'remainCalLabel' : 'overCalLabel'), 32, 400, SHARE.muted]]);
+    setFont(ctx, 30, 400); ctx.fillStyle = SHARE.muted; ctx.textAlign = 'right';
+    ctx.fillText(t('shareEatenOf', { eaten: fmtNum(total.cal), target: fmtNum(goals.cal) }), x + barW, y + 60);
+    ctx.textAlign = 'left';
+    drawRun(ctx, x, y + 174, [[fmtNum(Math.abs(remain)), 108, 700, color], [' kcal', 42, 700, color]]);
+    fillRoundRect(ctx, SHARE.line, x, y + 206, barW, 16, 8);
+    const fillW = Math.max(16, barW * Math.min(1, goals.cal > 0 ? total.cal / goals.cal : 0));
+    fillRoundRect(ctx, remain >= 0 ? SHARE.ink : SHARE.amber, x, y + 206, fillW, 16, 8);
+    drawRun(ctx, x, y + 260, [[t(meals.length === 1 ? 'shareLoggedMealsOne' : 'shareLoggedMeals', { n: meals.length }), 28, 400, SHARE.muted]]);
+    macrosY = y + 306;
+  } else {
+    drawRun(ctx, x, y + 64, [[t('shareEaten', { n: meals.length }), 32, 400, SHARE.muted]]);
+    drawRun(ctx, x, y + 170, [[fmtNum(total.cal), 104, 700, SHARE.ink], [' kcal', 40, 700, SHARE.muted]]);
   }
   drawMacros(ctx, x, macrosY, barW, total, showGoals ? goals : null);
   return h;

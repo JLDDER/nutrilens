@@ -534,13 +534,20 @@ function itemSourceText(src) {
   return parts.join(' · ');
 }
 const analysisBadgeText = a => (a.isDemo ? t('badgeDemo') : t('badgeAi'));
-/** Technical details (model, time, tokens) for the curious; shown inside "How the AI estimated". */
+const analysisModelText = a => {
+  if (!a || a.isDemo || !a.modelUsed) return '';
+  return a.meta?.thinkingLevel ? `${a.modelUsed} · ${a.meta.thinkingLevel}` : a.modelUsed;
+};
+/** Technical details (model, thinking, time, tokens, Google Search) for the curious; shown inside "How the AI estimated". */
 function analysisMetaText(a) {
   if (a.isDemo || !a.meta) return '';
-  const parts = [a.angleCount ? t('badge', { n: a.angleCount }) : t('badgeText'), a.refCount ? t('badgeRefs', { n: a.refCount }) : '', a.modelUsed,
+  const modelLabel = a.modelUsed && a.meta.thinkingLevel ? `${a.modelUsed} (${a.meta.thinkingLevel})` : a.modelUsed;
+  const parts = [a.angleCount ? t('badge', { n: a.angleCount }) : t('badgeText'), a.refCount ? t('badgeRefs', { n: a.refCount }) : '', modelLabel,
     a.meta.claude ? t('badgeSeconds', { s: Math.round((a.totalMs || a.meta.ms) / 1000) })   // Claude reports no token counts
       : t('badgeMeta', { s: (a.meta.ms / 1000).toFixed(1), th: a.meta.thoughts, in: a.meta.prompt })];
   if (a.meta.attempts > 1) parts.push(t('badgeRetries', { n: a.meta.attempts - 1 }));
+  if (a.meta.searches?.length) parts.push(t('badgeSearchQueries', { q: a.meta.searches.join(lang === 'zh' ? '、' : ', ') }));
+  else if (a.meta.searchOffered) parts.push(t('badgeSearchOffered'));
   return parts.filter(Boolean).join(' · ');
 }
 
@@ -550,6 +557,18 @@ function renderAnalysis() {
   if (!a) return;
   $('#resMealName').value = a.name;
   $('#resBadge').textContent = analysisBadgeText(a);
+  const modelEl = $('#resModelBadge');
+  if (modelEl) {
+    const modelTxt = analysisModelText(a);
+    modelEl.textContent = modelTxt;
+    modelEl.classList.toggle('hidden', !modelTxt);
+  }
+  const searchEl = $('#resSearchBadge');
+  if (searchEl) {
+    const searchCount = !a.isDemo && Array.isArray(a.meta?.searches) ? a.meta.searches.length : 0;
+    searchEl.innerHTML = searchCount ? `${icon('globe', 'mr-1')}${esc(t('badgeSearched', { n: searchCount }))}` : '';
+    searchEl.classList.toggle('hidden', !searchCount);
+  }
   $('#resReasoning').textContent = a.reasoning;
   $('#resMeta').textContent = analysisMetaText(a);
   $('#resTableBody').innerHTML = a.items.map(analysisItemTemplate).join('');

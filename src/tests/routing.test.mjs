@@ -51,16 +51,16 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     assert.equal(STORAGE_KEYS.keyTier, 'nutrilens_key_tier_v1');
     assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.model, 'gemini-4-hydrogen');
     assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.thinkingLevel, 'high');
-    assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.timeoutMs, 90_000);
+    assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.timeoutMs, 120_000);
     assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.model, 'gemini-4-neon');
     assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.thinkingLevel, 'medium');
-    assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.timeoutMs, 60_000);
+    assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.timeoutMs, 120_000);
     assert.equal(CONFIG.gemini.autoRoutes.freeFlashPattern.source, '^gemini-(\\d+(?:\\.\\d+)?)-flash$');
     assert.ok(CONFIG.gemini.modelOptions.includes('gemini-4-neon'));
     assert.ok(CONFIG.gemini.modelOptions.includes('gemini-4-hydrogen'));
   });
 
-  test('Scenario 1: auto + paid + hasLabel=true -> gemini-4-hydrogen + thinkingLevel high + timeout 90_000', async () => {
+  test('Scenario 1: auto + paid + hasLabel=true -> gemini-4-hydrogen + thinkingLevel high + timeout 120_000', async () => {
     const key = 'PAID-KEY-LABEL';
     const app = loadApp({
       storage: {
@@ -73,10 +73,10 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     const route = plain(app.get('resolveAnalysisRoute')({ setting: 'auto', tier: 'paid', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: true }));
     assert.equal(route.model, 'gemini-4-hydrogen');
     assert.equal(route.thinkingLevel, 'high');
-    assert.equal(route.timeoutMs, 90_000);
+    assert.equal(route.timeoutMs, 120_000);
     assert.equal(route.auto, true);
-    assert.equal(app.get('jobTimeoutMs')('precise', 'high'), 180_000);
-    assert.equal(app.get('jobTimeoutMs')('standard', 'high'), 180_000);
+    assert.equal(app.get('jobTimeoutMs')('precise', 'high'), 210_000);
+    assert.equal(app.get('jobTimeoutMs')('standard', 'high'), 210_000);
 
     const calls = [];
     app.setFetch(async (url, init) => {
@@ -90,13 +90,14 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
       apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
     });
     assert.equal(res.modelUsed, 'gemini-4-hydrogen');
+    assert.equal(res.meta.thinkingLevel, 'high');
     assert.equal(calls.length, 1); // all items fromLabel:true skips stage 2
     assert.equal(calls[0].model, 'gemini-4-hydrogen');
     assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'high' });
     assert.match(calls[0].body.contents[0].parts[0].text, /<nutrition_label_hint>/);
   });
 
-  test('Scenario 2: auto + paid + hasLabel=false -> gemini-4-neon + thinkingLevel medium + timeout 60_000', async () => {
+  test('Scenario 2: auto + paid + hasLabel=false -> gemini-4-neon + thinkingLevel medium + timeout 120_000', async () => {
     const key = 'PAID-KEY-NOLABEL';
     const app = loadApp({
       storage: {
@@ -109,9 +110,10 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     const route = plain(app.get('resolveAnalysisRoute')({ setting: 'auto', tier: 'paid', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: false }));
     assert.equal(route.model, 'gemini-4-neon');
     assert.equal(route.thinkingLevel, 'medium');
-    assert.equal(route.timeoutMs, 60_000);
+    assert.equal(route.timeoutMs, 120_000);
     assert.equal(route.auto, true);
-    assert.equal(app.get('jobTimeoutMs')('precise', 'medium'), 180_000);
+    assert.equal(app.get('jobTimeoutMs')('precise', 'medium'), 210_000);
+    assert.equal(app.get('jobTimeoutMs')('standard', 'medium'), 210_000);
 
     const calls = [];
     app.setFetch(async (url, init) => {
@@ -125,6 +127,7 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
       apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'standard'
     });
     assert.equal(res.modelUsed, 'gemini-4-neon');
+    assert.equal(res.meta.thinkingLevel, 'medium');
     assert.equal(calls[0].model, 'gemini-4-neon');
     assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'medium' });
     assert.doesNotMatch(calls[0].body.contents[0].parts[0].text, /<nutrition_label_hint>/);
@@ -212,6 +215,80 @@ describe('4. Pinned model priority + 1280px upgrade & prompt hint', () => {
     const precPrompt = app.get('buildPrecisePrompt')({ lang: 'zh', imageCount: 1, note: '', refs: [], hasNutritionLabel: true });
     assert.match(precPrompt.user, /<nutrition_label_hint>/);
     assert.match(precPrompt.user, /fromLabel\s*=\s*true/);
+  });
+
+  test('Pinned Gemini 4 models receive safe 120s timeout and 210s jobTimeoutMs ceiling (not 30s/125s)', () => {
+    const app = loadApp();
+    const resolve = app.get('resolveAnalysisRoute');
+    const jobTimeoutMs = app.get('jobTimeoutMs');
+
+    const pinnedNeon = plain(resolve({ setting: 'gemini-4-neon', tier: 'paid', hasNutritionLabel: false }));
+    assert.equal(pinnedNeon.routeKind, 'pinned');
+    assert.equal(pinnedNeon.timeoutMs, 120_000);
+    assert.equal(jobTimeoutMs('standard', pinnedNeon.thinkingLevel, pinnedNeon.timeoutMs), 210_000);
+    assert.equal(jobTimeoutMs('precise', pinnedNeon.thinkingLevel, pinnedNeon.timeoutMs), 210_000);
+
+    const pinnedHydrogen = plain(resolve({ setting: 'gemini-4-hydrogen', tier: 'paid', hasNutritionLabel: true }));
+    assert.equal(pinnedHydrogen.routeKind, 'pinned');
+    assert.equal(pinnedHydrogen.timeoutMs, 120_000);
+    assert.equal(jobTimeoutMs('standard', pinnedHydrogen.thinkingLevel, pinnedHydrogen.timeoutMs), 210_000);
+
+    const pinnedFlash = plain(resolve({ setting: 'gemini-3.6-flash', tier: 'free', hasNutritionLabel: false }));
+    assert.equal(pinnedFlash.routeKind, 'pinned');
+    assert.equal(pinnedFlash.timeoutMs, 30_000);
+    assert.equal(jobTimeoutMs('standard', pinnedFlash.thinkingLevel, pinnedFlash.timeoutMs), 125_000);
+    assert.equal(jobTimeoutMs('precise', pinnedFlash.thinkingLevel, pinnedFlash.timeoutMs), 160_000);
+  });
+
+  test('gemini.generate() forwards searches, searchOffered, and thinkingLevel into result.meta and run.searchOffered', async () => {
+    const app = loadApp();
+    const gemini = app.get('gemini');
+    const PRECISE_TASK = app.get('PRECISE_TASK');
+    const NUTRITION_TASK = app.get('NUTRITION_TASK');
+
+    // 1. Search offered + webSearchQueries returned
+    app.setFetch(async () => response(200, {
+      candidates: [{
+        content: { parts: [{ text: samplePreciseReply }] },
+        finishReason: 'STOP',
+        groundingMetadata: { webSearchQueries: ['烤雞腿 熱量', '白飯 每100克 熱量'] }
+      }],
+      usageMetadata: { thoughtsTokenCount: 120, promptTokenCount: 900, candidatesTokenCount: 180 }
+    }));
+    const runWithSearch = { attempts: [] };
+    const res1 = plain(await gemini.generate({
+      key: 'KEY-SEARCH', model: 'gemini-4-neon', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: runWithSearch, task: PRECISE_TASK, thinkingLevel: 'medium'
+    }));
+    assert.equal(runWithSearch.searchOffered, true);
+    assert.deepEqual(plain(runWithSearch.searches), ['烤雞腿 熱量', '白飯 每100克 熱量']);
+    assert.equal(res1.meta.searchOffered, true);
+    assert.deepEqual(res1.meta.searches, ['烤雞腿 熱量', '白飯 每100克 熱量']);
+    assert.equal(res1.meta.thinkingLevel, 'medium');
+
+    // 2. Search offered but model needed no web lookup
+    app.setFetch(async () => response(200, okBody(samplePreciseReply)));
+    const runOfferedOnly = { attempts: [] };
+    const res2 = plain(await gemini.generate({
+      key: 'KEY-SEARCH', model: 'gemini-4-hydrogen', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: runOfferedOnly, task: PRECISE_TASK, thinkingLevel: 'high'
+    }));
+    assert.equal(runOfferedOnly.searchOffered, true);
+    assert.equal(res2.meta.searchOffered, true);
+    assert.deepEqual(res2.meta.searches, []);
+    assert.equal(res2.meta.thinkingLevel, 'high');
+
+    // 3. Task without search (NUTRITION_TASK) -> searchOffered: false
+    app.setFetch(async () => response(200, okBody(sampleStandardReply)));
+    const runNoSearch = { attempts: [] };
+    const res3 = plain(await gemini.generate({
+      key: 'KEY-SEARCH', model: 'gemini-2.5-flash', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: runNoSearch, task: NUTRITION_TASK
+    }));
+    assert.equal(runNoSearch.searchOffered, false);
+    assert.equal(res3.meta.searchOffered, false);
+    assert.deepEqual(res3.meta.searches, []);
+    assert.equal(res3.meta.thinkingLevel, null);
   });
 
   test('submitAnalysis upgrades 1024px slot 0 to 1280px when #hasNutritionLabel is checked after upload, then resets checkbox', async () => {

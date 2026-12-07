@@ -27,9 +27,14 @@
     var th = null;
     try { th = localStorage.getItem('nutrilens_theme_v1'); } catch (e) {}
     try { th = th || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch (e) {}
-    document.documentElement.classList.toggle('dark', th === 'dark');
+    var isDark = th === 'dark';
+    var scheme = isDark ? 'dark' : 'light dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = scheme;
+    var cs = document.querySelector('meta[name="color-scheme"]');
+    if (cs) cs.setAttribute('content', scheme);
     var tm = document.querySelector('meta[name="theme-color"]');
-    if (tm) tm.setAttribute('content', th === 'dark' ? '#121A17' : '#EDF1EE');
+    if (tm) { tm.removeAttribute('media'); tm.setAttribute('content', isDark ? '#121A17' : '#EDF1EE'); }
   </script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -418,10 +423,22 @@
             data-i18n="gotIt"></button>
         </div>
         <div>
-          <span
-            class="text-xs font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100
-                   dark:bg-emerald-950/70 px-2.5 py-0.5 rounded-full"
-            id="resBadge"></span>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span
+              class="text-xs font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100
+                     dark:bg-emerald-950/70 px-2.5 py-0.5 rounded-full"
+              id="resBadge"></span>
+            <span
+              class="hidden text-xs mono text-slate-600 dark:text-slate-300 bg-slate-100
+                     dark:bg-night-panel border border-slate-200 dark:border-night-border
+                     px-2.5 py-0.5 rounded-full"
+              id="resModelBadge"></span>
+            <span
+              class="hidden text-xs text-sky-800 dark:text-sky-300 bg-sky-50
+                     dark:bg-sky-950/60 border border-sky-200/80 dark:border-sky-800/50
+                     px-2.5 py-0.5 rounded-full"
+              id="resSearchBadge"></span>
+          </div>
           <input
             type="text"
             id="resMealName"
@@ -512,7 +529,7 @@
             <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
           </summary>
           <p id="resReasoning" class="mt-2 text-slate-600 dark:text-slate-300 leading-relaxed text-pretty"></p>
-          <p id="resMeta" class="mt-2 text-xs text-slate-400 mono"></p>
+          <p id="resMeta" class="mt-2 text-xs text-slate-500 mono"></p>
         </details>
       </div>
     </section>

@@ -38,14 +38,18 @@ function clockTick() {
 const THEME_COLORS = { light: '#EDF1EE', dark: '#121A17' };
 function applyTheme(theme, notify = false) {
   state.theme = theme === 'dark' ? 'dark' : 'light';
+  const isDark = state.theme === 'dark';
+  const scheme = isDark ? 'dark' : 'light dark';
   store.setStr(STORAGE_KEYS.theme, state.theme);
-  document.documentElement.classList.toggle('dark', state.theme === 'dark');
+  document.documentElement.classList.toggle('dark', isDark);
+  if (document.documentElement.style) document.documentElement.style.colorScheme = scheme;
+  $$('meta[name="color-scheme"]').forEach(m => m.setAttribute('content', scheme));
   $$('meta[name="theme-color"]').forEach(m => {
     m.removeAttribute?.('media');
     m.setAttribute('content', THEME_COLORS[state.theme]);
   });
   renderThemeIcon();
-  if (notify) toast(t(state.theme === 'dark' ? 'toastDark' : 'toastLight'));
+  if (notify) toast(t(isDark ? 'toastDark' : 'toastLight'));
 }
 function applyLanguage(next) {
   lang = next === 'en' ? 'en' : 'zh';
@@ -145,7 +149,7 @@ async function submitAnalysis() {
 
 async function runJob(job) {
   const apiKey = db.apiKey(), mode = db.analysisMode();
-  let model = db.model(), totalTimeoutMs = jobTimeoutMs(mode), timeout = null;
+  let model = db.model(), totalTimeoutMs = jobTimeoutMs(mode, null, IS_CLAUDE ? 0 : modelTimeoutFor(model)), timeout = null;
   Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode });
   persistJobs(); renderJobs();
 
@@ -162,7 +166,7 @@ async function runJob(job) {
       job.model = model;
       rec.model = model;
       rec.route = route.routeKind;
-      totalTimeoutMs = jobTimeoutMs(mode, route.thinkingLevel);
+      totalTimeoutMs = jobTimeoutMs(mode, route.thinkingLevel, route.timeoutMs || 0);
     }
     timeout = armTimeout(() => ctrl.abort('TIMEOUT'), totalTimeoutMs);
     const result = await analyzeJob(job, {

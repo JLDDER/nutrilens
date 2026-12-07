@@ -41,6 +41,16 @@ function isPaidOnlyQuotaError(err) {
   return false;
 }
 
+/** Safe per-model timeout: Gemini 4 models need 120 s for thinking and Google Search instead of 30 s. Pure. */
+function modelTimeoutFor(model) {
+  const id = String(model || '').trim();
+  const { paidWithLabel, paidNoLabel } = CONFIG.gemini.autoRoutes;
+  if (isPaidOnlyModel(id) || /^gemini-4/i.test(id)) {
+    return Math.max(paidWithLabel.timeoutMs, paidNoLabel.timeoutMs);
+  }
+  return CONFIG.gemini.modelTimeoutMs;
+}
+
 /**
  * Resolves model, thinkingLevel, per-model timeoutMs and backup chain for one analysis job.
  * Auto-routing applies ONLY when STORAGE_KEYS.model is empty/'auto' and !isClaude; a user-pinned model is never overridden.
@@ -54,7 +64,7 @@ function resolveAnalysisRoute({ setting, tier, freeFlash, hasNutritionLabel = fa
   const freeModel = typeof freeFlash === 'string' && MODEL_ID_RE.test(freeFlash) ? freeFlash : CONFIG.gemini.defaultModel;
   if (effSetting && effSetting !== AUTO_MODEL) {
     const pinned = normalizeModel(effSetting);
-    return { model: pinned, thinkingLevel: null, timeoutMs: CONFIG.gemini.modelTimeoutMs, auto: false, routeKind: 'pinned',
+    return { model: pinned, thinkingLevel: null, timeoutMs: modelTimeoutFor(pinned), auto: false, routeKind: 'pinned',
       freeModel, backups: CONFIG.gemini.backupModels };
   }
   const freeBackups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])];
@@ -396,16 +406,21 @@ const gemini = {
 
     const bodyStart = Date.now();
     const data = await res.json();
+    const rawSearches = data.candidates?.[0]?.groundingMetadata?.webSearchQueries;
+    const searches = Array.isArray(rawSearches) && rawSearches.length ? rawSearches.slice(0, 5) : [];
+    const searchOffered = Boolean(tools);
     if (run) {
-      Object.assign(run, { bodyMs: Date.now() - bodyStart, finishReason: data.candidates?.[0]?.finishReason, usage: data.usageMetadata });
-      const searches = data.candidates?.[0]?.groundingMetadata?.webSearchQueries;
-      if (searches?.length) run.searches = searches.slice(0, 5);
+      Object.assign(run, { bodyMs: Date.now() - bodyStart, finishReason: data.candidates?.[0]?.finishReason, usage: data.usageMetadata, searchOffered });
+      if (searches.length) run.searches = searches;
     }
     const result = task.parse(data);
     if (run) Object.assign(run, task.summarize(result));
     const usage = data.usageMetadata || {};
-    result.meta = { ms: Date.now() - startedAt, attempts: run?.attempts.length ?? 1, thinking,
-      thoughts: usage.thoughtsTokenCount ?? 0, prompt: usage.promptTokenCount ?? 0, out: usage.candidatesTokenCount ?? 0 };
+    result.meta = {
+      ms: Date.now() - startedAt, attempts: run?.attempts.length ?? 1, thinking,
+      thinkingLevel: thinking?.thinkingLevel || null, searches, searchOffered,
+      thoughts: usage.thoughtsTokenCount ?? 0, prompt: usage.promptTokenCount ?? 0, out: usage.candidatesTokenCount ?? 0
+    };
     console.info('[NutriLens] Gemini', model, result.meta);
     return result;
   },
@@ -440,7 +455,7 @@ const gemini = {
       if (tried.has(m)) continue;
       tried.add(m);
       const isPrimary = m === model;
-      const perModelTimeout = isPrimary && timeoutMs > 0 ? timeoutMs : CONFIG.gemini.modelTimeoutMs;
+      const perModelTimeout = isPrimary && timeoutMs > 0 ? timeoutMs : modelTimeoutFor(m);
       const modelThinking = isPrimary ? thinkingLevel : null;
       const run = { model: m, startMs: Date.now() - startedAt, attempts: [] };
       rec?.runs.push(run);
@@ -667,6 +682,8 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
     autoMode = route.auto;
     freeModel = freeModel ?? route.freeModel;
     backups = backups ?? route.backups;
+  } else if (!IS_CLAUDE && model && timeoutMs == null) {
+    timeoutMs = modelTimeoutFor(model);
   }
   if (mode === 'precise') {
     return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, thinkingLevel, timeoutMs, autoMode, freeModel });
@@ -677,8 +694,9 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
   return gemini.generateWithFallback({ key: apiKey, model, parts, system: prompt.system, signal, rec, backups,
     thinkingLevel, timeoutMs, autoMode, freeModel });
 }
-/** Whole-job timeout: precise mode adds the weight step; Gemini 4 medium/high thinking expands overall limit to 180 s. */
-const jobTimeoutMs = (mode, thinkingLevel = null) => {
+/** Whole-job timeout: precise mode adds the weight step; Gemini 4 or medium/high thinking expands overall limit to 210 s. */
+const jobTimeoutMs = (mode, thinkingLevel = null, modelTimeoutMs = 0) => {
   const base = CONFIG.gemini.timeoutMs + (mode === 'precise' ? CONFIG.precise.weightTimeoutMs + 5_000 : 0);
-  return thinkingLevel === 'medium' || thinkingLevel === 'high' ? Math.max(base, 180_000) : base;
+  return thinkingLevel === 'medium' || thinkingLevel === 'high' || modelTimeoutMs >= 90_000
+    ? Math.max(base, 210_000) : base;
 };

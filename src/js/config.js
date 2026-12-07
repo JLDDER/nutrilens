@@ -55,8 +55,8 @@ const CONFIG = {
     defaultModel: 'gemini-3.8-flash',
     /** Automatic tier-based routing when STORAGE_KEYS.model is empty or 'auto'. */
     autoRoutes: {
-      paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'high', timeoutMs: 90_000 },
-      paidNoLabel: { model: 'gemini-4-neon', thinkingLevel: 'medium', timeoutMs: 60_000 },
+      paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'high', timeoutMs: 120_000 },
+      paidNoLabel: { model: 'gemini-4-neon', thinkingLevel: 'medium', timeoutMs: 120_000 },
       freeFlashPattern: /^gemini-(\d+(?:\.\d+)?)-flash$/
     },
     /** Shown in the model picker even before the key has been verified. */

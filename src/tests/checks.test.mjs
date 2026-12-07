@@ -345,6 +345,27 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   // 7. Flat celadon icon.svg (no emerald/teal gradient)
   assert.doesNotMatch(iconSvg, /<linearGradient|#059669|#14b8a6/i, 'icon.svg must be flat celadon with no old emerald/teal gradient');
   assert.match(iconSvg, /#3F6E5E/i, 'icon.svg must use celadon glaze #3F6E5E');
+
+  // 8. Safari 27.3 Adaptive Dark Mode opt-out + model/search transparency markup + dead share keys removed
+  const rootCss = css.match(/:root\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(rootCss, /color-scheme:\s*light dark\s*;/, ':root must declare color-scheme: light dark to opt out of Safari 27.3 Adaptive Dark Mode');
+  assert.doesNotMatch(rootCss, /color-scheme:\s*only light/, ':root must not override color-scheme with only light');
+  assert.match(rootCss, /background-color:\s*#EDF1EE/i, ':root must set explicit light celadon background-color');
+  assert.match(rootCss, /color:\s*#1E2B27/i, ':root must set explicit light celadon text color');
+  const darkCss = css.match(/html\.dark\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(darkCss, /color-scheme:\s*dark\s*;/, 'html.dark must declare color-scheme: dark');
+  assert.match(darkCss, /background-color:\s*#121A17/i, 'html.dark must set explicit dark background-color');
+  assert.match(darkCss, /color:\s*#E1E8E3/i, 'html.dark must set explicit dark text color');
+  assert.match(css, /html:not\(\.dark\)\s+input,\s*html:not\(\.dark\)\s+select,\s*html:not\(\.dark\)\s+textarea\s*\{[^}]*color-scheme:\s*only light/s,
+    'light-mode form controls must declare color-scheme: only light');
+  assert.match(html, /<meta\s+name="color-scheme"\s+content="light dark"\s*\/?>/, 'index.html must declare static color-scheme light dark meta');
+  const bootScript = html.match(/<!-- Apply the saved theme[\s\S]*?<\/script>/)?.[0] || '';
+  assert.match(bootScript, /style\.colorScheme\s*=\s*scheme/, 'inline theme boot script must sync documentElement.style.colorScheme');
+  assert.match(bootScript, /meta\[name="color-scheme"\]/, 'inline theme boot script must sync meta[name="color-scheme"]');
+  assert.match(html, /id="resModelBadge"/, '#analysisResultBox must include #resModelBadge');
+  assert.match(html, /id="resSearchBadge"/, '#analysisResultBox must include #resSearchBadge');
+  assert.equal('shareRemain' in I18N.zh, false, 'unused shareRemain key must be removed');
+  assert.equal('shareOver' in I18N.zh, false, 'unused shareOver key must be removed');
 });
 
 test(`lines are at most ${MAX_LINE} characters (prompt text and schema descriptions excepted)`, () => {
