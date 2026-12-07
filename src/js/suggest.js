@@ -52,10 +52,15 @@ function suggestCacheSig(nowMin = minutesOf(nowTime())) {
   const ctxSig = `${ctx.goalMode}:${ctx.deficit}:${ctx.flexTag}:${rg.loggedDays}:${rg.avgCalGap}:${rg.avgProteinGap}`;
   return [todayStr(), date, phase, lang, `${g.cal}:${g.p}:${g.c}:${g.f}`, ctxSig, meals, `${places}|${prefs.diet}`].join('|');
 }
+const VALID_SLOTS = new Set(MEAL_SLOTS.map(s => s.id));
 /** Today's last result, kept until meals, goals, language or suggestion preferences change. */
 const cachedSuggestion = () => {
   const c = store.get(STORAGE_KEYS.suggestCache, null);
-  return c?.v === CONFIG.suggest.promptVersion && c.date === todayStr() && c.sig === suggestCacheSig() ? c : null;
+  if (!(c?.v === CONFIG.suggest.promptVersion && c.date === todayStr() && c.sig === suggestCacheSig())) return null;
+  const slots = Array.isArray(c.slots) ? [...new Set(c.slots.filter(id => VALID_SLOTS.has(id)))] : [];
+  const res = c.result && typeof c.result === 'object' ? c.result : null;
+  const meals = Array.isArray(res?.meals) ? res.meals.filter(m => m && VALID_SLOTS.has(m.slot) && Array.isArray(m.options)) : [];
+  return { ...c, slots: slots.length ? slots : null, result: res && meals.length ? { ...res, meals } : null };
 };
 
 function openSuggest() {
@@ -137,7 +142,7 @@ function suggestResultHtml(s) {
 }
 function suggestMealHtml(meal, target) {
   return `<section class="space-y-2">
-    <h4 class="text-sm font-bold flex flex-wrap items-baseline gap-x-2">${t('slot_' + meal.slot)}
+    <h4 class="text-sm font-bold flex flex-wrap items-baseline gap-x-2">${esc(t('slot_' + meal.slot))}
       ${target ? `<span class="text-xs font-normal text-slate-500 dark:text-slate-400">${t('suggestTarget', { ...target, cal: fmtNum(target.cal) })}</span>` : ''}</h4>
     ${meal.options.map((o, idx) => suggestOptionHtml(o, target, meal.slot, idx)).join('')}
   </section>`;

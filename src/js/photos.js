@@ -200,14 +200,18 @@ const photos = {
   /** A new analysis job: keep its photos (`images`: the copies to keep, which can be smaller than those sent to the
    *  model; default the job's own). Failure only means the meal will have no photo. */
   async saveForJob(job, images = job.images) {
-    if (!images.length) return;
+    if (!images.length) return true;
     try {
       const slots = normalizePhotoSlots(job?.slots, images.length);
       cachePhoto(job.id, [...images], slots);
       if (IS_CLAUDE) cloudPhotos.pending.set(job.id, [...images]);   // the cloud copy does not depend on IndexedDB
       await photoStore.put({ id: job.id, date: job.date, savedAt: Date.now(), images: [...images], ...(slots ? { slots } : {}) });
       navigator.storage?.persist?.().catch(() => {});              // ask the browser not to evict the data
-    } catch (err) { console.warn('[NutriLens] photos not saved', err); }
+      return true;
+    } catch (err) {
+      console.warn('[NutriLens] photos not saved', err);
+      return false;
+    }
   },
 
   /** Reloads stored images for an interrupted or failed job when retrying after reload. */

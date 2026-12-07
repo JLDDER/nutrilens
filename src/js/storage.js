@@ -548,11 +548,15 @@ const sanitizeSuggestPrefs = v => ({
 });
 const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.weight, NaN));
 const JOB_STATUSES = new Set(['queued', 'running', 'done', 'error', 'cancelled', 'interrupted']);
-const sanitizeJob = j => (j && typeof j === 'object' && !Array.isArray(j) ? {
-  ...j,
-  status: JOB_STATUSES.has(j.status) ? j.status : 'error',
-  images: Array.isArray(j.images) ? j.images : []
-} : null);
+const VALID_THUMB_RE = /^data:image\/(jpeg|png|webp);base64,/i;
+function sanitizeJob(j) {
+  if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
+  let status = JOB_STATUSES.has(j.status) ? j.status : 'error';
+  if (status === 'done' && !(j.result && typeof j.result === 'object' && Array.isArray(j.result.items))) status = 'error';
+  const out = { ...j, status, images: Array.isArray(j.images) ? j.images : [] };
+  if ('thumb' in out && !(typeof j.thumb === 'string' && VALID_THUMB_RE.test(j.thumb))) out.thumb = '';
+  return out;
+}
 
 const MODEL_ID_RE = /^[a-zA-Z0-9._:-]{1,100}$/;
 const normalizeModel = raw => {
@@ -823,7 +827,7 @@ function persistJobs() {
     images: [],
     ...(typeof thumb === 'string' && thumb.length <= 12_000 ? { thumb } : {})
   }));
-  db.saveJobs(slim);
+  return db.saveJobs(slim);
 }
 function restoreJobs() {
   state.jobs = db.jobs()

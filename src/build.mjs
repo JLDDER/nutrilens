@@ -131,8 +131,11 @@ fs.mkdirSync(OUT_DIR);
 fs.writeFileSync(path.join(OUT_DIR, 'index.html'), html);
 const copiedDirs = COPY_DIRS.filter(dir => fs.existsSync(dir));
 for (const dir of copiedDirs) fs.cpSync(dir, path.join(OUT_DIR, dir), { recursive: true });
-const copiedFiles = (CLAUDE ? [] : COPY_FILES).filter(file => fs.existsSync(file));
-for (const file of copiedFiles) fs.copyFileSync(file, path.join(OUT_DIR, file));
+const copiedFiles = CLAUDE ? [] : COPY_FILES;
+for (const file of copiedFiles) {
+  if (!fs.existsSync(file)) fail(`Required file missing for standard build: ${file}`);
+  fs.copyFileSync(file, path.join(OUT_DIR, file));
+}
 
 const kb = f => Math.round(fs.statSync(f).size / 1024);
 const extras = [...copiedDirs.map(d => `${d}/`), ...copiedFiles];

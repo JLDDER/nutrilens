@@ -477,7 +477,7 @@ function renderHistory(meals) {
   renderAdaptiveBox($('#historyAdaptiveCard'), estimateAdaptiveTdee(meals, weights, prof, todayStr()));
   const sumEl = $('#weeklySummary');
   if (sumEl) {
-    if (meals.length) {
+    if (meals.some(m => !m.demo)) {
       sumEl.innerHTML = weeklySummaryCardHtml(weeklySummary(meals, goalForDay, todayStr()));
       sumEl.classList.remove('hidden');
     } else {

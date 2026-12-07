@@ -380,40 +380,58 @@ For each item write a brief geometry calculation in "geo" first (area × thickne
   };
 }
 
+/** Extracts per-100 g base macros for one item passed to a refinement prompt. Pure. */
+function refineItemPer100(it, w, hasBase) {
+  if (hasBase) {
+    const b = it.src.basePer100;
+    return { p: round1(num(b.p)), c: round1(num(b.c)), f: round1(num(b.f)) };
+  }
+  if (it?.d && typeof it.d === 'object') {
+    return { p: round1(num(it.d.p) * 100), c: round1(num(it.d.c) * 100), f: round1(num(it.d.f) * 100) };
+  }
+  if (Number.isFinite(num(it?.proteinPer100g, NaN))) {
+    return { p: round1(num(it.proteinPer100g)), c: round1(num(it.carbsPer100g)), f: round1(num(it.fatPer100g)) };
+  }
+  if (w > 0) {
+    return { p: round1((num(it?.p) / w) * 100), c: round1((num(it?.c) / w) * 100), f: round1((num(it?.f) / w) * 100) };
+  }
+  return { p: 0, c: 0, f: 0 };
+}
+
+/** Resolves effective labelKcal for a fromLabel item at its current weight `w`. Pure. */
+function refineItemLabelKcal(it, w, fromLabel) {
+  const rawLabelKcal = num(it?.src?.labelKcal ?? it?.labelKcal, 0);
+  if (!fromLabel || !(rawLabelKcal > 0) || !(w > 0)) return 0;
+  if (it?.d && num(it.d.cal, 0) > 0) return Math.round(num(it.d.cal) * w);
+  if (num(it?.cal, 0) > 0) return Math.round(num(it.cal));
+  return Math.round(rawLabelKcal);
+}
+
+/** Serializes one meal item into the compact JSON shape expected by buildRefinePrompt. Pure. */
+function serializeRefineItem(it) {
+  if (!it || typeof it !== 'object') return { name: '', weight: 0, p: 0, c: 0, f: 0, method: 'plain' };
+  const src = it.src && typeof it.src === 'object' ? it.src : null;
+  const w = Math.max(0, Math.round(num(it.weight, 0)));
+  const edited = Boolean(it.macroEdited);
+  const hasBase = !edited && Boolean(src?.basePer100 && typeof src.basePer100 === 'object');
+  const macros = refineItemPer100(it, w, hasBase);
+  const foodKey = edited ? '' : promptData(src?.key || it.foodKey || '');
+  const rawMethod = src?.method || it.method;
+  const method = hasBase && COOK_METHODS[rawMethod] ? rawMethod : 'plain';
+  const fromLabel = !edited && (src?.kind === 'label' || it.fromLabel === true);
+  const published = !edited && !fromLabel && (src?.kind === 'published' || it.published === true);
+  const labelKcal = refineItemLabelKcal(it, w, fromLabel);
+  const out = { name: promptData(it.name || ''), weight: w, ...macros, method };
+  if (foodKey) out.foodKey = foodKey;
+  if (fromLabel) out.fromLabel = true;
+  if (published) out.published = true;
+  if (labelKcal > 0) out.labelKcal = labelKcal;
+  return out;
+}
+
 /** Compact JSON representation of current meal items for follow-up refinement prompts. Pure. */
 function serializeRefineItems(items) {
-  const list = Array.isArray(items) ? items : [];
-  return list.map(it => {
-    const w = Math.max(0, Math.round(num(it?.weight, 0)));
-    const hasBase = !it?.macroEdited && it?.src?.basePer100 && typeof it.src.basePer100 === 'object';
-    let p100, c100, f100;
-    if (hasBase) {
-      const b = it.src.basePer100;
-      p100 = round1(num(b.p)); c100 = round1(num(b.c)); f100 = round1(num(b.f));
-    } else if (it?.d && typeof it.d === 'object') {
-      p100 = round1(num(it.d.p) * 100); c100 = round1(num(it.d.c) * 100); f100 = round1(num(it.d.f) * 100);
-    } else if (Number.isFinite(num(it?.proteinPer100g, NaN))) {
-      p100 = round1(num(it.proteinPer100g)); c100 = round1(num(it.carbsPer100g)); f100 = round1(num(it.fatPer100g));
-    } else if (w > 0) {
-      p100 = round1((num(it?.p) / w) * 100); c100 = round1((num(it?.c) / w) * 100); f100 = round1((num(it?.f) / w) * 100);
-    } else {
-      p100 = 0; c100 = 0; f100 = 0;
-    }
-    const foodKey = it?.macroEdited ? '' : promptData(it?.src?.key || it?.foodKey || '');
-    const rawMethod = it?.src?.method || it?.method;
-    const method = hasBase && COOK_METHODS[rawMethod] ? rawMethod : 'plain';
-    const fromLabel = !it?.macroEdited && (it?.src?.kind === 'label' || it?.fromLabel === true);
-    const hasLabelKcal = fromLabel && num(it?.src?.labelKcal ?? it?.labelKcal, 0) > 0;
-    const labelKcal = !hasLabelKcal || !(w > 0) ? 0
-      : (it?.d && num(it.d.cal, 0) > 0 ? Math.round(num(it.d.cal) * w)
-        : (num(it?.cal, 0) > 0 ? Math.round(num(it.cal)) : 0));
-    return {
-      name: promptData(it?.name || ''), weight: w, p: p100, c: c100, f: f100,
-      ...(foodKey ? { foodKey } : {}), method,
-      ...(fromLabel ? { fromLabel: true } : {}),
-      ...(labelKcal > 0 ? { labelKcal } : {})
-    };
-  });
+  return (Array.isArray(items) ? items : []).map(serializeRefineItem);
 }
 
 /**
@@ -428,7 +446,7 @@ function buildRefinePrompt({
   const system = `You refine an existing Taiwanese meal nutrition estimate based ONLY on the user's follow-up <refinement>.
 Apply these rules the same way every time:
 1. Start from <current_meal> and <current_items>. Apply ONLY the changes requested in <refinement> (portion cuts such as "rice half eaten", removals, item additions, substitutions such as "the right side is dougan not meat", or cooking/skin/oil/sweetness corrections such as "chicken thigh skinless" or "no oil").
-2. Keep every untouched item verbatim: same name, weight, foodKey, method, per-100 g macros (proteinPer100g, carbsPer100g, fatPer100g), fromLabel, and labelKcal. Do NOT re-estimate untouched items.
+2. Keep every untouched item verbatim: same name, weight, foodKey, method, per-100 g macros (proteinPer100g, carbsPer100g, fatPer100g), fromLabel, published, and labelKcal. Do NOT re-estimate untouched items.
 3. If meal photo(s) are attached, re-check them to verify substituted items, hidden items, portions, or nutrition labels; if no photo is attached, update <current_items> directly from <refinement>.
 4. Composition per 100 g AS SERVED (proteinPer100g + carbsPer100g + fatPer100g MUST be ≤ 100) BEFORE any added cooking or frying oil — the app computes added oil from "method" and <refinement>/<user_note>. For untouched items, preserve their per-100 g macros (p/c/f in <current_items>) and foodKey.
 5. ${METHOD_GUIDE}
@@ -519,7 +537,7 @@ const TRAILING_BARE_RE = new RegExp(
   + `|[一二兩三四五半]\\s*${COUNT_UNIT_RE}|大杯|中杯|小杯))\\s*$`
 );
 const DRINK_SWEET_PREFIX_RE = /^(無糖|微糖|半糖|少糖|全糖|含糖|甜)(.+)$/;
-const DRINK_SWEET_SUFFIX_RE = /[（(](?:無糖|微糖|半糖|少糖|全糖|含糖)[）)]$/;
+const DRINK_SWEET_SUFFIX_RE = /[（(](無糖|微糖|半糖|少糖|全糖|含糖)[）)]$/;
 const COOK_PREFIX_RULES = [
   { re: /^(?:清炒|快炒|蒜炒|醬炒|炒)(.+)$/, suffixes: ['（炒）'], vegFallback: true, plainSoyFallback: true },
   { re: /^(?:川燙|汆燙|清燙|水煮|燙|煮)(.+)$/, suffixes: ['（燙）', '（煮）', '（水煮）', '（燙／蒸）'] },
@@ -549,11 +567,14 @@ function matchDrinkSweetness(clean) {
   const base = sweet[2] === '珍奶' ? '珍珠奶茶' : sweet[2];
   return findFood(`${base}（${lvl}）`);
 }
-/** Swaps a matched beverage FOOD_TABLE row (or unmatched drink name) to match the note's `seg.sweetness`. Pure. */
+/** Swaps a matched beverage FOOD_TABLE row (or unmatched drink name) to match the note's `seg.sweetness`.
+ *  Returns null when no matching target row exists and the existing row's sweetness disagrees. Pure. */
 function swapDrinkSweetness(food, sweetness, name = '') {
   if (!sweetness) return food;
   const isBev = r => !!r && (r.group === 'drink' || String(r.key || '').includes('豆漿'));
   if (food && !isBev(food)) return food;
+  const targetSweet = sweetness === '甜' ? '含糖' : sweetness;
+  const existingSweet = food ? (String(food.key || '').match(DRINK_SWEET_SUFFIX_RE)?.[1] || '') : '';
   let base = '';
   if (food) {
     base = String(food.key || '').replace(DRINK_SWEET_SUFFIX_RE, '').trim();
@@ -564,9 +585,11 @@ function swapDrinkSweetness(food, sweetness, name = '') {
   }
   if (!base) return food;
   if (base === '珍奶') base = '珍珠奶茶';
-  let hit = findFood(`${base}（${sweetness}）`) || findFoodFor('', `${sweetness}${base}`);
-  if (!hit && base === '豆漿' && sweetness !== '無糖') hit = findFood('豆漿（含糖）');
-  return isBev(hit) ? hit : food;
+  let hit = findFood(`${base}（${targetSweet}）`) || findFoodFor('', `${targetSweet}${base}`);
+  if (!hit && base === '豆漿' && targetSweet !== '無糖') hit = findFood('豆漿（含糖）');
+  if (isBev(hit)) return hit;
+  if (existingSweet && existingSweet !== targetSweet) return null;
+  return food;
 }
 /** Matches unambiguous cooking-method prefixes to suffixed FOOD_TABLE rows (plus plain-veg / plain-soy base fallback for
  *  stir-fried greens and tofu/dougan that lack a dedicated （炒） row, so combinePrecise adds measured stir-fry oil). Pure. */
@@ -776,19 +799,26 @@ function reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, v
   return { food: initialFood, rowOil: { pair: plainPair, share: 1, full, keep: true }, addOil: false };
 }
 
+/** Applies liquid-whey and skinless meat-cut guards to a matched FOOD_TABLE row. Pure. */
+function guardMatchedFood(food, { rawFoodKey, name, effWeight, skinless, itemSkinless }) {
+  if (!food) return null;
+  if (!findFood(rawFoodKey) && food.key === '乳清蛋白粉（原味）' && effWeight >= 150 && !/粉/.test(name)) {
+    return null;
+  }
+  const hasSkinRow = /帶皮|雞|鴨|鵝|魚|豬腳/.test(food.key || '');
+  if (skinless && food.group === 'meat_fat' && !/去皮/.test(food.key) && (itemSkinless || hasSkinRow)) {
+    return food.key.includes('帶皮') ? findFood(food.key.replace('帶皮', '去皮')) : null;
+  }
+  return food;
+}
+
 /** Resolves initial FOOD_TABLE / dish-rule / sauce-proxy match with liquid-whey, skinless and drink-sweetness guards. Pure. */
 function matchInitialFood(raw, { name, label, skinless, itemSkinless = skinless, seg, weightInfo }) {
   const rule = label ? null : dishRuleFor(name);
   let initialFood = label ? null : findFoodFor(raw.foodKey, name);
   if (!label && seg?.sweetness) initialFood = swapDrinkSweetness(initialFood, seg.sweetness, name);
   const effWeight = Math.max(num(raw.weight, 0), num(weightInfo?.weight, 0));
-  if (!findFood(raw.foodKey) && initialFood?.key === '乳清蛋白粉（原味）' && effWeight >= 150 && !/粉/.test(name)) {
-    initialFood = null;
-  }
-  const hasSkinRow = /帶皮|雞|鴨|鵝|魚|豬腳/.test(initialFood?.key || '');
-  if (skinless && initialFood?.group === 'meat_fat' && !/去皮/.test(initialFood.key) && (itemSkinless || hasSkinRow)) {
-    initialFood = initialFood.key.includes('帶皮') ? findFood(initialFood.key.replace('帶皮', '去皮')) : null;
-  }
+  initialFood = guardMatchedFood(initialFood, { rawFoodKey: raw.foodKey, name, effWeight, skinless, itemSkinless });
   const skipRule = rule?.row === '炸豆皮' && initialFood?.key === '豆腐皮';
   const ruleApplies = !!(rule && !seg?.notFried && !skipRule);
   const proxy = !label && !initialFood ? SAUCE_PROXY.find(r => r.re.test(name)) : null;

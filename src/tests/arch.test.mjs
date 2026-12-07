@@ -293,5 +293,21 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
     assert.match(stdRes.stdout, /manifest\.webmanifest/);
     assert.match(stdRes.stdout, /\bsw\.js\b/);
     assert.doesNotMatch(stdRes.outHtml, /window\.NUTRILENS_PROVIDER = 'claude'/);
+
+    // Missing required COPY_FILES must fail standard build loudly
+    const tmpMiss = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-miss-sw-'));
+    try {
+      for (const name of ['index.html', 'css', 'js', 'scripts.json', 'manifest.webmanifest']) {
+        fs.symlinkSync(path.join(srcDir, name), path.join(tmpMiss, name));
+      }
+      fs.writeFileSync(path.join(tmpMiss, 'tailwind.out.css'), '/* tw */');
+      const missRes = spawnSync(process.execPath, [buildScript], {
+        cwd: tmpMiss, env: { ...process.env, SKIP_TAILWIND: '1' }, encoding: 'utf8'
+      });
+      assert.notEqual(missRes.status, 0, 'standard build must fail when sw.js is missing');
+      assert.match(missRes.stderr, /sw\.js/);
+    } finally {
+      fs.rmSync(tmpMiss, { recursive: true, force: true });
+    }
   });
 });

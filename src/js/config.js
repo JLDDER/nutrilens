@@ -450,7 +450,7 @@ function t(key, vars) {
 
 /* ── Photo lifecycle hooks (populated by js/photos.js via registerPhotoHooks) ── */
 const PHOTO_HOOK_DEFAULTS = {
-  saveForJob: () => Promise.resolve(),
+  saveForJob: () => Promise.resolve(true),
   getForJob: () => Promise.resolve([]),
   decorate: () => Promise.resolve(),
   prune: () => Promise.resolve(),

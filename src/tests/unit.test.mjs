@@ -821,7 +821,9 @@ describe('security', () => {
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-csp-'));
     try {
-      for (const name of ['index.html', 'css', 'js', 'scripts.json']) fs.symlinkSync(path.join(srcDir, name), path.join(tmp, name));
+      for (const name of ['index.html', 'css', 'js', 'scripts.json', 'manifest.webmanifest', 'sw.js']) {
+        fs.symlinkSync(path.join(srcDir, name), path.join(tmp, name));
+      }
       fs.writeFileSync(path.join(tmp, 'tailwind.out.css'), '/* test */');
       const runBuild = args => execFileSync(process.execPath, [path.join(srcDir, 'build.mjs'), ...args], {
         cwd: tmp, env: { ...process.env, SKIP_TAILWIND: '1' }, stdio: 'pipe'
@@ -5040,6 +5042,16 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
       skipWaiting: async () => { skipped = true; },
       clients: { claim: async () => { claimed = true; } }
     };
+    const contentTypeFor = url => (url.endsWith('.jpg') ? 'image/jpeg'
+      : url.endsWith('.svg') ? 'image/svg+xml'
+        : url.endsWith('.webmanifest') ? 'application/manifest+json'
+          : url.endsWith('.json') ? 'application/json'
+            : 'text/html; charset=utf-8');
+    const makeRes = (body, url, extra = {}) => ({
+      ok: true, status: 200, type: 'basic',
+      headers: new Headers({ 'content-type': contentTypeFor(url) }),
+      body, clone() { return { ...this }; }, ...extra
+    });
     const sandbox = {
       self: selfObj, URL, Response,
       caches: {
@@ -5051,7 +5063,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
         const url = typeof req === 'string' ? req : req.url;
         netCalls.push(url);
         if (!netOnline) throw new TypeError('Failed to fetch');
-        return { ok: true, type: 'basic', body: `fresh:${url}`, clone() { return { ...this }; } };
+        return makeRes(`fresh:${url}`, url);
       }
     };
     vm.runInNewContext(swSrc, sandbox, { filename: 'sw.js' });
@@ -5084,25 +5096,58 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     assert.equal(dispatchFetch({ method: 'GET', url: 'https://fonts.googleapis.com/css2?family=LXGW', mode: 'cors' }).responded, null);
     assert.equal(dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/sw.js', mode: 'same-origin' }).responded, null);
 
-    // Navigation online: network-first returns fresh HTML and updates cache
-    const navOnline = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/?tab=history', mode: 'navigate' });
+    // Navigation online: network-first returns fresh HTML and updates ONLY canonical ./ and ./index.html (never ?date= keys!)
+    const navOnline = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/?date=2026-12-07&tab=history', mode: 'navigate' });
     assert.ok(navOnline.responded);
     const freshHtml = await navOnline.responded;
-    assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?tab=history');
+    await Promise.all(navOnline.waits);
+    assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
+    const bucket = cacheBuckets.get('nutrilens-v16-1');
+    assert.equal(bucket.has('https://example.com/nutrilens/?date=2026-12-07&tab=history'), false,
+      'SW must never cache query-stringed shell URLs as separate keys');
+    assert.equal(bucket.get('https://example.com/nutrilens/index.html').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
+    assert.equal(bucket.get('https://example.com/nutrilens/').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
+
+    // Navigating directly to JPEG / SVG / manifest in a new tab (mode:'navigate') MUST NEVER overwrite ./index.html
+    for (const assetUrl of [
+      'https://example.com/nutrilens/images/guide-list.jpg',
+      'https://example.com/nutrilens/icons/icon.svg',
+      'https://example.com/nutrilens/manifest.webmanifest'
+    ]) {
+      const ev = dispatchFetch({ method: 'GET', url: assetUrl, mode: 'navigate' });
+      assert.ok(ev.responded);
+      await ev.responded;
+      await Promise.all(ev.waits);
+    }
+    assert.equal(bucket.get('https://example.com/nutrilens/index.html').body,
+      'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history',
+      'navigating to JPEG/SVG/manifest must NEVER overwrite cached ./index.html');
+
+    // Non-HTML response on shell URL (e.g. JSON/error) must also NOT overwrite ./index.html
+    const origFetch = sandbox.fetch;
+    sandbox.fetch = async () => makeRes('{"bad":true}', 'https://example.com/nutrilens/x.json');
+    const badNav = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/', mode: 'navigate' });
+    await badNav.responded;
+    await Promise.all(badNav.waits);
+    assert.equal(bucket.get('https://example.com/nutrilens/index.html').body,
+      'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history',
+      'non-HTML content-type must never overwrite ./index.html');
+    sandbox.fetch = origFetch;
 
     // Navigation offline with unseen query string: falls back to cached ./index.html
     netOnline = false;
     const navOffline = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/?date=2026-12-01', mode: 'navigate' });
     const cachedHtml = await navOffline.responded;
-    assert.equal(cachedHtml.body, 'fresh:https://example.com/nutrilens/?tab=history', 'offline navigation must fall back to latest cached index.html');
+    assert.equal(cachedHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history',
+      'offline navigation must fall back to latest cached index.html');
 
     // Static asset: stale-while-revalidate returns cached immediately and refreshes in background when online
     netOnline = true;
     const assetEv = dispatchFetch({ method: 'GET', url: 'https://example.com/nutrilens/icons/icon.svg', mode: 'no-cors' });
     const assetRes = await assetEv.responded;
-    assert.equal(assetRes.body, 'precached:./icons/icon.svg');
+    assert.equal(assetRes.body, 'fresh:https://example.com/nutrilens/icons/icon.svg');
     await Promise.all(assetEv.waits);
-    assert.equal(cacheBuckets.get('nutrilens-v16-1').get('https://example.com/nutrilens/icons/icon.svg').body,
+    assert.equal(bucket.get('https://example.com/nutrilens/icons/icon.svg').body,
       'fresh:https://example.com/nutrilens/icons/icon.svg');
   });
 });
@@ -5422,6 +5467,241 @@ describe('v16 QA Fixes — 13 findings regression tests', () => {
     assert.match(refSrc, /炒・烹調油約/);
   });
 });
+
+describe('Golden-5 Part 1 — Offline safety, Voice guards, Sanitization, Math/Refine & CalcMode regressions', () => {
+  test('Offline queue preserves form on saveForJob -> false and persistJobs -> false, recovers offline->online->offline flapping, and blocks photo-less retry even with note', async () => {
+    const mkCls = (init = []) => {
+      const s = new Set(init);
+      return { add: (...a) => a.forEach(x => s.add(x)), remove: (...a) => a.forEach(x => s.delete(x)),
+        toggle: (k, f) => (f === undefined ? (s.has(k) ? s.delete(k) : s.add(k)) : (f ? s.add(k) : s.delete(k))),
+        contains: k => s.has(k) };
+    };
+    const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', checked: false, innerHTML: '', textContent: '', ...extra });
+    const els = {
+      '#mealNoteInput': mkEl({ value: '少油便當' }),
+      '#hasNutritionLabel': mkEl({ checked: false }),
+      '#selectedDate': mkEl({ value: '2026-12-07' }),
+      '#mealTimeInput': mkEl({ value: '12:30' }),
+      '#jobsPanel': mkEl(),
+      '#jobsBadge': mkEl(),
+      '#offlineBadge': mkEl()
+    };
+    const fakeNav = { onLine: false, userAgent: 'test' };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, hidden: false, visibilityState: 'visible', title: '',
+      documentElement: { classList: mkCls(), lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [],
+      getElementById: id => els['#' + id] || null, createElement: () => mkEl()
+    };
+    const a = loadApp({ storage: { nutrilens_apikey_v1: 'AIzaSy-OFFLINE-TEST' }, globals: { document: doc, navigator: fakeNav } });
+    const toasts = [];
+    a.ctx.__toasts = toasts;
+    a.run(`toast = (m, type) => { globalThis.__toasts.push({ m, type }); }; renderUploadSlots = () => {}; renderRefRow = () => {};`);
+
+    // 1. IDB saveForJob -> false must toast storageFail and preserve form + state.jobs
+    a.run(`registerPhotoHooks({ saveForJob: async () => false });
+      state.images = ['data:image/jpeg;base64,AAA', null, null];
+      state.keptImages = ['data:image/jpeg;base64,AAA', null, null];
+      state.thumbs = ['data:image/jpeg;base64,TH', null, null];
+      state.imageInfo = [{ w: 1024, h: 768 }, null, null];`);
+    await a.get('submitAnalysis')();
+    assert.equal(a.get('state').jobs.length, 0, 'failed saveForJob must not enqueue job');
+    assert.equal(els['#mealNoteInput'].value, '少油便當', 'failed saveForJob must preserve note');
+    assert.equal(a.get('state').images[0], 'data:image/jpeg;base64,AAA', 'failed saveForJob must preserve photo');
+    assert.equal(toasts.at(-1)?.type, 'error');
+
+    // 2. persistJobs -> false rolls back state.jobs and preserves form
+    a.run(`registerPhotoHooks({ saveForJob: async () => true });
+      db.saveJobs = () => false;`);
+    await a.get('submitAnalysis')();
+    assert.equal(a.get('state').jobs.length, 0, 'failed persistJobs must pop job');
+    assert.equal(els['#mealNoteInput'].value, '少油便當', 'failed persistJobs must preserve form');
+
+    // 3. runJob on a queued job that flaps offline during analyzeJob restores status='queued' without error toast
+    toasts.length = 0;
+    a.run(`db.saveJobs = () => true;
+      resolveJobRoute = async () => ({ model: 'gemini-3.8-flash', routeKind: 'free', backups: [] });
+      analyzeJob = async () => { throw new Error('network dropped'); };`);
+    const flapJob = { id: 'j-flap', date: '2026-12-07', time: '12:30', note: '便當', images: ['data:image/jpeg;base64,AAA'],
+      angleCount: 1, imageInfo: [{ w: 1024, h: 768 }], lang: 'zh', status: 'queued' };
+    a.get('state').jobs = [flapJob];
+    fakeNav.onLine = false;
+    await a.get('runJob')(flapJob);
+    assert.equal(flapJob.status, 'queued', 'offline->online->offline flap must restore queued status');
+    assert.equal(flapJob.error, null);
+    assert.equal(toasts.length, 0, 'flapping back offline must not emit error toast');
+
+    // 4. retryJob refuses to send text-only when a photo job lost its photo even if job.note is non-empty
+    fakeNav.onLine = true;
+    let ran = false;
+    a.ctx.__ran = () => { ran = true; };
+    a.run(`registerPhotoHooks({ getForJob: async () => [] });
+      runJob = async () => { globalThis.__ran(); };`);
+    const lostPhotoJob = { id: 'j-lost', date: '2026-12-07', time: '12:30', note: '少油', images: [],
+      angleCount: 1, imageInfo: [{ w: 1024, h: 768 }], lang: 'zh', status: 'queued' };
+    a.get('state').jobs = [lostPhotoJob];
+    await a.get('retryJob')('j-lost');
+    assert.equal(ran, false, 'photo job missing photos must NEVER run text-only even with note');
+    assert.equal(lostPhotoJob.status, 'error');
+    assert.equal(toasts.at(-1)?.m, a.get('t')('photoGone'));
+  });
+
+  test('Voice-to-Log gen guards ignore stale recorder callbacks and appendMealNote uses locale-aware separator', () => {
+    const inp = { value: '雞胸便當', focus() {} };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
+      querySelector: sel => (sel === '#mealNoteInput' ? inp : null), querySelectorAll: () => [],
+      getElementById: () => null, createElement: () => ({})
+    };
+    const a = loadApp({ globals: { document: doc } });
+    const toasts = [];
+    a.ctx.__toasts = toasts;
+    a.run('toast = (m, type) => { globalThis.__toasts.push({ m, type }); }; renderVoiceButton = () => {};');
+
+    // Locale-aware separator
+    a.run('lang = "zh";');
+    a.get('appendMealNote')('少油');
+    assert.equal(inp.value, '雞胸便當；少油');
+    inp.value = 'chicken bento';
+    a.run('lang = "en";');
+    a.get('appendMealNote')('less oil');
+    assert.equal(inp.value, 'chicken bento; less oil');
+
+    // Stale recorder events from an earlier gen are ignored
+    const rec = { mimeType: 'audio/webm' };
+    const vc = a.get('voiceCtrl');
+    vc.gen = 1;
+    a.get('bindGeminiRecorderEvents')(rec, 1);
+    vc.gen = 2; // newer session started
+    vc.chunks = [];
+    vc.totalBytes = 0;
+    vc.aborted = false;
+    rec.ondataavailable({ data: { size: 500 } });
+    assert.equal(vc.chunks.length, 0, 'stale ondataavailable must not mutate active chunks');
+    rec.onerror();
+    assert.equal(vc.aborted, false, 'stale onerror must not abort active session');
+    assert.equal(toasts.length, 0, 'stale onerror must not emit toast');
+    rec.onstop();
+    assert.equal(toasts.length, 0, 'stale onstop must not trigger finishGeminiVoice');
+  });
+
+  test('sanitizeJob and suggestCache hardening: malformed done jobs, unsafe thumb URLs, and invalid suggest slots', () => {
+    const a = loadApp();
+    const sanitizeJob = a.get('sanitizeJob');
+    const badDone = plain(sanitizeJob({ id: 'j1', status: 'done', result: { name: 'x' }, thumb: 'javascript:alert(1)' }));
+    assert.equal(badDone.status, 'error', 'done job without result.items must downgrade to error');
+    assert.equal(badDone.thumb, '', 'non-data-image thumb must be cleared');
+
+    const badSvgThumb = plain(sanitizeJob({ id: 'j2', status: 'queued', thumb: 'data:image/svg+xml;base64,PHN2Zz4=' }));
+    assert.equal(badSvgThumb.thumb, '', 'SVG data URI thumb must be cleared');
+
+    const okJob = plain(sanitizeJob({ id: 'j3', status: 'done', result: { name: 'ok', items: [] }, thumb: 'data:image/jpeg;base64,AAA' }));
+    assert.equal(okJob.status, 'done');
+    assert.equal(okJob.thumb, 'data:image/jpeg;base64,AAA');
+
+    // suggestMealHtml escapes slot heading & cachedSuggestion strips invalid slots
+    const html = a.get('suggestMealHtml')({ slot: '<img src=x onerror=alert(1)>', options: [] }, null);
+    assert.doesNotMatch(html, /<img/, 'suggestMealHtml must escape slot heading');
+    assert.match(html, /&lt;img/);
+
+    const sig = a.get('suggestCacheSig')();
+    a.get('store').set(a.get('STORAGE_KEYS').suggestCache, {
+      v: a.get('CONFIG').suggest.promptVersion, date: a.get('todayStr')(), sig,
+      slots: ['lunch', '<svg/onload=1>'],
+      result: { meals: [{ slot: 'lunch', options: [] }, { slot: '<svg/onload=1>', options: [] }], tip: '', plan: { meals: [] } }
+    });
+    const cached = plain(a.get('cachedSuggestion')());
+    assert.deepEqual(cached.slots, ['lunch']);
+    assert.deepEqual(cached.result.meals.map(m => m.slot), ['lunch']);
+  });
+
+  test('swapDrinkSweetness returns null on conflicting sweetness; Refine preserves published:true & raw labelKcal; Adaptive TDEE clamps at 6000; demo-only history hides weeklySummary; custom->lose->custom stays clean', () => {
+    const a = loadApp();
+    const swap = a.get('swapDrinkSweetness');
+    const findFood = a.get('findFood');
+    for (const [key, sweet, name] of [
+      ['美式咖啡（無糖）', '半糖', '美式咖啡半糖'],
+      ['黑豆漿（無糖）', '微糖', '黑豆漿微糖'],
+      ['珍珠奶茶（全糖）', '無糖', '珍奶無糖'],
+      ['烏龍茶（全糖）', '無糖', '烏龍茶無糖'],
+      ['紅茶（無糖）', '微糖', '紅茶微糖'],
+      ['拿鐵（無糖）', '半糖', '拿鐵半糖']
+    ]) {
+      const row = findFood(key);
+      assert.ok(row, `expected FOOD_TABLE row for ${key}`);
+      assert.equal(swap(row, sweet, name), null, `${name} must return null instead of contradicting ${key}`);
+    }
+    // Valid target row still swaps cleanly
+    assert.equal(swap(findFood('珍珠奶茶（全糖）'), '半糖', '珍奶半糖')?.key, '珍珠奶茶（半糖）');
+
+    // serializeRefineItems preserves published:true (unless macroEdited/fromLabel) & raw labelKcal fallback, and buildRefinePrompt mentions published in Rule 2
+    const ser = a.get('serializeRefineItems');
+    const pubOut = plain(ser([
+      { name: '7-11 鮭魚飯糰', weight: 105, proteinPer100g: 5, carbsPer100g: 34, fatPer100g: 3, src: { kind: 'published' } },
+      { name: '7-11 飯糰改過', weight: 105, proteinPer100g: 5, carbsPer100g: 34, fatPer100g: 3, macroEdited: true, src: { kind: 'published' } },
+      { name: '無糖豆漿', weight: 400, proteinPer100g: 3.6, carbsPer100g: 2.5, fatPer100g: 1.9, fromLabel: true, labelKcal: 155 }
+    ]));
+    assert.equal(pubOut[0].published, true, 'untouched published item must retain published: true');
+    assert.equal(pubOut[1].published, undefined, 'macroEdited item must drop published');
+    assert.equal(pubOut[2].published, undefined, 'fromLabel item must not set published');
+    assert.equal(pubOut[2].labelKcal, 155, 'raw fromLabel item without d/cal must fall back to labelKcal');
+    const refPrompt = a.get('buildRefinePrompt')({ currentName: '餐', currentItems: [], instruction: '改一下' });
+    assert.match(refPrompt.system, /fromLabel, published, and labelKcal/);
+
+    // Adaptive TDEE respects ADAPTIVE_TDEE_BOUNDS.max (6000) and disables needsAdjustment when formulaTdee > 6000
+    const shift = a.get('shiftDate'), est = a.get('estimateAdaptiveTdee');
+    const today = '2026-12-21';
+    const highProf = {
+      ...plain(a.get('DEFAULT_CALC')),
+      gender: 'male', weight: 250, height: 220, age: 18, activity: 1.9, deficit: 15, protein_g_kg: 1.8, fat_pct: 22, goalMode: 'lose'
+    };
+    assert.ok(a.get('computeMacros')(highProf).tdee > 6000, 'test profile formulaTdee should exceed 6000');
+    const highMeals = Array.from({ length: 18 }, (_, i) => ({ date: shift(today, -i), cal: 5500 }));
+    const highWeights = [18, 14, 10, 6, 2, 0].map(d => ({ date: shift(today, -d), weight: 250 }));
+    const highRes = plain(est(highMeals, highWeights, highProf, today));
+    assert.equal(highRes.status, 'ready');
+    assert.ok(highRes.impliedTdee <= 6000, `impliedTdee must be <= 6000, got ${highRes.impliedTdee}`);
+    assert.ok(highRes.recommendedTdee <= 6000, `recommendedTdee must be <= 6000, got ${highRes.recommendedTdee}`);
+    assert.equal(highRes.needsAdjustment, false, 'formulaTdee > 6000 must set needsAdjustment = false');
+
+    // renderHistory hides #weeklySummary on demo-only meals
+    const mkCls = (init = []) => {
+      const s = new Set(init);
+      return { add: (...x) => x.forEach(k => s.add(k)), remove: (...x) => x.forEach(k => s.delete(k)),
+        toggle: (k, f) => (f === undefined ? (s.has(k) ? s.delete(k) : s.add(k)) : (f ? s.add(k) : s.delete(k))),
+        contains: k => s.has(k) };
+    };
+    const sumEl = { innerHTML: '', classList: mkCls(['hidden']) };
+    const histBody = { innerHTML: '', classList: mkCls() };
+    const histAdapt = { innerHTML: '', classList: mkCls(['hidden']) };
+    const histDoc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: mkCls(), lang: 'zh-Hant' },
+      querySelector: sel => ({ '#weeklySummary': sumEl, '#historyBody': histBody, '#historyAdaptiveCard': histAdapt }[sel] || null),
+      querySelectorAll: () => [], getElementById: () => null, createElement: () => ({})
+    };
+    const hApp = loadApp({ globals: { document: histDoc } });
+    hApp.get('renderHistory')([{ id: 'd1', demo: true, date: '2026-12-07', time: '08:00', name: 'Demo', cal: 450, p: 20, c: 40, f: 20, items: [] }]);
+    assert.equal(sumEl.classList.contains('hidden'), true, 'demo-only meals must keep #weeklySummary hidden');
+    assert.equal(sumEl.innerHTML, '');
+
+    // applyCalcMode: custom -> lose -> custom reverts cleanly to non-dirty
+    const cApp = loadApp();
+    cApp.run('modal.open = () => {}; renderCalc = () => {};');
+    cApp.get('db').saveCalcProfile({
+      ...plain(cApp.get('DEFAULT_CALC')),
+      goalMode: 'custom', deficit: 20, customGoals: { cal: 1900, p: 140, c: 190, f: 65 }
+    });
+    cApp.get('openGoalModal')();
+    assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), false);
+    cApp.get('applyCalcMode')('lose');
+    assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), true);
+    cApp.get('applyCalcMode')('custom');
+    assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), false, 'custom -> lose -> custom must revert cleanly to non-dirty');
+  });
+});
+
 
 
 

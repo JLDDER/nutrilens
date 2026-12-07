@@ -83,12 +83,15 @@ function resolveAnalysisRoute({ setting, tier, freeFlash, hasNutritionLabel = fa
     freeModel, backups: freeBackups.filter(m => m !== freeModel) };
 }
 
+const UNKNOWN_TIER_TTL_MS = 5 * 60_000;
+
 /** Returns cached paid/free tier for `key` if available, else probes gemini-4-neon once. */
 async function ensureKeyTier(key, { models = null, force = false, signal = null } = {}) {
   if (IS_CLAUDE || !key) return { hash: '', tier: 'unknown', freeFlash: CONFIG.gemini.defaultModel, checkedAt: Date.now() };
   const freeFlash = Array.isArray(models) && models.length ? pickLatestFreeFlash(models) : undefined;
   const cached = keyTierCache.get(key);
-  if (!force && cached && (cached.tier === 'paid' || cached.tier === 'free')) {
+  const freshUnknown = cached?.tier === 'unknown' && cached.checkedAt > 0 && (Date.now() - cached.checkedAt) < UNKNOWN_TIER_TTL_MS;
+  if (!force && cached && (cached.tier === 'paid' || cached.tier === 'free' || freshUnknown)) {
     if (freeFlash && freeFlash !== cached.freeFlash) return keyTierCache.set(key, { tier: cached.tier, freeFlash, checkedAt: cached.checkedAt });
     return cached;
   }
@@ -166,8 +169,8 @@ function thinkingAttemptsFor(model, overrideLevel = null) {
     return primary.thinkingLevel !== 'low' ? [primary, { thinkingLevel: 'low' }, null] : [primary, null];
   }
   if (/gemini-3/.test(model)) {
-    return level ? [{ thinkingLevel: level }, { thinkingLevel: 'low' }, null]
-      : [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
+    if (!level) return [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
+    return level !== 'low' ? [{ thinkingLevel: level }, { thinkingLevel: 'low' }, null] : [{ thinkingLevel: 'low' }, null];
   }
   return [null];
 }
@@ -446,9 +449,11 @@ const gemini = {
     const allowMediaRes = CONFIG.gemini.mediaResModelsRe.test(model);
     let reqParts = allowMediaRes ? parts : stripMediaResolution(parts);
     let mediaResStripped = !allowMediaRes || !reqParts.some(p => p?.mediaResolution);
-    // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Only errors that
-    // explicitly indicate search unavailability/entitlement/conflict turn it off (never routine RPM 429 bursts).
-    let res, thinking = null, tools = task.search && webSearch.available(key) ? [{ google_search: {} }] : null;
+    // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Known free-tier keys skip it
+    // upfront; bare 429s probe-retry once without tools and only disable webSearch if that retry succeeds.
+    const keyIsFree = keyTierCache.get(key)?.tier === 'free';
+    let res, thinking = null, tools = task.search && !keyIsFree && webSearch.available(key) ? [{ google_search: {} }] : null;
+    let searchProbeRetry = false;
     for (let i = 0; i < attempts.length;) {
       const cfg = attempts[i];
       thinking = cfg;
@@ -486,10 +491,15 @@ const gemini = {
         tools = null; webSearch.turnOff(key); if (run) run.searchOff = res.status;
         continue;
       }
+      if (tools && res.status === 429) {
+        tools = null; searchProbeRetry = true;
+        continue;
+      }
       if (res.status !== 400 || !/thinking/i.test(err.message) || i === attempts.length - 1) throw err;   // would fail the same way again
       i++;
     }
     if (!res.ok) throw await apiError(res);
+    if (searchProbeRetry) { webSearch.turnOff(key); if (run) run.searchOff = 429; }
 
     const bodyStart = Date.now();
     const data = await res.json();
@@ -898,52 +908,67 @@ async function callRefineModel({ apiKey, target, parts, system, signal, rec }) {
   }
 }
 
-/**
- * Single-call conversational refinement on an existing meal analysis (no redundant Stage 2 re-estimation).
- * Applies combined note (`note` + `instruction`) through combinePrecise + scaleToPackage and logs a `mode: 'refine'` perf record.
- */
-async function refineAnalysis(opts = {}) {
+/** Validates and normalizes inputs for a single post-scan refinement call. Pure. */
+function normalizeRefineOpts(opts = {}) {
   const apiKey = opts.apiKey ?? db.apiKey();
   if (!apiKey) throw new Error(t('refineNeedKey'));
   const instruction = cleanText(opts.instruction, 300);
   if (!instruction) throw new Error(t('refineNeedText'));
   const images = Array.isArray(opts.images) ? opts.images.filter(Boolean) : [];
   const slots = Array.isArray(opts.slots) && opts.slots.length === images.length ? opts.slots : null;
-  const hasNutritionLabel = Boolean(opts.hasNutritionLabel), replyLang = opts.replyLang || opts.lang || lang;
+  const hasNutritionLabel = Boolean(opts.hasNutritionLabel);
+  const replyLang = opts.replyLang || opts.lang || lang;
+  return { apiKey, instruction, images, slots, hasNutritionLabel, replyLang };
+}
+
+/** Records refine diagnostics and shapes the normalized refinement result. */
+function buildRefineOutcome(opts, res, items, startedAt, rec) {
+  rec.outcome = 'ok';
+  rec.precise = {
+    weightSets: 0, weightStrategy: 'refine', mainWeight: 1, packageKcal: res.packageKcal,
+    items: items.map(it => ({
+      n: it.name, med: it.weight, src: it.src.kind, sub: it.src.sub,
+      oil: it.src.oilG, led: it.src.ledger, fr: it.src.fatRange, unc: it.src.uncertain
+    }))
+  };
+  const reasoning = String(res.reasoning || '');
+  return {
+    name: String(res.name || opts.currentName || '').slice(0, 120),
+    reasoning, summary: reasoning, items,
+    modelUsed: res.modelUsed, meta: res.meta, totalMs: Date.now() - startedAt, precise: true, refined: true
+  };
+}
+
+/**
+ * Single-call conversational refinement on an existing meal analysis (no redundant Stage 2 re-estimation).
+ * Applies combined note (`note` + `instruction`) through combinePrecise + scaleToPackage and logs a `mode: 'refine'` perf record.
+ */
+async function refineAnalysis(opts = {}) {
+  const norm = normalizeRefineOpts(opts);
   const startedAt = Date.now();
-  const rec = buildRefineDiagRecord(opts, { instruction, images, slots, hasNutritionLabel, replyLang });
+  const rec = buildRefineDiagRecord(opts, norm);
   const ctrl = new AbortController(), extSignal = opts.signal || null;
   const forwardAbort = () => ctrl.abort(extSignal.reason);
   if (extSignal?.aborted) forwardAbort();
   else extSignal?.addEventListener('abort', forwardAbort, { once: true });
   let timer = null;
   try {
-    const route = await resolveJobRoute(apiKey, { hasNutritionLabel, images }, { signal: ctrl.signal });
+    const route = await resolveJobRoute(norm.apiKey, { hasNutritionLabel: norm.hasNutritionLabel, images: norm.images }, { signal: ctrl.signal });
     const target = resolveRefineTarget(route);
     rec.model = target.model; rec.route = route.routeKind;
     const outerTimeoutMs = Math.max(CONFIG.gemini.timeoutMs, (target.timeoutMs || CONFIG.gemini.modelTimeoutMs) + 15_000);
     timer = armTimeout(() => ctrl.abort('TIMEOUT'), outerTimeoutMs);
     const prompt = buildRefinePrompt({
-      currentName: opts.currentName || '', currentItems: opts.currentItems || [], instruction,
-      note: opts.note || '', refs: opts.refs || [], hasNutritionLabel, slots, photoCount: images.length, replyLang
+      currentName: opts.currentName || '', currentItems: opts.currentItems || [], instruction: norm.instruction,
+      note: opts.note || '', refs: opts.refs || [], hasNutritionLabel: norm.hasNutritionLabel,
+      slots: norm.slots, photoCount: norm.images.length, replyLang: norm.replyLang
     });
-    const parts = [{ text: prompt.user }, ...buildImageParts(images, slots, { model: target.model, hasNutritionLabel })];
-    const res = await callRefineModel({ apiKey, target, parts, system: prompt.system, signal: ctrl.signal, rec });
-    const combinedNote = [opts.note, instruction].filter(Boolean).join('；');
+    const imgParts = buildImageParts(norm.images, norm.slots, { model: target.model, hasNutritionLabel: norm.hasNutritionLabel });
+    const parts = [{ text: prompt.user }, ...imgParts];
+    const res = await callRefineModel({ apiKey: norm.apiKey, target, parts, system: prompt.system, signal: ctrl.signal, rec });
+    const combinedNote = [opts.note, norm.instruction].filter(Boolean).join('；');
     const items = scaleToPackage(combinePrecise(res.rawItems, { note: combinedNote }), res.packageKcal);
-    rec.outcome = 'ok';
-    rec.precise = {
-      weightSets: 0, weightStrategy: 'refine', mainWeight: 1, packageKcal: res.packageKcal,
-      items: items.map(it => ({
-        n: it.name, med: it.weight, src: it.src.kind, sub: it.src.sub,
-        oil: it.src.oilG, led: it.src.ledger, fr: it.src.fatRange, unc: it.src.uncertain
-      }))
-    };
-    return {
-      name: String(res.name || opts.currentName || '').slice(0, 120),
-      reasoning: String(res.reasoning || ''), summary: String(res.reasoning || ''),
-      items, modelUsed: res.modelUsed, meta: res.meta, totalMs: Date.now() - startedAt, precise: true, refined: true
-    };
+    return buildRefineOutcome(opts, res, items, startedAt, rec);
   } catch (err) {
     const aborted = err?.name === 'AbortError' || ctrl.signal.aborted;
     const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
@@ -993,18 +1018,19 @@ function normalizeAudioMime(mimeType) {
 function resolveVoiceTarget(route) {
   const fastPaid = CONFIG.precise.paidWeightModels[0];
   const freeModel = route.freeModel || CONFIG.gemini.defaultModel;
+  const perModelTimeout = Math.min(CONFIG.voice.timeoutMs, 15_000);
   if (route.routeKind === 'pinned') {
     return {
-      model: route.model, thinkingLevel: 'low', timeoutMs: CONFIG.voice.timeoutMs,
+      model: route.model, thinkingLevel: 'low', timeoutMs: perModelTimeout,
       autoMode: false, freeModel, backups: route.backups || CONFIG.gemini.backupModels
     };
   }
   if ((route.routeKind === 'paidNoLabel' || route.routeKind === 'paidWithLabel') && fastPaid) {
     const backups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== fastPaid);
-    return { model: fastPaid, thinkingLevel: 'low', timeoutMs: CONFIG.voice.timeoutMs, autoMode: true, freeModel, backups };
+    return { model: fastPaid, thinkingLevel: 'low', timeoutMs: perModelTimeout, autoMode: true, freeModel, backups };
   }
   const backups = [...new Set([CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== freeModel);
-  return { model: freeModel, thinkingLevel: 'low', timeoutMs: CONFIG.voice.timeoutMs, autoMode: true, freeModel, backups };
+  return { model: freeModel, thinkingLevel: 'low', timeoutMs: perModelTimeout, autoMode: true, freeModel, backups };
 }
 
 /** Builds system & user instructions for verbatim meal audio transcription. Pure. */
@@ -1043,7 +1069,8 @@ async function transcribeMealAudio(base64Data, mimeType, signal, opts = {}) {
   const forward = () => ctrl.abort(signal.reason);
   if (signal?.aborted) forward();
   else signal?.addEventListener('abort', forward, { once: true });
-  const timer = armTimeout(() => ctrl.abort('VOICE_TIMEOUT'), CONFIG.voice.timeoutMs);
+  const outerTimeoutMs = Math.max(CONFIG.voice.timeoutMs, 35_000);
+  const timer = armTimeout(() => ctrl.abort('VOICE_TIMEOUT'), outerTimeoutMs);
   try {
     const prompt = buildVoicePrompt(replyLang);
     const parts = [{ text: prompt.user }, { inline_data: { mime_type: cleanMime, data: cleanData } }];

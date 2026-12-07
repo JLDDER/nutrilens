@@ -1529,4 +1529,129 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
   });
 });
 
+describe('Golden-5 Part 1 — Free-Tier bare 429 search fix, thinking dedup, unknown-tier TTL & voice timeouts', () => {
+  test('Free-tier bare 429 retries same thinking level without tools, succeeds, and disables webSearch; genuine RPM 429 preserves webSearch; cached free tier skips tools upfront', async () => {
+    // 1. Bare 429 on unprobed/pinned key -> retries immediately at SAME thinkingLevel without tools, succeeds, calls webSearch.turnOff + sets run.searchOff = 429
+    const keyBare = 'AIzaSy-FREE-BARE-429';
+    const appBare = loadApp({ storage: { nutrilens_apikey_v1: keyBare } });
+    const reqBodies = [];
+    appBare.setFetch(async (_u, init) => {
+      const b = JSON.parse(init.body);
+      reqBodies.push(b);
+      if (b.tools) {
+        return response(429, { error: { message: 'You exceeded your current quota, please check your plan and billing details.' } });
+      }
+      return response(200, okBody(samplePreciseReply));
+    });
+    const runBare = { attempts: [] };
+    const resBare = plain(await appBare.get('gemini').generate({
+      key: keyBare, model: 'gemini-3.8-flash', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: runBare, task: appBare.get('PRECISE_TASK')
+    }));
+    assert.equal(reqBodies.length, 2, 'bare 429 must trigger exactly one immediate retry without tools');
+    assert.ok(reqBodies[0].tools, 'first attempt sends google_search tool');
+    assert.equal(reqBodies[1].tools, undefined, 'retry omits google_search tool');
+    assert.deepEqual(reqBodies[1].generationConfig.thinkingConfig, reqBodies[0].generationConfig.thinkingConfig,
+      'bare 429 retry must keep the exact same thinking level');
+    assert.equal(runBare.searchOff, 429, 'successful bare-429 probe retry must record run.searchOff = 429');
+    assert.equal(resBare.meta.searchOffered, false);
+    assert.equal(appBare.get('webSearch').available(keyBare), false, 'successful bare-429 probe retry must turn off webSearch for 12h');
+
+    // Also verify single-attempt model (e.g. non-Gemini-3/4 custom model with attempts = [null]) still retries without exiting loop!
+    const keySingle = 'AIzaSy-FREE-SINGLE-ATTEMPT';
+    const appSingle = loadApp({ storage: { nutrilens_apikey_v1: keySingle } });
+    let singleCalls = 0;
+    appSingle.setFetch(async (_u, init) => {
+      singleCalls++;
+      return JSON.parse(init.body).tools
+        ? response(429, { error: { message: 'You exceeded your current quota, please check your plan and billing details.' } })
+        : response(200, okBody(sampleStandardReply));
+    });
+    await appSingle.get('gemini').generate({
+      key: keySingle, model: 'gemini-2.0-flash', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: { attempts: [] }, task: appSingle.get('NUTRITION_TASK')
+    });
+    assert.equal(singleCalls, 2, 'single-attempt model must still retry bare 429 without tools');
+    assert.equal(appSingle.get('webSearch').available(keySingle), false);
+
+    // 2. Genuine paid-tier RPM 429 (retry #2 without tools ALSO returns 429) throws and does NOT turn off webSearch!
+    const keyRpm = 'AIzaSy-PAID-RPM-429';
+    const appRpm = loadApp({ storage: { nutrilens_apikey_v1: keyRpm } });
+    let rpmCalls = 0;
+    appRpm.setFetch(async () => {
+      rpmCalls++;
+      return response(429, { error: { message: 'You exceeded your current quota, please check your plan and billing details.' } });
+    });
+    const runRpm = { attempts: [] };
+    await assert.rejects(
+      appRpm.get('gemini').generate({
+        key: keyRpm, model: 'gemini-4-neon', parts: [{ text: 'hi' }], system: 'sys',
+        signal: new AbortController().signal, run: runRpm, task: appRpm.get('PRECISE_TASK')
+      }),
+      err => err.status === 429
+    );
+    assert.equal(rpmCalls, 2, 'RPM 429 probes once without tools then throws');
+    assert.equal(runRpm.searchOff, undefined, 'failed probe retry must NOT record run.searchOff');
+    assert.equal(appRpm.get('webSearch').available(keyRpm), true, 'genuine RPM 429 must NOT disable webSearch');
+
+    // 3. Cached tier === 'free' skips google_search upfront (1 round-trip, zero wasted 429)
+    const keyFree = 'AIzaSy-CACHED-FREE-TIER';
+    const appFree = loadApp({
+      storage: {
+        nutrilens_apikey_v1: keyFree,
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(keyFree), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+      }
+    });
+    const freeBodies = [];
+    appFree.setFetch(async (_u, init) => {
+      freeBodies.push(JSON.parse(init.body));
+      return response(200, okBody(samplePreciseReply));
+    });
+    const runFree = { attempts: [] };
+    const resFree = plain(await appFree.get('gemini').generate({
+      key: keyFree, model: 'gemini-3.8-flash', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: runFree, task: appFree.get('PRECISE_TASK')
+    }));
+    assert.equal(freeBodies.length, 1, 'known free-tier key must succeed on first request without doomed search attempt');
+    assert.equal(freeBodies[0].tools, undefined, 'known free-tier key must skip google_search upfront');
+    assert.equal(resFree.meta.searchOffered, false);
+    assert.equal(runFree.searchOffered, false);
+  });
+
+  test('thinkingAttemptsFor deduplicates low on Gemini 3.x, ensureKeyTier honors 5-min unknown TTL, and resolveVoiceTarget caps per-model timeout <= 15s', async () => {
+    const app = loadApp();
+    const attempts = app.get('thinkingAttemptsFor');
+    assert.deepEqual(plain(attempts('gemini-3-flash-preview', 'low')), [{ thinkingLevel: 'low' }, null]);
+    assert.deepEqual(plain(attempts('gemini-3.1-flash-lite', 'low')), [{ thinkingLevel: 'low' }, null]);
+    assert.deepEqual(plain(attempts('gemini-3-flash-preview', 'medium')), [{ thinkingLevel: 'medium' }, { thinkingLevel: 'low' }, null]);
+    assert.deepEqual(plain(attempts('gemini-3-flash-preview')), [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null]);
+
+    // ensureKeyTier honors 5-minute TTL for cached unknown tier when !force, and re-probes on force or expiry
+    const keyU = 'AIzaSy-UNKNOWN-TTL-KEY';
+    let probeCalls = 0;
+    app.setFetch(async () => {
+      probeCalls++;
+      return response(503, { error: { message: 'Service Unavailable' } });
+    });
+    const r1 = plain(await app.get('ensureKeyTier')(keyU));
+    assert.equal(r1.tier, 'unknown');
+    assert.equal(probeCalls, 1);
+    const r2 = plain(await app.get('ensureKeyTier')(keyU));
+    assert.equal(r2.tier, 'unknown');
+    assert.equal(probeCalls, 1, 'fresh cached unknown tier (< 5 min) must NOT re-probe');
+    await app.get('ensureKeyTier')(keyU, { force: true });
+    assert.equal(probeCalls, 2, 'force: true must bypass unknown-tier TTL');
+    app.get('keyTierCache').set(keyU, { tier: 'unknown', checkedAt: Date.now() - 6 * 60_000 });
+    await app.get('ensureKeyTier')(keyU);
+    assert.equal(probeCalls, 3, 'expired unknown tier (> 5 min) must re-probe');
+
+    // resolveVoiceTarget sets per-model timeout <= 15s so backup models can run before outer 35s VOICE_TIMEOUT
+    const vtFree = plain(app.get('resolveVoiceTarget')({ routeKind: 'free', freeModel: 'gemini-3.8-flash' }));
+    const vtPaid = plain(app.get('resolveVoiceTarget')({ routeKind: 'paidNoLabel', freeModel: 'gemini-3.8-flash' }));
+    const vtPin = plain(app.get('resolveVoiceTarget')({ routeKind: 'pinned', model: 'gemini-3.8-flash', freeModel: 'gemini-3.8-flash' }));
+    assert.ok(vtFree.timeoutMs <= 15_000 && vtPaid.timeoutMs <= 15_000 && vtPin.timeoutMs <= 15_000);
+  });
+});
+
+
 

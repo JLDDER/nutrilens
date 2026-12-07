@@ -263,6 +263,95 @@ function nearestChartPoint(points, clientX, svgEl, viewWidth) {
   return best;
 }
 
+/** Updates active SVG crosshair and dot positions for the inspected chart point. */
+function setChartMarkers(els, p) {
+  if (els.crosshair) { els.crosshair.setAttribute('x1', p.x); els.crosshair.setAttribute('x2', p.x); els.crosshair.style.display = ''; }
+  if (els.activeDot) { els.activeDot.setAttribute('cx', p.x); els.activeDot.setAttribute('cy', p.y); els.activeDot.style.display = ''; }
+  if (els.activeMa) { els.activeMa.setAttribute('cx', p.x); els.activeMa.setAttribute('cy', p.maY); els.activeMa.style.display = ''; }
+}
+
+/** Positions and populates the weight-chart hover/focus tooltip and live announcement. */
+function renderWeightTooltip(host, tip, live, chart, labels, p) {
+  const dailyStr = kg1(p.weight), maStr = kg1(p.ma);
+  tip.innerHTML = `<div class="wc-tip-date mono">${esc(p.date)}</div>`
+    + `<div class="wc-tip-row"><span class="wc-tip-dot"></span><span>${esc(labels.daily)}</span>`
+    + `<strong class="mono">${esc(dailyStr)}</strong></div>`
+    + `<div class="wc-tip-row"><span class="wc-tip-dash"></span><span>${esc(labels.ma)}</span>`
+    + `<strong class="mono">${esc(maStr)}</strong></div>`;
+  tip.classList.remove('hidden');
+  const hostW = host.clientWidth || chart.width, hostH = host.clientHeight || chart.height;
+  const tipW = tip.offsetWidth || 168, tipH = tip.offsetHeight || 68;
+  const px = (p.x / chart.width) * hostW, py = (p.y / chart.height) * hostH;
+  const rawLeft = px > hostW * 0.55 ? px - tipW - 12 : px + 12;
+  tip.style.left = `${Math.max(6, Math.min(hostW - tipW - 6, Math.round(rawLeft)))}px`;
+  tip.style.top = `${Math.max(26, Math.min(hostH - tipH - 6, Math.round(py > hostH * 0.5 ? 28 : py + 12)))}px`;
+  if (live) live.textContent = `${p.date}: ${labels.daily} ${dailyStr}, ${labels.ma} ${maStr}`;
+}
+
+/** Wires pointer, touch, focus and keyboard inspection for a rendered weight SVG chart; returns cleanup(). */
+function bindWeightChartInteraction(host, svgEl, chart, labels) {
+  const els = {
+    crosshair: host.querySelector('.wc-crosshair'),
+    activeDot: host.querySelector('.wc-active-dot'),
+    activeMa: host.querySelector('.wc-active-ma')
+  };
+  const tip = host.querySelector('.wc-tooltip'), live = host.querySelector('.wc-live');
+  if (!svgEl || !tip) return () => {};
+  let activeIdx = -1, docDismissBound = false;
+
+  const hidePoint = () => {
+    activeIdx = -1;
+    Object.values(els).forEach(el => { if (el) el.style.display = 'none'; });
+    tip.classList.add('hidden');
+    if (docDismissBound) { document.removeEventListener('pointerdown', onDocPointerDown); docDismissBound = false; }
+  };
+  const onDocPointerDown = e => {
+    if (e.target && typeof host.contains === 'function' && !host.contains(e.target)) hidePoint();
+  };
+  const showPoint = idx => {
+    if (idx < 0 || idx >= chart.points.length) return;
+    activeIdx = idx;
+    const p = chart.points[idx];
+    setChartMarkers(els, p);
+    renderWeightTooltip(host, tip, live, chart, labels, p);
+    if (!docDismissBound) { document.addEventListener('pointerdown', onDocPointerDown); docDismissBound = true; }
+  };
+  const inspectClientX = x => { const idx = nearestChartPoint(chart.points, x, svgEl, chart.width); if (idx >= 0) showPoint(idx); };
+  const onKeyDown = e => {
+    const last = chart.points.length - 1;
+    const nextByKey = {
+      ArrowLeft: activeIdx < 0 ? last : Math.max(0, activeIdx - 1),
+      ArrowRight: activeIdx < 0 ? 0 : Math.min(last, activeIdx + 1),
+      Home: 0, End: last
+    };
+    if (e.key in nextByKey) { e.preventDefault(); showPoint(nextByKey[e.key]); }
+    else if (e.key === 'Escape') { e.preventDefault(); hidePoint(); }
+  };
+
+  svgEl.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') inspectClientX(e.clientX); });
+  svgEl.addEventListener('pointerdown', e => inspectClientX(e.clientX));
+  svgEl.addEventListener('touchmove', e => { if (e.touches?.[0]) inspectClientX(e.touches[0].clientX); }, { passive: true });
+  svgEl.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch' && document.activeElement !== svgEl) hidePoint(); });
+  svgEl.addEventListener('focus', () => { if (activeIdx < 0) showPoint(chart.points.length - 1); });
+  svgEl.addEventListener('blur', hidePoint);
+  svgEl.addEventListener('keydown', onKeyDown);
+  return () => { if (docDismissBound) document.removeEventListener('pointerdown', onDocPointerDown); };
+}
+
+/** Observes host container width changes so SVG chart text stays crisp at 12px across resizes; returns cleanup(). */
+function observeWeightChartResize(host, width, onResize) {
+  if (typeof ResizeObserver !== 'function') return () => {};
+  let rafId = 0;
+  const ro = new ResizeObserver(() => {
+    const rawW = Math.round(host.clientWidth || 0);
+    if (rawW <= 0 || Math.abs(Math.max(280, rawW) - width) < 4) return;
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(onResize);
+  });
+  ro.observe(host);
+  return () => { if (rafId) cancelAnimationFrame(rafId); ro.disconnect(); };
+}
+
 /** Renders the inline SVG weight trend chart into `#weightHistoryChart` with interactive inspection. */
 function renderWeightChart(list) {
   const host = $('#weightHistoryChart');
@@ -277,129 +366,11 @@ function renderWeightChart(list) {
   };
   const targetWeight = typeof db !== 'undefined' ? db.calcProfile().targetWeight : null;
   const chart = buildWeightChartSvg(list, state.weightRange, labels, { width, height, targetWeight });
-
-  if (chart.empty) {
-    host.innerHTML = chart.svg;
-    return;
-  }
+  if (chart.empty) { host.innerHTML = chart.svg; return; }
 
   host.innerHTML = `${chart.svg}<div class="wc-tooltip hidden" aria-hidden="true"></div>`
     + `<div class="wc-live sr-only" aria-live="polite"></div>`;
-
-  const svgEl = host.querySelector('svg');
-  const crosshair = host.querySelector('.wc-crosshair');
-  const activeDot = host.querySelector('.wc-active-dot');
-  const activeMa = host.querySelector('.wc-active-ma');
-  const tip = host.querySelector('.wc-tooltip');
-  const live = host.querySelector('.wc-live');
-  if (!svgEl || !tip) return;
-
-  let activeIdx = -1;
-  let docDismissBound = false;
-
-  const hidePoint = () => {
-    activeIdx = -1;
-    if (crosshair) crosshair.style.display = 'none';
-    if (activeDot) activeDot.style.display = 'none';
-    if (activeMa) activeMa.style.display = 'none';
-    tip.classList.add('hidden');
-    if (docDismissBound) {
-      document.removeEventListener('pointerdown', onDocPointerDown);
-      docDismissBound = false;
-    }
-  };
-
-  const onDocPointerDown = e => {
-    if (e.target && typeof host.contains === 'function' && !host.contains(e.target)) hidePoint();
-  };
-
-  const showPoint = idx => {
-    if (idx < 0 || idx >= chart.points.length) return;
-    activeIdx = idx;
-    const p = chart.points[idx];
-    if (crosshair) {
-      crosshair.setAttribute('x1', p.x); crosshair.setAttribute('x2', p.x);
-      crosshair.style.display = '';
-    }
-    if (activeDot) {
-      activeDot.setAttribute('cx', p.x); activeDot.setAttribute('cy', p.y);
-      activeDot.style.display = '';
-    }
-    if (activeMa) {
-      activeMa.setAttribute('cx', p.x); activeMa.setAttribute('cy', p.maY);
-      activeMa.style.display = '';
-    }
-    const dailyStr = kg1(p.weight), maStr = kg1(p.ma);
-    tip.innerHTML = `<div class="wc-tip-date mono">${esc(p.date)}</div>`
-      + `<div class="wc-tip-row"><span class="wc-tip-dot"></span><span>${esc(labels.daily)}</span>`
-      + `<strong class="mono">${esc(dailyStr)}</strong></div>`
-      + `<div class="wc-tip-row"><span class="wc-tip-dash"></span><span>${esc(labels.ma)}</span>`
-      + `<strong class="mono">${esc(maStr)}</strong></div>`;
-    tip.classList.remove('hidden');
-
-    const hostW = host.clientWidth || chart.width;
-    const hostH = host.clientHeight || chart.height;
-    const tipW = tip.offsetWidth || 168;
-    const tipH = tip.offsetHeight || 68;
-    const px = (p.x / chart.width) * hostW;
-    const rawLeft = px > hostW * 0.55 ? px - tipW - 12 : px + 12;
-    const left = Math.max(6, Math.min(hostW - tipW - 6, Math.round(rawLeft)));
-    const py = (p.y / chart.height) * hostH;
-    const top = Math.max(26, Math.min(hostH - tipH - 6, Math.round(py > hostH * 0.5 ? 28 : py + 12)));
-    tip.style.left = `${left}px`;
-    tip.style.top = `${top}px`;
-
-    if (live) live.textContent = `${p.date}: ${labels.daily} ${dailyStr}, ${labels.ma} ${maStr}`;
-    if (!docDismissBound) {
-      document.addEventListener('pointerdown', onDocPointerDown);
-      docDismissBound = true;
-    }
-  };
-
-  const inspectClientX = x => {
-    const idx = nearestChartPoint(chart.points, x, svgEl, chart.width);
-    if (idx >= 0) showPoint(idx);
-  };
-
-  svgEl.addEventListener('pointermove', e => {
-    if (e.pointerType !== 'touch') inspectClientX(e.clientX);
-  });
-  svgEl.addEventListener('pointerdown', e => inspectClientX(e.clientX));
-  svgEl.addEventListener('touchmove', e => {
-    if (e.touches?.[0]) inspectClientX(e.touches[0].clientX);
-  }, { passive: true });
-  svgEl.addEventListener('pointerleave', e => {
-    if (e.pointerType !== 'touch' && document.activeElement !== svgEl) hidePoint();
-  });
-  svgEl.addEventListener('focus', () => {
-    if (activeIdx < 0) showPoint(chart.points.length - 1);
-  });
-  svgEl.addEventListener('blur', hidePoint);
-  svgEl.addEventListener('keydown', e => {
-    const last = chart.points.length - 1;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); showPoint(activeIdx < 0 ? last : Math.max(0, activeIdx - 1)); }
-    else if (e.key === 'ArrowRight') { e.preventDefault(); showPoint(activeIdx < 0 ? 0 : Math.min(last, activeIdx + 1)); }
-    else if (e.key === 'Home') { e.preventDefault(); showPoint(0); }
-    else if (e.key === 'End') { e.preventDefault(); showPoint(last); }
-    else if (e.key === 'Escape') { e.preventDefault(); hidePoint(); }
-  });
-
-  // Re-render on container width changes so text stays crisp at 12px across resizes/rotations
-  let ro = null, rafId = 0;
-  if (typeof ResizeObserver === 'function') {
-    ro = new ResizeObserver(() => {
-      const rawW = Math.round(host.clientWidth || 0);
-      if (rawW <= 0) return;
-      const nextW = Math.max(280, rawW);
-      if (Math.abs(nextW - width) < 4) return;
-      if (rafId) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => renderWeightChart(list));
-    });
-    ro.observe(host);
-  }
-  host._wcCleanup = () => {
-    if (docDismissBound) document.removeEventListener('pointerdown', onDocPointerDown);
-    if (rafId) cancelAnimationFrame(rafId);
-    ro?.disconnect();
-  };
+  const cleanupInteract = bindWeightChartInteraction(host, host.querySelector('svg'), chart, labels);
+  const cleanupResize = observeWeightChartResize(host, width, () => renderWeightChart(list));
+  host._wcCleanup = () => { cleanupInteract(); cleanupResize(); };
 }

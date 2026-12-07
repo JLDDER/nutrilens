@@ -158,10 +158,19 @@ async function submitAnalysis() {
       .map((slot, k) => ((hasNutritionLabel || slot === CONFIG.image.labelSlot) ? images[k] : (snapKept[k] || images[k])))
       .filter(Boolean);
     if (queueOffline) {
-      await photoHooks.saveForJob(job, persistedImages);
-      resetCaptureForm();
+      if (persistedImages.length && (await photoHooks.saveForJob(job, persistedImages)) === false) {
+        toast(t('storageFail'), 'error');
+        return;
+      }
       state.jobs.push(job);
-      persistJobs(); renderJobs(); toast(t('offlineQueued'));
+      if (!persistJobs()) {
+        state.jobs.pop();
+        renderJobs();
+        return;
+      }
+      resetCaptureForm();
+      renderJobs(); toast(t('offlineQueued'));
+      if (!isOffline()) { flushOfflineQueue(); return; }
       return;
     }
     state.jobs.push(job);
@@ -173,9 +182,27 @@ async function submitAnalysis() {
   }
 }
 
+function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
+  const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
+  const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
+  if (wasQueued && !aborted && !err.status && isOffline()) {
+    job.status = 'queued';
+    job.error = null;
+    rec.outcome = 'offline';
+    rec.error = String(err.message || err).slice(0, 300);
+    return;
+  }
+  job.status = aborted && !timedOut ? 'cancelled' : 'error';
+  job.error = timedOut ? t('analysisTimeout', { n: totalTimeoutMs / 1000 })
+    : aborted ? t('analysisCancelled') : friendlyError(err);
+  rec.outcome = timedOut ? 'timeout' : aborted ? 'cancelled' : 'error';
+  rec.error = String(err.message || err).slice(0, 300);
+  if (job.status === 'error') toast(job.error, 'error');
+}
 
 async function runJob(job) {
   const apiKey = db.apiKey(), mode = db.analysisMode();
+  const wasQueued = job.status === 'queued';
   let model = db.model(), totalTimeoutMs = jobTimeoutMs(mode, null, IS_CLAUDE ? 0 : modelTimeoutFor(model)), timeout = null;
   Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode });
   persistJobs(); renderJobs();
@@ -215,14 +242,7 @@ async function runJob(job) {
     toast(t(autoOpened ? 'analysisDoneAuto' : 'analysisDone', { s: ((Date.now() - startedAt) / 1000).toFixed(1) }));
     tabTitle.notify(t('titleDone'));
   } catch (err) {
-    const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
-    const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
-    job.status = aborted && !timedOut ? 'cancelled' : 'error';
-    job.error = timedOut ? t('analysisTimeout', { n: totalTimeoutMs / 1000 })
-      : aborted ? t('analysisCancelled') : friendlyError(err);
-    rec.outcome = timedOut ? 'timeout' : aborted ? 'cancelled' : 'error';
-    rec.error = String(err.message || err).slice(0, 300);
-    if (job.status === 'error') toast(job.error, 'error');
+    handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs });
   } finally {
     clearTimeout(timeout); liveJobs.delete(job.id);
     document.removeEventListener('visibilitychange', onVisibility);
@@ -247,7 +267,7 @@ async function retryJob(id) {
       if (Array.isArray(storedImages) && storedImages.length) job.images = [...storedImages];
     }
     if (findJob(id) !== job || job.status === 'running') return;
-    if (expectsPhotos && !job.images?.length && !job.note) {
+    if (expectsPhotos && !job.images?.length) {
       if (job.status === 'queued') {
         job.status = 'error'; job.error = t('photoGone');
         persistJobs(); renderJobs();
@@ -331,7 +351,8 @@ function appendMealNote(text) {
   const inp = $('#mealNoteInput');
   if (!inp) return false;
   const prev = String(inp.value || '').trim();
-  inp.value = prev ? `${prev}；${clean}` : clean;
+  const sep = lang === 'zh' ? '；' : '; ';
+  inp.value = prev ? `${prev}${sep}${clean}` : clean;
   inp.focus?.();
   return true;
 }
@@ -416,30 +437,33 @@ async function finishGeminiVoice(chunks, mimeType, overSize, gen) {
     if (gen !== voiceCtrl.gen || ctrl.signal.aborted) return;
     if (appendMealNote(transcript)) toast(t('voiceDone'));
   } catch (err) {
-    if (err?.name !== 'AbortError' && !ctrl.signal.aborted) toast(friendlyError(err), 'error');
+    if (gen === voiceCtrl.gen && err?.name !== 'AbortError' && !ctrl.signal.aborted) toast(friendlyError(err), 'error');
   } finally {
-    releaseVoiceStream();
+    if (gen === voiceCtrl.gen) releaseVoiceStream();
     if (voiceCtrl.abortCtrl === ctrl) voiceCtrl.abortCtrl = null;
     if (gen === voiceCtrl.gen) setVoiceStatus('idle');
   }
 }
 function bindGeminiRecorderEvents(rec, gen) {
   rec.ondataavailable = e => {
+    if (gen !== voiceCtrl.gen) return;
     if (!e?.data || !(e.data.size > 0)) return;
     voiceCtrl.chunks.push(e.data);
     voiceCtrl.totalBytes += e.data.size;
     if (voiceCtrl.totalBytes > CONFIG.voice.maxBytes) { voiceCtrl.overSize = true; stopVoiceRecording(); }
   };
   rec.onerror = () => {
+    if (gen !== voiceCtrl.gen) return;
     voiceCtrl.aborted = true; clearVoiceTimers(); releaseVoiceStream();
     voiceCtrl.recorder = null; setVoiceStatus('idle'); toast(t('voiceError'), 'error');
   };
   rec.onstop = () => {
+    if (gen !== voiceCtrl.gen) return;
     clearVoiceTimers(); releaseVoiceStream();
     const chunks = voiceCtrl.chunks, overSize = voiceCtrl.overSize, aborted = voiceCtrl.aborted;
     const actualMime = rec.mimeType || voiceCtrl.mimeType || 'audio/webm';
     voiceCtrl.recorder = null; voiceCtrl.chunks = []; voiceCtrl.totalBytes = 0;
-    if (aborted || gen !== voiceCtrl.gen) { setVoiceStatus('idle'); return; }
+    if (aborted) { setVoiceStatus('idle'); return; }
     finishGeminiVoice(chunks, actualMime, overSize, gen);
   };
 }
@@ -469,12 +493,14 @@ async function startGeminiVoice() {
     armVoiceTimers();
     rec.start(1000);
   } catch (err) {
-    clearVoiceTimers(); stopVoiceStream(stream); releaseVoiceStream();
+    stopVoiceStream(stream);
+    if (gen !== voiceCtrl.gen) return;
+    clearVoiceTimers(); releaseVoiceStream();
     voiceCtrl.recorder = null; setVoiceStatus('idle');
     const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'SecurityError';
     toast(t(denied ? 'voiceDenied' : 'voiceError'), 'error');
   } finally {
-    voiceCtrl.starting = false;
+    if (gen === voiceCtrl.gen) voiceCtrl.starting = false;
   }
 }
 function startSpeechVoice() {
@@ -500,9 +526,10 @@ function startSpeechVoice() {
     else if (code !== 'aborted') toast(t('voiceError'), 'error');
   };
   rec.onend = () => {
-    clearVoiceTimers();
     if (voiceCtrl.recognition === rec) voiceCtrl.recognition = null;
-    if (gen === voiceCtrl.gen) setVoiceStatus('idle');
+    if (gen !== voiceCtrl.gen) return;
+    clearVoiceTimers();
+    setVoiceStatus('idle');
   };
   try {
     setVoiceStatus('recording', Date.now());
@@ -703,6 +730,53 @@ function scaleItem(scope, idx, mult) {
   if (wEl) wEl.value = Math.round(effectiveWeight(it, state.portion));
   renderAnalysisTotals();
 }
+/** Ensures full multi-angle photos are loaded for a post-scan refinement request. */
+async function loadRefineImages(a) {
+  let images = Array.isArray(a.images) && a.images.length ? a.images : [];
+  const expectedPhotos = Math.max(Array.isArray(a.slots) ? a.slots.length : 0, a.angleCount || 0);
+  if (a.jobId && (!images.length || images.length < expectedPhotos)) {
+    const stored = await photoHooks.getForJob(a.jobId).catch(() => []);
+    if (Array.isArray(stored) && stored.length > images.length) { images = [...stored]; a.images = images; }
+  }
+  return images;
+}
+
+/** Builds the ai.refineAnalysis input payload from current scaled analysis items. */
+function buildRefineInput(a, instruction, images, signal) {
+  const currentItems = a.items.map(it => {
+    const n = itemNutrients(it, state.portion);
+    return { ...it, weight: Math.round(effectiveWeight(it, state.portion)), cal: n.cal, p: n.p, c: n.c, f: n.f };
+  });
+  const nameEl = $('#resMealName');
+  const currentName = ((nameEl ? nameEl.value : '') || a.name || '').trim();
+  return {
+    currentName, currentItems, instruction, note: a.note || '', refs: a.refs || [],
+    hasNutritionLabel: Boolean(a.hasNutritionLabel), images, slots: a.slots,
+    jobId: a.jobId, replyLang: lang, signal
+  };
+}
+
+/** Applies a completed refinement response to the active analysis state and refreshes the UI. */
+function applyRefineResult(a, res, currentName, noPhoto, inp) {
+  const nextItems = res.items.map(it => toEditableItem(noPhoto && it.src ? { ...it, src: { ...it.src, noPhoto: true } } : it));
+  Object.assign(a, {
+    name: res.name || currentName,
+    reasoning: res.reasoning || a.reasoning,
+    summary: res.summary || res.reasoning || a.summary || '',
+    baseItems: nextItems.map(it => ({ ...it, d: { ...it.d } })),
+    items: nextItems,
+    modelUsed: res.modelUsed || a.modelUsed,
+    meta: res.meta || a.meta,
+    totalMs: res.totalMs || a.totalMs,
+    isDemo: false, precise: true, dirty: true, refining: false
+  });
+  setPortion(100);
+  if (inp) inp.value = '';
+  clearFoodSearch('analysis');
+  renderAnalysis();
+  toast(t('refineDone'));
+}
+
 /** Runs single-call post-scan conversational refinement on the open #analysisResultBox meal. */
 async function runRefineAnalysis() {
   const a = state.analysis; if (!a || a.refining) return;
@@ -716,37 +790,12 @@ async function runRefineAnalysis() {
   a.refining = true;
   renderRefineState();
   try {
-    let images = Array.isArray(a.images) && a.images.length ? a.images : [];
-    const expectedPhotos = Math.max(Array.isArray(a.slots) ? a.slots.length : 0, a.angleCount || 0);
-    if (a.jobId && (!images.length || images.length < expectedPhotos)) {
-      const stored = await photoHooks.getForJob(a.jobId).catch(() => []);
-      if (Array.isArray(stored) && stored.length > images.length) { images = [...stored]; a.images = images; }
-    }
+    const images = await loadRefineImages(a);
     if (ctrl.signal.aborted || state.analysis !== a) return;
-    const currentItems = a.items.map(it => {
-      const n = itemNutrients(it, state.portion);
-      return { ...it, weight: Math.round(effectiveWeight(it, state.portion)), cal: n.cal, p: n.p, c: n.c, f: n.f };
-    });
-    const currentName = ($('#resMealName')?.value || a.name || '').trim();
-    const res = await ai.refineAnalysis({
-      currentName, currentItems, instruction, note: a.note || '', refs: a.refs || [],
-      hasNutritionLabel: Boolean(a.hasNutritionLabel), images, slots: a.slots,
-      jobId: a.jobId, replyLang: lang, signal: ctrl.signal
-    });
+    const payload = buildRefineInput(a, instruction, images, ctrl.signal);
+    const res = await ai.refineAnalysis(payload);
     if (ctrl.signal.aborted || state.analysis !== a) return;
-    const noPhoto = !images.length;
-    const nextItems = res.items.map(it => toEditableItem(noPhoto && it.src ? { ...it, src: { ...it.src, noPhoto: true } } : it));
-    Object.assign(a, {
-      name: res.name || currentName, reasoning: res.reasoning || a.reasoning, summary: res.summary || res.reasoning || a.summary || '',
-      baseItems: nextItems.map(it => ({ ...it, d: { ...it.d } })), items: nextItems,
-      modelUsed: res.modelUsed || a.modelUsed, meta: res.meta || a.meta, totalMs: res.totalMs || a.totalMs,
-      isDemo: false, precise: true, dirty: true, refining: false
-    });
-    setPortion(100);
-    if (inp) inp.value = '';
-    clearFoodSearch('analysis');
-    renderAnalysis();
-    toast(t('refineDone'));
+    applyRefineResult(a, res, payload.currentName, !images.length, inp);
   } catch (err) {
     if (err?.name !== 'AbortError' && !ctrl.signal.aborted) toast(friendlyError(err), 'error');
   } finally {
@@ -1166,30 +1215,36 @@ function syncModeFromSliders(d) {
   else if (d.deficit < 0) d.goalMode = 'gain';
   else if (!(d.goalMode === 'recomp' && d.deficit <= 8)) d.goalMode = 'lose';
 }
+const CALC_MODE_DEFAULTS = {
+  lose: d => (d.activity <= 1.2 ? 12 : 15),
+  maintain: () => 0,
+  gain: () => -10,
+  recomp: () => 5
+};
+function syncCalcModeProtein(d, mode, prevMode, init, backToInit) {
+  if (mode === 'recomp') {
+    d.protein_g_kg = backToInit && !init.proteinEdited ? init.protein_g_kg : 2.0;
+    return;
+  }
+  if (init && !init.proteinEdited && (backToInit || prevMode === 'recomp')) {
+    d.protein_g_kg = init.protein_g_kg;
+  }
+}
 function applyCalcMode(mode) {
   if (!GOAL_MODES.includes(mode)) return;
   const d = state.calcDraft, prevMode = d.goalMode, init = state.calcInit;
   const backToInit = Boolean(init && mode === init.goalMode);
-  if (mode === 'lose') {
-    d.goalMode = 'lose';
-    d.deficit = backToInit && !init.deficitEdited ? init.deficit : (d.activity <= 1.2 ? 12 : 15);
-  } else if (mode === 'maintain') {
-    d.goalMode = 'maintain';
-    d.deficit = backToInit && !init.deficitEdited ? init.deficit : 0;
-  } else if (mode === 'gain') {
-    d.goalMode = 'gain';
-    d.deficit = backToInit && !init.deficitEdited ? init.deficit : -10;
-  } else if (mode === 'recomp') {
-    d.goalMode = 'recomp';
-    d.deficit = backToInit && !init.deficitEdited ? init.deficit : 5;
-    d.protein_g_kg = backToInit && !init.proteinEdited ? init.protein_g_kg : 2.0;
-  } else if (mode === 'custom') {
-    if (!d.customGoals) d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: prevMode === 'custom' ? 'lose' : prevMode }));
-    d.goalMode = 'custom';
+  const keepDeficit = backToInit && !init.deficitEdited;
+  if (mode === 'custom') {
+    if (!d.customGoals) {
+      d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: prevMode === 'custom' ? 'lose' : prevMode }));
+    }
+    if (keepDeficit) d.deficit = init.deficit;
+  } else {
+    d.deficit = keepDeficit ? init.deficit : CALC_MODE_DEFAULTS[mode](d);
   }
-  if (mode !== 'recomp' && init && !init.proteinEdited && (backToInit || prevMode === 'recomp')) {
-    d.protein_g_kg = init.protein_g_kg;
-  }
+  d.goalMode = mode;
+  syncCalcModeProtein(d, mode, prevMode, init, backToInit);
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(d));
   renderCalc();
 }

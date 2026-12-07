@@ -224,8 +224,9 @@ function weightTrendRate(weights, windowDays = 14) {
   const pick = inWin[0] || candidates.filter(x => x.span >= 5 && x.span <= maxSpan).at(-1);
   if (!pick) return null;
   const start = pick.pt, spanDays = pick.span;
-  const kgPerWeek = round1(((end.trend - start.trend) / spanDays) * 7) || 0;
-  const pctPerWeek = start.trend > 0 ? (round1((kgPerWeek / start.trend) * 100) || 0) : 0;
+  const rawKg = ((end.trend - start.trend) / spanDays) * 7;
+  const kgPerWeek = round1(rawKg) || 0;
+  const pctPerWeek = start.trend > 0 ? (round1((rawKg / start.trend) * 100) || 0) : 0;
   return { kgPerWeek, pctPerWeek, spanDays, startTrend: start.trend, endTrend: end.trend, latestTrend: end.trend };
 }
 
@@ -350,7 +351,7 @@ function pickAdaptiveWeightWindow(ewmaInWin) {
 function dampAdaptiveRecommendation(prof, currentTdee, impliedTdee) {
   const blended = Math.round(0.5 * currentTdee + 0.5 * impliedTdee);
   const step = clamp(blended - currentTdee, -ADAPTIVE_MAX_STEP, ADAPTIVE_MAX_STEP);
-  let recommendedTdee = Math.max(ADAPTIVE_TDEE_BOUNDS.min, currentTdee + step);
+  let recommendedTdee = clamp(currentTdee + step, ADAPTIVE_TDEE_BOUNDS.min, ADAPTIVE_TDEE_BOUNDS.max);
   let recommendedMacros = computeMacros({ ...prof, adaptiveTdee: recommendedTdee });
   const floor = lowTargetFloor(prof, recommendedMacros);
   let hitFloor = false;
@@ -358,12 +359,25 @@ function dampAdaptiveRecommendation(prof, currentTdee, impliedTdee) {
     const factor = 1 - prof.deficit / 100;
     if (factor > 0) {
       const floorTdee = Math.ceil(floor / factor);
-      recommendedTdee = Math.min(currentTdee, Math.max(recommendedTdee, floorTdee));
+      recommendedTdee = clamp(Math.min(currentTdee, Math.max(recommendedTdee, floorTdee)), ADAPTIVE_TDEE_BOUNDS.min, ADAPTIVE_TDEE_BOUNDS.max);
       recommendedMacros = computeMacros({ ...prof, adaptiveTdee: recommendedTdee });
       hitFloor = true;
     }
   }
   return { recommendedTdee, recommendedMacros, hitFloor };
+}
+
+/** Gathers 21-day valid meal counts and 28-day EWMA weight series for Adaptive TDEE. Pure. */
+function collectAdaptiveSeries(meals, weights, today, minDayCal) {
+  const foodFrom = shiftDate(today, -20), weightFrom = shiftDate(today, -27);
+  const dayCals = aggregateDailyCals(meals, weightFrom, today);
+  const valid21Count = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= today && cal >= minDayCal).length;
+  const realWeights = (Array.isArray(weights) ? weights : [])
+    .filter(w => w && !w.demo && DATE_RE.test(w.date) && Number.isFinite(num(w.weight, NaN)));
+  const ewmaInWin = ewmaWeightTrend(realWeights).filter(w => w.date >= weightFrom && w.date <= today);
+  const weighIns = ewmaInWin.length;
+  const rawSpan = weighIns >= 2 ? daysBetween(ewmaInWin[0].date, ewmaInWin.at(-1).date) : 0;
+  return { dayCals, valid21Count, weighIns, rawSpan, win: pickAdaptiveWeightWindow(ewmaInWin) };
 }
 
 /** Pure-frontend Adaptive TDEE engine (21-day intake vs EWMA weight trend, damped ±100 kcal/check-in). Pure. */
@@ -374,32 +388,26 @@ function estimateAdaptiveTdee(meals, weights, calcProfile, today = todayStr()) {
   const currentTdee = curMacros.tdeeSource === 'adaptive' ? curMacros.tdee : formulaTdee;
   const currentTarget = curMacros.target;
   const minDayCal = (currentTarget > 0 ? currentTarget : formulaTdee) * 0.50;
-  const foodFrom = shiftDate(today, -20), weightFrom = shiftDate(today, -27);
-  const dayCals = aggregateDailyCals(meals, weightFrom, today);
-  const valid21 = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= today && cal >= minDayCal);
-  const realWeights = (Array.isArray(weights) ? weights : [])
-    .filter(w => w && !w.demo && DATE_RE.test(w.date) && Number.isFinite(num(w.weight, NaN)));
-  const ewmaInWin = ewmaWeightTrend(realWeights).filter(w => w.date >= weightFrom && w.date <= today);
-  const weighIns = ewmaInWin.length;
-  const rawSpan = weighIns >= 2 ? daysBetween(ewmaInWin[0].date, ewmaInWin.at(-1).date) : 0;
-  const win = pickAdaptiveWeightWindow(ewmaInWin);
+  const { dayCals, valid21Count, weighIns, rawSpan, win } = collectAdaptiveSeries(meals, weights, today, minDayCal);
   const paused = (vf, sp, minFood = ADAPTIVE_MIN_FOOD_DAYS) => ({
     status: 'paused', currentTdee, formulaTdee, validFoodDays: vf, weighIns, spanDays: sp,
     minFoodDays: minFood, minWeighIns: ADAPTIVE_MIN_WEIGH_INS, minSpanDays: ADAPTIVE_MIN_SPAN_DAYS
   });
-  if (valid21.length < ADAPTIVE_MIN_FOOD_DAYS || !win || win.spanDays < ADAPTIVE_MIN_SPAN_DAYS) {
-    return paused(valid21.length, win ? win.spanDays : rawSpan);
+  if (valid21Count < ADAPTIVE_MIN_FOOD_DAYS || !win || win.spanDays < ADAPTIVE_MIN_SPAN_DAYS) {
+    return paused(valid21Count, win ? win.spanDays : rawSpan);
   }
   const aligned = [...dayCals.entries()].filter(([d, cal]) => d >= win.startPt.date && d <= win.endPt.date && cal >= minDayCal);
   if (aligned.length < ADAPTIVE_MIN_ALIGNED_DAYS) return paused(aligned.length, win.spanDays, ADAPTIVE_MIN_ALIGNED_DAYS);
   const avgIntake = aligned.reduce((s, [, cal]) => s + cal, 0) / aligned.length;
   const deltaKg = win.endPt.trend - win.startPt.trend;
   const rawImplied = avgIntake - (deltaKg * KCAL_PER_KG) / win.spanDays;
-  const impliedTdee = Math.round(clamp(rawImplied, Math.max(ADAPTIVE_TDEE_BOUNDS.min, formulaTdee * 0.65), formulaTdee * 1.45));
+  const hiBound = Math.min(ADAPTIVE_TDEE_BOUNDS.max, formulaTdee * 1.45);
+  const loBound = Math.min(hiBound, Math.max(ADAPTIVE_TDEE_BOUNDS.min, formulaTdee * 0.65));
+  const impliedTdee = Math.round(clamp(rawImplied, loBound, hiBound));
   const { recommendedTdee, recommendedMacros, hitFloor } = dampAdaptiveRecommendation(prof, currentTdee, impliedTdee);
   const deltaTdee = recommendedTdee - currentTdee;
   const deltaTarget = recommendedMacros.target - currentTarget;
-  const needsAdjustment = prof.goalMode !== 'custom'
+  const needsAdjustment = prof.goalMode !== 'custom' && formulaTdee <= ADAPTIVE_TDEE_BOUNDS.max
     && (Math.abs(deltaTdee) >= 60 || Math.abs(deltaTarget) >= 50) && !recommendedMacros.overflow;
   return {
     status: 'ready', currentTdee, formulaTdee, impliedTdee, recommendedTdee,
@@ -532,13 +540,10 @@ function mealFromFavorite(fav, date, time, mult = 1) {
     ...it, weight: Math.round(it.weight * k), cal: it.cal * k, p: it.p * k, c: it.c * k, f: it.f * k
   }));
   const name = k === 0.5 ? `${fav.name}${t('halfPortionSuffix')}`.slice(0, 120) : fav.name;
+  const totals = k === 1 ? { cal: fav.cal, p: fav.p, c: fav.c, f: fav.f } : roundedTotals(items);
   return {
     id: uid(), date, time, name, angleCount: 0, reasoning: fav.reasoning || '',
-    cal: k === 1 ? fav.cal : Math.round(fav.cal * k),
-    p: k === 1 ? fav.p : Math.round(fav.p * k),
-    c: k === 1 ? fav.c : Math.round(fav.c * k),
-    f: k === 1 ? fav.f : Math.round(fav.f * k),
-    items, favId: fav.id
+    ...totals, items, favId: fav.id
   };
 }
 /** Distinct non-demo meals in [today - days .. today] not already in favorites, ranked by frequency then recency. Pure. */
