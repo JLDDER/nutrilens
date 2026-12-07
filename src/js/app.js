@@ -382,10 +382,19 @@ function removeFavorite(idx) {
   deleteFavorite(fav, t('favDeleted', { name: fav.name }));
 }
 function addFavoriteFromForm() {
-  const name = $('#newFavName').value.trim(); if (!name) return;
+  const nameEl = $('#newFavName'), errEl = $('#favError');
+  const name = (nameEl?.value || '').trim();
+  if (!name) {
+    const msg = t('favNeedName');
+    setFieldError(nameEl, errEl, msg);
+    toast(msg, 'error');
+    nameEl?.focus?.();
+    return;
+  }
+  setFieldError(nameEl, errEl, '');
   const cEl = $('#newFavC'), fEl = $('#newFavF');
   db.saveFavs([...db.favs(), favoriteFromForm(name, $('#newFavCal').value, $('#newFavP').value, cEl?.value, fEl?.value)]);
-  $('#newFavName').value = '';
+  nameEl.value = '';
   if (cEl) cEl.value = '';
   if (fEl) fEl.value = '';
   $('#favForm').classList.add('hidden');
@@ -558,6 +567,7 @@ function saveWeight(rawValue, date = selectedDate()) {
   if (!Number.isFinite(v) || v < CONFIG.weight.min || v > CONFIG.weight.max) { toast(t('weightInvalid'), 'error'); return false; }
   const kg = round1(v);
   db.upsertWeight(date, kg);
+  clearToasts({ keepAction: false });
   return kg;
 }
 /** Empty field + placeholder = confirm the latest weight again for this date. */
@@ -648,23 +658,40 @@ function resetCalc() {
 function clearAll() {
   store.setStr(STORAGE_KEYS.cleared, 'true');
   db.saveMeals([]); db.saveWeights([]); db.saveFavs([]);
+  db.saveScaleRefs([]); db.saveScaleRefsOn([]);
+  store.del(STORAGE_KEYS.suggestPrefs); store.del(STORAGE_KEYS.suggestCache); store.del(STORAGE_KEYS.validation);
   db.saveCalcProfile({ ...DEFAULT_CALC });
   db.resetGoals(goalsFromMacros(computeMacros(DEFAULT_CALC)));
   liveJobs.forEach(ctrl => ctrl.abort('USER'));
   state.jobs = []; persistJobs(); renderJobs();
   photoHooks.clear();
   state.analysis = null; renderAnalysis();
-  $('#dailyWeightInput').value = '';
+  state.suggest = null;
+  validation.ctrl?.abort?.('USER');
+  validation.images = [null, null, null]; validation.infos = [null, null, null];
+  const weightInput = $('#dailyWeightInput'); if (weightInput) weightInput.value = '';
+  clearToasts({ keepAction: false });
   modal.close(); toast(t('cleared')); renderAll();
+  renderRefRow();
+  if ($('#refList')) renderRefManage();
+  if ($('#favManageList')) renderFavManage();
 }
 /** Additive: real records stay; the demo can be removed again with "Remove demo data". */
 function restoreDemo() {
   store.del(STORAGE_KEYS.cleared);
+  clearToasts({ keepAction: false });
   seedDemo(); modal.close(); toast(t('demoReloaded')); renderAll();
 }
 
 /* 10.9 API settings */
 const CUSTOM_MODEL = '__custom__';
+const apiDraftSnapshot = () => ({
+  key: IS_CLAUDE ? '' : ($('#apiKeyInput')?.value || '').trim(),
+  model: $('#apiModelSelect')?.value || '',
+  custom: IS_CLAUDE ? '' : ($('#customModelInput')?.value || '').trim(),
+  mode: $('#analysisModeSelect')?.value || 'standard'
+});
+const syncApiDirty = () => { if (modal.isOpen('apiModal')) dirtyGuard.syncBaseline('apiModal', apiDraftSnapshot()); };
 const TIER_BADGE_CLASSES = {
   paid: 'inline-flex items-center px-2 py-0.5 rounded-full font-bold border bg-emerald-50 dark:bg-emerald-950/60 '
     + 'text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50',
@@ -722,12 +749,13 @@ function fillModelSelect(models, current) {
   renderTierStatus();
 }
 function onModelSelectInput(el) {
-  if (IS_CLAUDE) { $('#currentModelTag').textContent = claudeAI.label(el.value); return; }
+  if (IS_CLAUDE) { $('#currentModelTag').textContent = claudeAI.label(el.value); syncApiDirty(); return; }
   const custom = el.value === CUSTOM_MODEL;
   $('#customModelWrap').classList.toggle('hidden', !custom);
   if (custom && !$('#customModelInput').value) $('#customModelInput').value = CONFIG.gemini.defaultModel;
   $('#currentModelTag').textContent = modalModelTagText(modalModel());
   renderTierStatus();
+  syncApiDirty();
 }
 function openApiModal() {
   const key = store.str(STORAGE_KEYS.apiKey);
@@ -742,6 +770,7 @@ function openApiModal() {
   } else {
     renderTierStatus();
   }
+  dirtyGuard.reset('apiModal', apiDraftSnapshot());
   modal.open('apiModal');
   if (!IS_CLAUDE && key.trim().length > 10) verifyKey(true);
 }
@@ -753,6 +782,7 @@ async function verifyKey(silent = false) {
   try {
     const models = await gemini.listModels(key);
     fillModelSelect(models, modalModel());
+    if (silent && !dirtyGuard.isDirty('apiModal') && modal.isOpen('apiModal')) dirtyGuard.reset('apiModal', apiDraftSnapshot());
     await ensureKeyTier(key, { models, force: !silent });
     renderTierStatus();
     setStatus(status, 'text-emerald-600 dark:text-emerald-400', `${icon('circle-check')}<span>${esc(t('verifyOk', { n: models.length }))}</span>`);
@@ -786,6 +816,7 @@ async function redetectTier() {
 }
 function saveApiSettings() {
   const model = modalModel();
+  dirtyGuard.clear('apiModal');
   if (IS_CLAUDE) {
     store.setStr(STORAGE_KEYS.claudeModel, model);
     store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
@@ -801,6 +832,7 @@ function saveApiSettings() {
 function clearApiKey() {
   store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear();
   $('#apiKeyInput').value = ''; $('#apiVerifyStatus').classList.add('hidden');
+  dirtyGuard.clear('apiModal');
   renderTierStatus();
   updateApiDot(); modal.close(); renderBanner(); toast(t('keyCleared'));
 }
@@ -908,7 +940,7 @@ const ACTIONS = {
   'suggest-more': () => runSuggest({ more: true }),
   'suggest-cancel': () => state.suggest?.ctrl?.abort('USER'),
   'suggest-set-key': () => { modal.close(); MODAL_OPENERS.apiModal(); },
-  'close-modal': () => modal.close(),
+  'close-modal': el => modal.requestClose(el?.closest?.('.modal')?.id),
   'toggle-theme': () => applyTheme(state.theme === 'dark' ? 'light' : 'dark', true),
   'toggle-lang': () => applyLanguage(lang === 'zh' ? 'en' : 'zh'),
   'toggle-menu': (el, e) => appMenu.set(!appMenu.isOpen(), { focus: e?.detail === 0 ? 'first' : null }),
@@ -937,7 +969,7 @@ const ACTIONS = {
   'save-meal-edit': saveMealEdit,
   'fav-meal': el => toggleFavoriteForMeal(el.dataset.id),
   'quick-log': el => quickLogFavorite(Number(el.dataset.idx)),
-  'toggle-fav-form': () => $('#favForm').classList.toggle('hidden'),
+  'toggle-fav-form': () => { $('#favForm').classList.toggle('hidden'); setFieldError($('#newFavName'), $('#favError'), ''); },
   'remove-fav': el => removeFavorite(Number(el.dataset.idx)),
   'toggle-ref': el => toggleScaleRef(el.dataset.id),
   'remove-ref': el => removeScaleRef(el.dataset.id),
@@ -957,6 +989,7 @@ const ACTIONS = {
   'copy-log': copyDiagnostics,
   'open-validation': openValidation,
   'val-run': runValidation,
+  'val-remove-photo': el => removeValidationPhoto(Number(el.dataset.idx)),
   'val-cancel': () => validation.ctrl?.abort('USER'),
   'val-delete': el => { validation.save(validation.cases().filter(c => c.id !== el.dataset.id)); renderValidation(); },
   'val-export': () => download(new Blob([validationCsv(validation.cases())], { type: 'text/csv;charset=utf-8;' }), `NutriLens_validation_${todayStr()}.csv`),
@@ -977,9 +1010,9 @@ const ACTIONS = {
   'ob-verify': onboardingVerifyKey,
   'ob-goals-next': onboardingSaveGoals,
   'ob-finish': el => finishOnboarding(!!el.dataset.shoot),
-  'ob-replay': () => { modal.close(); openOnboarding('welcome'); },
+  'ob-replay': () => { modal.close(); openOnboarding('welcome', { replay: true }); },
   'ob-dismiss': () => { onboarding.save({ status: 'done' }); renderBanner(); },
-  'clear-demo': () => { clearDemoData(); toast(t('demoCleared')); renderAll(); },
+  'clear-demo': () => { clearDemoData(); clearToasts({ keepAction: false }); toast(t('demoCleared')); renderAll(); },
   'open-guide': openKeyGuide,
   'close-guide': closeKeyGuide,
   'dismiss-hint': () => { store.setStr(STORAGE_KEYS.hintResult, '1'); $('#firstResultHint').classList.add('hidden'); },
@@ -987,17 +1020,19 @@ const ACTIONS = {
   'verify-key': () => verifyKey(false),
   'redetect-tier': redetectTier,
   'save-api': saveApiSettings,
-  'clear-key': clearApiKey
+  'clear-key': el => (el ? confirmTwice(el, 'confirmClearKey', clearApiKey) : clearApiKey())
 };
 
 /** `input` events by element id (data-calc / data-item inputs are matched by attribute). */
 const INPUT_HANDLERS = {
   portionSlider: onPortionInput,
   apiModelSelect: onModelSelectInput,
-  customModelInput: () => { $('#currentModelTag').textContent = modalModelTagText(modalModel()); renderTierStatus(); },
-  apiKeyInput: () => { $('#apiVerifyStatus').classList.add('hidden'); renderTierStatus(); },
+  customModelInput: () => { $('#currentModelTag').textContent = modalModelTagText(modalModel()); renderTierStatus(); syncApiDirty(); },
+  apiKeyInput: () => { $('#apiVerifyStatus').classList.add('hidden'); renderTierStatus(); syncApiDirty(); },
+  analysisModeSelect: syncApiDirty,
   obKey: () => { onboarding.form.keyStatus = null; $('#obKeyStatus').innerHTML = ''; },
   dailyWeightInput: el => setFieldError(el, $('#weightError'), ''),
+  newFavName: el => setFieldError(el, $('#favError'), ''),
   newRefName: el => setFieldError(el, $('#refError'), ''),
   newRefSize: el => setFieldError(el, $('#refError'), ''),
   editMealName: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
@@ -1013,10 +1048,17 @@ const CHANGE_HANDLERS = {
   obImportFile: el => { importJSON(el.files[0], () => { onboarding.save({ status: 'done', step: 0 }); closeOnboarding(); }); el.value = ''; },
   selectedDate: el => setSelectedDate(el.value),
   mealTimeInput: () => { mealTime.auto = false; },
+  apiModelSelect: onModelSelectInput,
+  analysisModeSelect: syncApiDirty,
   editMealDate: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
   editMealTime: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
   resMealName: el => { if (state.analysis) { state.analysis.name = el.value; state.analysis.dirty = true; } },
-  dietPrefs: el => { saveSuggestPrefs({ diet: cleanText(el.value, CONFIG.suggest.dietMax) }); renderSuggest(); }
+  dietPrefs: el => {
+    const diet = cleanText(el.value, CONFIG.suggest.dietMax);
+    saveSuggestPrefs({ diet });
+    const sum = $('#dietPrefsSummary');
+    if (sum) sum.textContent = diet || t('dietPrefsNone');
+  }
 };
 const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, favForm: addFavoriteFromForm, refForm: addRefFromForm };
 
@@ -1050,9 +1092,10 @@ function bindEvents() {
       }
     }
     if (e.key !== 'Escape') return;
-    // Closes the innermost layer; the onboarding itself is closed via "Set up later"
+    // Closes the innermost layer; first-run onboarding closes via "Set up later" (replays allow Esc)
     if (appMenu.isOpen()) appMenu.set(false, { restoreFocus: true });
     else if (keyGuideOpen()) closeKeyGuide();
+    else if (onboardingOpen() && onboarding.replay) closeOnboarding();
     else modal.requestClose();
   });
   document.addEventListener('input', e => {

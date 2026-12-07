@@ -21,6 +21,7 @@ const I18N = {
     eatenLabel: '已吃',
     plateNext: '拍下一餐',
     mealsLogged: '當日已記錄 {n} 餐',
+    mealsLoggedOne: '當日已記錄 {n} 餐',
     macroProtein: '蛋白質',
     macroCarbs: '碳水',
     macroFat: '脂肪',
@@ -592,7 +593,11 @@ const I18N = {
     statusOnTrack: '進度正常',
     statusOverTarget: '已超標',
     shareMealAlt: '{name}（{cal} kcal）分享圖預覽',
-    shareDayAlt: '{d} 飲食紀錄分享圖預覽'
+    shareDayAlt: '{d} 飲食紀錄分享圖預覽',
+    mealsNOne: '{n} 餐',
+    confirmClearKey: '再按一次確認清除金鑰',
+    valPickMode: '請至少勾選一種分析方式（標準或精準）',
+    favNeedName: '請輸入餐點名稱'
   },
   en: {
     appTitle: 'NutriLens AI Meal Tracker',
@@ -607,6 +612,7 @@ const I18N = {
     eatenLabel: 'Eaten',
     plateNext: 'Next meal',
     mealsLogged: 'Logged {n} meals today',
+    mealsLoggedOne: 'Logged 1 meal today',
     macroProtein: 'Protein',
     macroCarbs: 'Carbs',
     macroFat: 'Fat',
@@ -1166,7 +1172,7 @@ const I18N = {
     analysisDiscarded: 'Analysis result discarded',
     analysisDoneAuto: 'Done — result opened below for review',
     dataTabFavs: 'Usual & scale',
-    dataTabBackup: 'Backup & photos',
+    dataTabBackup: 'Backup',
     dataTabAdvanced: 'Advanced',
     favCarbsTitle: 'Carbs (g)',
     favFatTitle: 'Fat (g)',
@@ -1177,7 +1183,11 @@ const I18N = {
     statusOnTrack: 'On track',
     statusOverTarget: 'Over target',
     shareMealAlt: 'Share image preview for {name} ({cal} kcal)',
-    shareDayAlt: 'Share image preview for {d} meal log'
+    shareDayAlt: 'Share image preview for {d} meal log',
+    mealsNOne: '1 meal',
+    confirmClearKey: 'Tap again to clear key',
+    valPickMode: 'Select at least one mode (Standard or Precise)',
+    favNeedName: 'Please enter a meal name'
   }
 };
 

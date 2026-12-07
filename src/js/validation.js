@@ -10,6 +10,7 @@
 const VAL_RUNS = [1, 2, 3];
 const validation = {
   images: [null, null, null], infos: [null, null, null], ctrl: null, progress: '',
+  opts: { std: true, pre: true, runs: 3 },
   cases: () => store.get(STORAGE_KEYS.validation, []),
   save: list => store.set(STORAGE_KEYS.validation, list.slice(-60))
 };
@@ -48,19 +49,52 @@ function validationSummary(cases) {
 const pct = v => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(0)}%`);
 const accuracy = agg => (agg ? `${Math.max(0, 100 - agg.mape).toFixed(0)}%` : '—');
 
+function syncValidationOpts() {
+  const stdEl = $('#valStd'), preEl = $('#valPre'), runsEl = $('#valRuns');
+  if (stdEl) validation.opts.std = !!stdEl.checked;
+  if (preEl) validation.opts.pre = !!preEl.checked;
+  if (runsEl) {
+    const r = Number(runsEl.value);
+    if (VAL_RUNS.includes(r)) validation.opts.runs = r;
+  }
+}
+function snapshotValidationForm() {
+  syncValidationOpts();
+  return {
+    label: $('#valLabel')?.value ?? '', note: $('#valNote')?.value ?? '',
+    cal: $('#valCal')?.value ?? '', p: $('#valP')?.value ?? '', c: $('#valC')?.value ?? '', f: $('#valF')?.value ?? ''
+  };
+}
+function restoreValidationForm(keep) {
+  if (!keep) return;
+  if ($('#valLabel')) $('#valLabel').value = keep.label;
+  if ($('#valNote')) $('#valNote').value = keep.note;
+  ['cal', 'p', 'c', 'f'].forEach(k => {
+    const el = $('#val' + k[0].toUpperCase() + k.slice(1));
+    if (el) el.value = keep[k];
+  });
+}
+
 function renderValidation() {
   const body = $('#valBody'); if (!body) return;
   const running = !!validation.ctrl, cases = validation.cases(), sum = validationSummary(cases);
+  const { std, pre, runs } = validation.opts;
   const modeName = m => t(m === 'precise' ? 'valModePrecise' : 'valModeStandard');
   const photoSlot = i => `
-    <label class="relative h-20 rounded-xl border-2 border-dashed border-slate-300 dark:border-night-border flex items-center justify-center
-                  text-xs text-slate-500 cursor-pointer overflow-hidden
-                  focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
-      <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" />
-      ${validation.images[i]
-        ? `<img src="${validation.images[i]}" alt="" class="absolute inset-0 w-full h-full object-cover" />`
-        : esc(t(['valPhoto1', 'valPhoto2', 'valPhoto3'][i]))}
-    </label>`;
+    <div class="relative h-20">
+      <label class="relative h-full w-full rounded-xl border-2 border-dashed border-slate-300 dark:border-night-border
+                    flex items-center justify-center text-xs text-slate-500 cursor-pointer overflow-hidden
+                    focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
+        <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" />
+        ${validation.images[i]
+          ? `<img src="${validation.images[i]}" alt="" class="absolute inset-0 w-full h-full object-cover" />`
+          : esc(t(['valPhoto1', 'valPhoto2', 'valPhoto3'][i]))}
+      </label>
+      ${validation.images[i] && !running ? `<button type="button" data-action="val-remove-photo" data-idx="${i}"
+        aria-label="${esc(t('removePhoto'))}" title="${esc(t('removePhoto'))}"
+        class="absolute top-1 right-1 w-8 h-8 bg-slate-900/75 hover:bg-rose-600 text-white rounded-full
+               inline-flex items-center justify-center">${icon('x')}</button>` : ''}
+    </div>`;
   const truthField = (id, labelKey, required) => `
     <label class="flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}${required ? ' *' : ''}</span>
       <input type="text" inputmode="decimal" data-numeric id="${id}" class="field py-1.5 px-2 mono text-base sm:text-sm w-full" /></label>`;
@@ -108,11 +142,15 @@ function renderValidation() {
         ${truthField('valCal', 'unitKcal', true)}${truthField('valP', 'shortP')}${truthField('valC', 'shortC')}${truthField('valF', 'shortF')}
       </div>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <label class="flex items-center gap-1.5"><input type="checkbox" id="valStd" checked class="accent-emerald-600 w-4 h-4" />${t('valModeStandard')}</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" id="valPre" checked class="accent-emerald-600 w-4 h-4" />${t('valModePrecise')}</label>
-        <label class="flex items-center gap-1.5">${t('valRuns')}
-          <select id="valRuns" class="field py-1 px-2">
-            ${VAL_RUNS.map(n => `<option value="${n}" ${n === 3 ? 'selected' : ''}>${n}</option>`).join('')}
+        <label class="flex items-center gap-1.5 min-h-[36px] py-1 cursor-pointer select-none">
+          <input type="checkbox" id="valStd" ${std ? 'checked' : ''} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModeStandard')}
+        </label>
+        <label class="flex items-center gap-1.5 min-h-[36px] py-1 cursor-pointer select-none">
+          <input type="checkbox" id="valPre" ${pre ? 'checked' : ''} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModePrecise')}
+        </label>
+        <label class="flex items-center gap-1.5 min-h-[36px] py-1">${t('valRuns')}
+          <select id="valRuns" class="select-themed !w-auto min-w-[4.5rem] bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
+            ${VAL_RUNS.map(n => `<option value="${n}" ${n === runs ? 'selected' : ''}>${n}</option>`).join('')}
           </select></label>
       </div>
       <p class="text-xs text-slate-500">${esc(t('valModelNote', { m: IS_CLAUDE ? claudeAI.label(db.model(), true) : db.model() }))}</p>
@@ -146,8 +184,9 @@ function renderValidation() {
   updateValidationCost();
 }
 function updateValidationCost() {
+  syncValidationOpts();
   const el = $('#valCost'); if (!el) return;
-  const runs = Number($('#valRuns')?.value || 3), std = $('#valStd')?.checked, pre = $('#valPre')?.checked;
+  const { runs, std, pre } = validation.opts;
   el.textContent = t(IS_CLAUDE ? 'claudeValCost' : 'valCost', { main: runs * ((std ? 1 : 0) + (pre ? 1 : 0)), lite: pre ? runs * 2 : 0,
     n: runs * ((std ? 1 : 0) + (pre ? 3 : 0)) });
 }
@@ -156,12 +195,17 @@ async function onValidationPhoto(el) {
   const file = el.files[0]; if (!file) return;
   const i = Number(el.dataset.valPhoto), out = await downscaleImage(file, i); el.value = '';   // same sizes as a real analysis
   if (!out) return toast(t('photoInvalid'), 'error');
+  const keep = snapshotValidationForm();
   validation.images[i] = out.data; validation.infos[i] = out.info;
-  const keep = { label: $('#valLabel').value, note: $('#valNote').value,
-    cal: $('#valCal').value, p: $('#valP').value, c: $('#valC').value, f: $('#valF').value };
   renderValidation();
-  $('#valLabel').value = keep.label; $('#valNote').value = keep.note;
-  ['cal', 'p', 'c', 'f'].forEach(k => { $('#val' + k[0].toUpperCase() + k.slice(1)).value = keep[k]; });
+  restoreValidationForm(keep);
+}
+function removeValidationPhoto(i) {
+  if (validation.ctrl || !(i >= 0 && i < validation.images.length)) return;
+  const keep = snapshotValidationForm();
+  validation.images[i] = null; validation.infos[i] = null;
+  renderValidation();
+  restoreValidationForm(keep);
 }
 
 async function runValidation() {
@@ -170,8 +214,9 @@ async function runValidation() {
   const truth = { cal: num($('#valCal').value, NaN), p: num($('#valP').value, 0), c: num($('#valC').value, 0), f: num($('#valF').value, 0) };
   if (!images.length) return toast(t('valNeedPhoto'), 'error');
   if (!(truth.cal > 0)) return toast(t('valNeedTruth'), 'error');
+  syncValidationOpts();
   const modes = [$('#valStd').checked && 'standard', $('#valPre').checked && 'precise'].filter(Boolean);
-  if (!modes.length) return;
+  if (!modes.length) return toast(t('valPickMode'), 'error');
   const runs = Number($('#valRuns').value) || 3, model = db.model(), note = $('#valNote').value.trim();
   const tc = { id: uid(), at: new Date().toISOString(), label: $('#valLabel').value.trim(), note, truth, model, imageInfo: infos, runs: [] };
   validation.ctrl = new AbortController();

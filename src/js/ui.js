@@ -257,6 +257,7 @@ function toast(message, type = 'success', action = null) {
   toastHandles.set(el, { dispose });
   box.append(el);
   scheduleTimer(0);
+  return { el, dispose };
 }
 
 /**
@@ -368,12 +369,13 @@ const dialogA11y = {
   }
 };
 
-/** Guards unsaved edits in #mealModal and #goalModal against accidental Escape / backdrop dismissal. */
+/** Guards unsaved edits in #mealModal, #goalModal and #apiModal against accidental dismissal. */
 const dirtyGuard = {
   dirty: new Set(),
   baselines: new Map(),
   armed: null,
   timer: null,
+  toastHandle: null,
   reset(id, baseline = null) {
     dirtyGuard.dirty.delete(id);
     if (baseline !== null) dirtyGuard.baselines.set(id, JSON.stringify(baseline));
@@ -386,8 +388,10 @@ const dirtyGuard = {
   },
   syncBaseline(id, current) {
     if (!dirtyGuard.baselines.has(id)) return dirtyGuard.mark(id);
-    if (JSON.stringify(current) === dirtyGuard.baselines.get(id)) dirtyGuard.dirty.delete(id);
-    else dirtyGuard.mark(id);
+    if (JSON.stringify(current) === dirtyGuard.baselines.get(id)) {
+      dirtyGuard.dirty.delete(id);
+      if (dirtyGuard.armed === id) dirtyGuard.disarm();
+    } else dirtyGuard.mark(id);
   },
   clear(id) {
     dirtyGuard.dirty.delete(id);
@@ -398,6 +402,8 @@ const dirtyGuard = {
     clearTimeout(dirtyGuard.timer);
     dirtyGuard.timer = null;
     dirtyGuard.armed = null;
+    dirtyGuard.toastHandle?.dispose?.();
+    dirtyGuard.toastHandle = null;
   },
   isDirty(id) { return dirtyGuard.dirty.has(id); },
   anyDirty() { return dirtyGuard.dirty.size > 0; },
@@ -407,10 +413,14 @@ const dirtyGuard = {
     dirtyGuard.disarm();
     dirtyGuard.armed = id;
     dirtyGuard.timer = setTimeout(dirtyGuard.disarm, CONFIG.ui.confirmWindowMs);
-    toast(t('unsavedCloseHint'), 'error', {
+    dirtyGuard.toastHandle = toast(t('unsavedCloseHint'), 'error', {
       label: t('btnDiscard'),
-      run: () => { dirtyGuard.clear(id); modal.close(); }
-    });
+      run: () => {
+        if (!modal.isOpen(id)) return;
+        dirtyGuard.clear(id);
+        modal.close();
+      }
+    }) || null;
     return false;
   }
 };
@@ -485,10 +495,11 @@ const modal = {
       modal.onClose[m.id]?.();
     });
   },
-  requestClose() {
+  requestClose(id = null) {
     const open = $$('.modal.open');
     if (!open.length) return;
-    if (!dirtyGuard.canClose(open.at(-1).id)) return;
+    const target = id ? open.find(m => m.id === id) : open.at(-1);
+    if (!target || !dirtyGuard.canClose(target.id)) return;
     modal.close();
   },
   isOpen: id => !!$('#' + id)?.classList.contains('open')
@@ -503,7 +514,8 @@ function confirmTwice(el, armedKey, onConfirm) {
   if (confirmTwice.armed === el) { confirmTwice.reset(); onConfirm(); return; }
   confirmTwice.reset();
   confirmTwice.armed = el;
-  $('[data-i18n]', el).textContent = t(armedKey);
+  const label = $('[data-i18n]', el) || (el.dataset?.i18n ? el : null);
+  if (label) label.textContent = t(armedKey);
   el.classList.add('ring-2', 'ring-rose-500', 'dark:ring-rose-400');
   confirmTwice.timer = setTimeout(confirmTwice.reset, CONFIG.ui.confirmWindowMs);
 }
@@ -514,7 +526,8 @@ confirmTwice.reset = () => {
   clearTimeout(confirmTwice.timer); confirmTwice.armed = null;
   if (!el) return;
   el.classList.remove('ring-2', 'ring-rose-500', 'dark:ring-rose-400');
-  const label = $('[data-i18n]', el); label.textContent = t(label.dataset.i18n);
+  const label = $('[data-i18n]', el) || (el.dataset?.i18n ? el : null);
+  if (label) label.textContent = t(label.dataset.i18n);
 };
 
 /**

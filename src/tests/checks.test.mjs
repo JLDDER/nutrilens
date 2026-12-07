@@ -113,13 +113,13 @@ test('semantic landmarks: skip-link, sr-only h1 with translate="no", heading hie
   assert.match(html, /<a\b[^>]*id="skipLink"[^>]*href="#main"[^>]*class="[^"]*\bsr-only\b[^"]*\bfocus:not-sr-only\b/, 'skip-to-main link with id="skipLink" required');
   assert.match(html, /<main\b[^>]*id="main"/, '<main> must have id="main"');
   const h1Block = html.match(/<h1\b[\s\S]*?<\/h1>/)?.[0] || '';
-  assert.match(h1Block, /sr-only\s+min-\[440px\]:not-sr-only/, '<h1> must use sr-only min-[440px]:not-sr-only');
-  assert.match(h1Block, /\bmin-\[440px\]:truncate\b/, '<h1> must pair min-[440px]:not-sr-only with min-[440px]:truncate');
-  assert.doesNotMatch(h1Block, /\bhidden\s+min-\[440px\]:block\b/, '<h1> must not use display:none hidden');
+  assert.match(h1Block, /sr-only\s+sm:not-sr-only/, '<h1> must use sr-only sm:not-sr-only');
+  assert.match(h1Block, /\bsm:truncate\b/, '<h1> must pair sm:not-sr-only with sm:truncate');
+  assert.doesNotMatch(h1Block, /\bhidden\s+sm:block\b/, '<h1> must not use display:none hidden');
   assert.match(h1Block, /<span\s+translate="no">NutriLens AI<\/span>/, 'brand name must be wrapped in <span translate="no">');
   assert.match(html, /<h2\b[^>]*class="[^"]*\bsr-only\b/, 'meal log section must provide an sr-only <h2>');
   assert.doesNotMatch(allJs, /<h4 class="font-bold">\$\{esc\(m\.name\)\}<\/h4>/, 'meal cards must use <h3> instead of <h4>');
-  assert.match(allJs, /<h3 class="font-bold">\$\{esc\(m\.name\)\}<\/h3>/, 'meal cards must use <h3>');
+  assert.match(allJs, /<h3 class="font-bold\b[^"]*">\$\{esc\(m\.name\)\}<\/h3>/, 'meal cards must use <h3>');
   assert.match(allJs, /role="progressbar"[^>]*aria-valuemax="100"/, 'progressbar must declare aria-valuemax="100"');
   assert.match(allJs, /role="progressbar"[^>]*aria-labelledby=/, 'progressbar must declare aria-labelledby');
   assert.match(html, /<button\b[^>]*data-action="photo-zoom"/, '#photoModal toolbar must have a keyboard-accessible photo-zoom button');
@@ -142,7 +142,7 @@ test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, an
   assert.match(onboardingBlock, /env\(safe-area-inset-bottom\)/, '#onboarding must respect safe-area-inset-bottom');
   const keyGuideBlock = html.match(/id="keyGuide"[\s\S]*?id="guideTitle"/)?.[0] || '';
   assert.match(keyGuideBlock, /env\(safe-area-inset-bottom\)/, '#keyGuide must respect safe-area-inset-bottom');
-  for (const [modalId, nextId] of [['goalModal', 'dataModal'], ['shareModal', 'validateModal'], ['mealModal', 'onboarding']]) {
+  for (const [modalId, nextId] of [['goalModal', 'dataModal'], ['apiModal', 'photoModal'], ['shareModal', 'validateModal'], ['mealModal', 'onboarding']]) {
     const start = html.indexOf(`id="${modalId}"`);
     const end = html.indexOf(`id="${nextId}"`, start);
     const slice = html.slice(start, end);
@@ -167,7 +167,8 @@ test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, an
   const calcNum = allJs.match(/id="calc-num-\$\{s\.key\}"[\s\S]*?aria-describedby/)?.[0] || '';
   assert.doesNotMatch(calcNum, /\btext-sm\b/, 'calc-num-* must inherit .field text-base sm:text-sm on mobile');
   const valRuns = allJs.match(/<select\s+id="valRuns"[^>]*>/)?.[0] || '';
-  assert.doesNotMatch(valRuns, /\btext-sm\b/, '#valRuns must inherit .field text-base sm:text-sm on mobile');
+  assert.match(valRuns, /\bselect-themed\b/, '#valRuns must use .select-themed styling');
+  assert.doesNotMatch(valRuns, /\btext-sm\b/, '#valRuns must inherit .select-themed 1rem mobile font size');
 });
 
 test('app.css: low-specificity dark muted-text rule, celadon .field.invalid, dark select options, touch-action', () => {

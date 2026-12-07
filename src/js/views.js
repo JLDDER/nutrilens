@@ -147,7 +147,7 @@ function renderDashboard(dayMeals, goals, date) {
   $('#dashboardTitle').textContent = date === todayStr() ? t('dashToday') : t('dashDate', { d: date.slice(5).replace('-', '/') });
   $('#totalCalDisplay').textContent = fmtNum(total.cal);
   $('#goalCalDisplay').textContent = fmtNum(goals.cal);
-  $('#mealCountDisplay').textContent = t('mealsLogged', { n: dayMeals.length });
+  $('#mealCountDisplay').textContent = t(dayMeals.length === 1 ? 'mealsLoggedOne' : 'mealsLogged', { n: dayMeals.length });
   $('#suggestBtn').classList.toggle('hidden', date !== todayStr());      // suggestions are for what is left of today
 
   // Same rule as the history table (dayStatus): within ±tolerance counts as "near target".
@@ -246,9 +246,9 @@ const periodBadge = time => {
 const fmtMacro = v => round1(num(v));
 /** One food item inside an expanded meal card: name, weight, kcal and P / C / F. */
 const mealItemTemplate = it => `
-  <div class="bg-slate-50/80 dark:bg-night-panel/60 px-3 py-2 rounded-lg">
-    <div class="flex items-center justify-between gap-2">
-      <span>${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono">(${fmtNum(Math.round(it.weight))} g)</span></span>
+  <div class="bg-slate-50/80 dark:bg-night-panel/60 px-3 py-2 rounded-lg min-w-0">
+    <div class="flex items-center justify-between gap-2 min-w-0">
+      <span class="min-w-0 [overflow-wrap:anywhere]">${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono">(${fmtNum(Math.round(it.weight))} g)</span></span>
       <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
     </div>
     <div class="mono text-xs mt-0.5 flex gap-2.5">
@@ -286,11 +286,11 @@ function mealCardTemplate(m, isFavorite) {
   return `
   <article class="py-4 first:pt-1 last:pb-1" data-meal-id="${esc(m.id)}">
     <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-      <div class="flex items-center gap-3 min-w-0">
+      <div class="flex items-center gap-3 min-w-0 max-w-full">
         ${mealThumbTemplate(m)}
         <div class="flex flex-wrap items-center gap-2 min-w-0">
           <span class="mono text-sm font-bold">${esc(m.time)}</span>${periodBadge(m.time)}
-          <h3 class="font-bold">${esc(m.name)}</h3>
+          <h3 class="font-bold min-w-0 max-w-full [overflow-wrap:anywhere]">${esc(m.name)}</h3>
           ${mealSourceChip(m)}
           ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
         </div>
@@ -319,7 +319,7 @@ function mealCardTemplate(m, isFavorite) {
           title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
       </div>
     </div>
-    ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty">${esc(m.reasoning)}</p>` : ''}
+    ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty [overflow-wrap:anywhere]">${esc(m.reasoning)}</p>` : ''}
     <details class="pt-1">
       <summary class="flex flex-wrap items-center justify-between gap-2">
         <span class="flex flex-wrap gap-2 text-xs mono">
@@ -388,7 +388,7 @@ function renderHistory(meals) {
              focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
       <div class="w-14 shrink-0">
         <div class="font-bold mono">${date.slice(5).replace('-', '/')}</div>
-        <div class="text-xs text-slate-500">${t('mealsN', { n: d.n })}</div>
+        <div class="text-xs text-slate-500">${t(d.n === 1 ? 'mealsNOne' : 'mealsN', { n: d.n })}</div>
       </div>
       <div class="flex-1 min-w-0">
         <div class="mono font-bold whitespace-nowrap">
@@ -407,16 +407,21 @@ function renderFavorites() {
   const favs = db.favs();
   $('#favoritesList').innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
     <button type="button" data-action="quick-log" data-idx="${i}"
-      class="btn btn-soft px-3 py-2">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
-      <span>${esc(f.name)}</span><span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1">${fmtNum(Math.round(f.cal))} kcal</span></button>`).join('');
+      class="btn btn-soft px-3 py-2 max-w-full text-left">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
+      <span class="min-w-0 [overflow-wrap:anywhere]">${esc(f.name)}</span>
+      <span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1 shrink-0 whitespace-nowrap">${fmtNum(Math.round(f.cal))} kcal</span></button>`).join('');
 }
 
 function renderFavManage() {
   const favs = db.favs();
   $('#favManageList').innerHTML = favs.length ? favs.map((f, i) => `
-    <div class="flex items-center justify-between bg-white dark:bg-night-card px-3 py-2 rounded-lg border border-slate-200 dark:border-night-border text-xs">
-      <div><div class="font-bold text-sm">${esc(f.name)}</div><div
-        class="text-xs text-slate-500 dark:text-night-muted mono">${fmtNum(Math.round(f.cal))} kcal · P ${f.p} g · C ${f.c} g · F ${f.f} g</div></div>
+    <div class="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0 text-xs">
+      <div class="min-w-0 flex-1">
+        <div class="font-bold text-sm [overflow-wrap:anywhere]">${esc(f.name)}</div>
+        <div class="text-xs text-slate-500 dark:text-night-muted mono">${[
+          `${fmtNum(Math.round(f.cal))} kcal`, `P ${f.p} g`, `C ${f.c} g`, `F ${f.f} g`
+        ].map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</div>
+      </div>
       <span class="flex shrink-0">
         <button type="button" data-action="edit-fav" data-idx="${i}"
           class="w-10 h-10 inline-flex items-center justify-center text-slate-400
@@ -439,8 +444,8 @@ function renderWeight() {
   // A past date is spelled out in an amber pill, so nobody logs today's weight onto yesterday by accident
   const isToday = date === todayStr(), dateLabel = $('#weightDateLabel');
   dateLabel.textContent = isToday ? t('today') : t('weightForDate', { d: date.slice(5).replace('-', '/') });
-  dateLabel.className = isToday ? 'font-bold'
-    : 'font-bold text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300';
+  dateLabel.className = isToday ? 'font-bold inline-block whitespace-nowrap'
+    : 'font-bold inline-block whitespace-nowrap text-xs px-2 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300';
   $('#weightDeleteBtn').classList.toggle('hidden', !list.some(w => w.date === date));
   const input = $('#dailyWeightInput');
   if (document.activeElement !== input) {                    // never overwrite what the user is typing
@@ -764,14 +769,13 @@ const REF_LINK_CLASS = 'text-xs font-bold text-emerald-700 dark:text-emerald-400
 const refChipTemplate = (r, on) => `
   <button type="button" data-action="toggle-ref" data-id="${esc(r.id)}" aria-pressed="${on}"
     class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 min-h-[36px] rounded-full border
-           text-xs font-normal ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
+           text-xs font-normal [overflow-wrap:anywhere] ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
     ${on ? icon('check') : ''}${esc(r.name)}
     <span class="${on ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}">${esc(r.size)}</span>
   </button>`;
 const refManageRowTemplate = r => `
-  <div class="flex items-center justify-between gap-2 bg-white dark:bg-night-card pl-3 pr-1 rounded-lg
-              border border-slate-200 dark:border-night-border text-sm">
-    <span class="min-w-0 py-2 break-words">
+  <div class="flex items-center justify-between gap-2 py-1.5 first:pt-0.5 last:pb-0 text-sm">
+    <span class="min-w-0 py-1 [overflow-wrap:anywhere]">
       <span class="font-bold">${esc(r.name)}</span> <span class="text-slate-500 dark:text-slate-400">${esc(r.size)}</span>
     </span>
     <button type="button" data-action="remove-ref" data-id="${esc(r.id)}" aria-label="${t('delete')}"

@@ -74,9 +74,14 @@ function renderSuggest() {
   const now = nowTime(), nowMin = minutesOf(now), ctxDate = suggestContextDate(nowMin);
   const left = leftForSuggest(nowMin, s.slots), plan = mealTargets(left, s.slots);
   const meals = mealsOn(ctxDate), goals = db.goalsFor(ctxDate);
-  $('#suggestLeft').textContent = left.cal > 0
-    ? t('suggestLeft', { cal: fmtNum(left.cal), p: Math.max(0, left.p), c: Math.max(0, left.c), f: Math.max(0, left.f) })
-    : t('suggestOver', { n: fmtNum(-left.cal) });
+  const leftEl = $('#suggestLeft');
+  if (left.cal > 0) {
+    const raw = t('suggestLeft', { cal: fmtNum(left.cal), p: Math.max(0, left.p), c: Math.max(0, left.c), f: Math.max(0, left.f) });
+    const sep = raw.includes('・') ? '・' : ' · ';
+    leftEl.innerHTML = raw.split(sep).map(part => `<span class="whitespace-nowrap">${esc(part)}</span>`).join(`${sep}<wbr>`);
+  } else {
+    leftEl.textContent = t('suggestOver', { n: fmtNum(-left.cal) });
+  }
   const hint = $('#suggestHint');
   hint.classList.toggle('hidden', !looksUnderLogged(now, goals.cal - left.cal, goals.cal, meals.length));
   hint.textContent = t('suggestFewLogged');

@@ -2641,3 +2641,377 @@ describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', ()
   });
 });
 
+describe('Multi-Persona QA Fix Wave regressions', () => {
+  function makeQaDomEnv({ storage = {} } = {}) {
+    let activeElement = null;
+    const docListeners = new Map();
+    const matchesSel = (el, sel) => {
+      if (!el || !sel) return false;
+      if (sel.includes(',')) return sel.split(',').some(s => matchesSel(el, s.trim()));
+      const m = sel.match(/^([a-z0-9]*)((?:[#.][^#.[\s]+|\[[^\]]+\])*)$/i);
+      if (!m) return false;
+      const [, tag, rest] = m;
+      if (tag && el.tagName !== tag.toUpperCase()) return false;
+      for (const tok of rest.match(/#[^#.[\s]+|\.[^#.[\s]+|\[[^\]]+\]/g) || []) {
+        if (tok[0] === '#' && el.id !== tok.slice(1)) return false;
+        if (tok[0] === '.' && !el.classList.contains(tok.slice(1))) return false;
+        if (tok[0] === '[') {
+          const am = tok.slice(1, -1).match(/^([^=\]]+)(?:=["']?([^"'\]]*)["']?)?$/);
+          if (!am) return false;
+          const got = el.getAttribute(am[1]);
+          if (am[2] === undefined ? got === null : got !== am[2]) return false;
+        }
+      }
+      return true;
+    };
+    function mkEl(tag = 'div', opts = {}) {
+      const classes = new Set(opts.classes || []);
+      const attrs = new Map();
+      const listeners = new Map();
+      const el = {
+        tagName: tag.toUpperCase(),
+        id: opts.id || '',
+        type: opts.type || '',
+        value: opts.value ?? '',
+        checked: Boolean(opts.checked),
+        disabled: Boolean(opts.disabled),
+        textContent: opts.textContent ?? '',
+        innerHTML: opts.innerHTML ?? '',
+        style: {},
+        dataset: { ...(opts.dataset || {}) },
+        children: [],
+        parentNode: null,
+        inert: false,
+        classList: {
+          add: (...cs) => cs.forEach(c => classes.add(c)),
+          remove: (...cs) => cs.forEach(c => classes.delete(c)),
+          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: c => classes.has(c)
+        },
+        setAttribute(k, v) {
+          attrs.set(k, String(v));
+          if (k === 'id') el.id = String(v);
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            el.dataset[dk] = String(v);
+          }
+        },
+        getAttribute(k) {
+          if (k === 'id') return el.id || null;
+          if (k.startsWith('data-')) {
+            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+            if (el.dataset[dk] !== undefined) return String(el.dataset[dk]);
+          }
+          return attrs.has(k) ? attrs.get(k) : null;
+        },
+        hasAttribute(k) { return el.getAttribute(k) !== null; },
+        removeAttribute(k) { attrs.delete(k); },
+        append(...nodes) {
+          for (const n of nodes) {
+            if (!n || typeof n !== 'object') continue;
+            n.parentNode = el;
+            el.children.push(n);
+          }
+          return el;
+        },
+        remove() {
+          if (!el.parentNode) return;
+          const idx = el.parentNode.children.indexOf(el);
+          if (idx >= 0) el.parentNode.children.splice(idx, 1);
+          el.parentNode = null;
+        },
+        contains(other) {
+          for (let cur = other; cur; cur = cur.parentNode) if (cur === el) return true;
+          return false;
+        },
+        closest(sel) {
+          for (let cur = el; cur; cur = cur.parentNode) if (matchesSel(cur, sel)) return cur;
+          return null;
+        },
+        querySelectorAll(sel) {
+          const parts = sel.split(/\s*>\s*|\s+/).filter(Boolean);
+          const findAll = (root, token) => {
+            const out = [];
+            const walk = node => {
+              for (const c of node.children) {
+                if (matchesSel(c, token)) out.push(c);
+                walk(c);
+              }
+            };
+            walk(root);
+            return out;
+          };
+          let cur = [el];
+          for (const part of parts) {
+            const next = [];
+            for (const node of cur) next.push(...findAll(node, part));
+            cur = next;
+          }
+          return cur;
+        },
+        querySelector(sel) { return el.querySelectorAll(sel)[0] || null; },
+        focus() { activeElement = el; },
+        addEventListener(type, fn, opts2) {
+          const list = listeners.get(type) || [];
+          list.push({ fn, once: Boolean(opts2?.once) });
+          listeners.set(type, list);
+        },
+        removeEventListener(type, fn) {
+          const list = listeners.get(type);
+          if (!list) return;
+          listeners.set(type, list.filter(x => x.fn !== fn));
+        },
+        click() {
+          const list = [...(listeners.get('click') || [])];
+          for (const entry of list) {
+            if (entry.once) el.removeEventListener('click', entry.fn);
+            entry.fn({ type: 'click', target: el, preventDefault() {} });
+          }
+        }
+      };
+      for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
+      return el;
+    }
+
+    const body = mkEl('body');
+    const toastContainer = mkEl('div', { id: 'toastContainer' });
+    body.append(toastContainer);
+    const doc = {
+      body,
+      documentElement: mkEl('html', { attrs: { lang: 'zh-TW' } }),
+      get activeElement() { return activeElement; },
+      set activeElement(v) { activeElement = v; },
+      hidden: false,
+      title: 'NutriLens AI',
+      querySelector: sel => body.querySelector(sel),
+      querySelectorAll: sel => body.querySelectorAll(sel),
+      getElementById: id => body.querySelector('#' + id),
+      createElement: tag => mkEl(tag),
+      addEventListener(type, fn) {
+        const list = docListeners.get(type) || [];
+        list.push(fn);
+        docListeners.set(type, list);
+      },
+      removeEventListener() {},
+      dispatch(type, init = {}) {
+        let prevented = false;
+        const ev = { type, target: body, key: '', shiftKey: false, preventDefault() { prevented = true; }, ...init,
+          get defaultPrevented() { return prevented; } };
+        for (const fn of [...(docListeners.get(type) || [])]) fn(ev);
+        return ev;
+      }
+    };
+    const timers = [];
+    const globals = {
+      document: doc,
+      window: { addEventListener() {}, removeEventListener() {}, scrollY: 0, scrollTo() {}, matchMedia: () => ({ matches: true }) },
+      matchMedia: () => ({ matches: true }),
+      requestAnimationFrame: cb => cb(),
+      setTimeout: (fn, ms) => { const id = timers.length + 1; timers.push({ id, fn, ms, cleared: false }); return id; },
+      clearTimeout: id => { const t = timers.find(x => x.id === id); if (t) t.cleared = true; }
+    };
+    const a = loadApp({ storage, globals });
+    return { app: a, doc, body, mkEl, toastContainer };
+  }
+
+  test('ACTIONS["close-modal"] honors dirtyGuard on #mealModal, #goalModal, #apiModal and disarm() cleans up Discard toast', () => {
+    const { app: a, doc, body, mkEl, toastContainer } = makeQaDomEnv({ storage: { nutrilens_lang_v1: 'en' } });
+    const appMenuEl = mkEl('div', { id: 'appMenu', classes: ['hidden'] });
+    const keyGuide = mkEl('div', { id: 'keyGuide', classes: ['hidden'] });
+    const onboarding = mkEl('div', { id: 'onboarding', classes: ['hidden'] });
+
+    const mealModal = mkEl('div', { id: 'mealModal', classes: ['modal'] });
+    const mealCancel = mkEl('button', { type: 'button', dataset: { action: 'close-modal' } });
+    mealModal.append(mealCancel);
+
+    const goalModal = mkEl('div', { id: 'goalModal', classes: ['modal'] });
+    const goalCancel = mkEl('button', { type: 'button', dataset: { action: 'close-modal' } });
+    goalModal.append(goalCancel);
+
+    const apiModal = mkEl('div', { id: 'apiModal', classes: ['modal'] });
+    const apiCancel = mkEl('button', { type: 'button', dataset: { action: 'close-modal' } });
+    const apiKeyInput = mkEl('input', { id: 'apiKeyInput', type: 'password', value: '' });
+    const apiKeyEyeBtn = mkEl('button', { id: 'apiKeyEyeBtn', type: 'button' });
+    apiKeyEyeBtn.append(mkEl('use'));
+    const apiVerifyStatus = mkEl('div', { id: 'apiVerifyStatus', classes: ['hidden'] });
+    const apiModelSelect = mkEl('select', { id: 'apiModelSelect', value: 'auto' });
+    const customModelWrap = mkEl('div', { id: 'customModelWrap', classes: ['hidden'] });
+    const customModelInput = mkEl('input', { id: 'customModelInput', value: '' });
+    const currentModelTag = mkEl('span', { id: 'currentModelTag' });
+    const analysisModeSelect = mkEl('select', { id: 'analysisModeSelect', value: 'precise' });
+    const apiTierBox = mkEl('div', { id: 'apiTierBox' });
+    const apiTierBadge = mkEl('span', { id: 'apiTierBadge' });
+    const apiTierDesc = mkEl('p', { id: 'apiTierDesc' });
+    apiModal.append(apiCancel, apiKeyInput, apiKeyEyeBtn, apiVerifyStatus, apiModelSelect,
+      customModelWrap, customModelInput, currentModelTag, analysisModeSelect, apiTierBox, apiTierBadge, apiTierDesc);
+
+    body.append(appMenuEl, keyGuide, onboarding, mealModal, goalModal, apiModal);
+    a.get('bindEvents')();
+
+    // 1. Dirty #mealModal: 1st Cancel blocks & shows Discard toast; 2nd Cancel closes & immediately disposes Discard toast
+    a.run('state.editing = { mealId: "m1", items: [] };');
+    a.get('modal').open('mealModal');
+    a.get('dirtyGuard').mark('mealModal');
+    doc.dispatch('click', { target: mealCancel });
+    assert.equal(mealModal.classList.contains('open'), true, '1st Cancel on dirty #mealModal must block close');
+    assert.equal(toastContainer.children.length, 1, 'Discard action toast must appear');
+    doc.dispatch('click', { target: mealCancel });
+    assert.equal(mealModal.classList.contains('open'), false, '2nd Cancel on dirty #mealModal must close');
+    assert.equal(toastContainer.children.length, 0, 'disarm() must dispose stale Discard toast on close');
+
+    // 2. Dirty #goalModal: Cancel button honors dirtyGuard
+    a.get('modal').open('goalModal');
+    a.get('dirtyGuard').mark('goalModal');
+    doc.dispatch('click', { target: goalCancel });
+    assert.equal(goalModal.classList.contains('open'), true, '1st Cancel on dirty #goalModal must block close');
+    doc.dispatch('click', { target: goalCancel });
+    assert.equal(goalModal.classList.contains('open'), false, '2nd Cancel on dirty #goalModal must close');
+    assert.equal(toastContainer.children.length, 0);
+
+    // 3. #apiModal registers dirtyGuard on openApiModal, marks dirty on key/model/mode edits, and guards Cancel & Esc
+    a.get('openApiModal')();
+    assert.equal(apiModal.classList.contains('open'), true);
+    assert.equal(a.get('dirtyGuard').isDirty('apiModal'), false);
+    apiKeyInput.value = 'AIzaSyNewDraftKey123456';
+    doc.dispatch('input', { target: apiKeyInput });
+    assert.equal(a.get('dirtyGuard').isDirty('apiModal'), true, 'editing #apiKeyInput must mark apiModal dirty');
+    doc.dispatch('click', { target: apiCancel });
+    assert.equal(apiModal.classList.contains('open'), true, '1st Cancel on dirty #apiModal must block close');
+    assert.equal(toastContainer.children.length, 1);
+
+    // Clicking Discard button closes #apiModal; invoking a stale callback when another modal is open must NOT close it
+    const discardBtn = toastContainer.children[0].children.find(c => c.tagName === 'BUTTON');
+    discardBtn.click();
+    assert.equal(apiModal.classList.contains('open'), false, 'Discard button must close #apiModal');
+    assert.equal(toastContainer.children.length, 0);
+  });
+
+  test('clearAll() wipes scaleRefs/scaleRefsOn/suggestPrefs/suggestCache/validation and disposes active Undo toasts', () => {
+    const { app: a, body, mkEl, toastContainer } = makeQaDomEnv({ storage: { nutrilens_lang_v1: 'en' } });
+    const STORAGE_KEYS = a.get('STORAGE_KEYS');
+    const dailyWeightInput = mkEl('input', { id: 'dailyWeightInput', value: '70' });
+    const jobsPanel = mkEl('div', { id: 'jobsPanel' });
+    const analysisResultBox = mkEl('div', { id: 'analysisResultBox', classes: ['hidden'] });
+    const refRow = mkEl('div', { id: 'refRow' });
+    body.append(dailyWeightInput, jobsPanel, analysisResultBox, refRow);
+    a.run('renderAll = () => {};');
+
+    // Populate every user store + create an active Undo toast from deleting a favorite
+    a.get('db').saveFavs([{ id: 'f1', name: 'Oatmeal', cal: 350, p: 12, c: 55, f: 8 }]);
+    a.get('db').saveScaleRefs([{ id: 'r1', name: 'Chopsticks', size: '23 cm' }]);
+    a.get('db').saveScaleRefsOn(['r1']);
+    a.get('store').set(STORAGE_KEYS.suggestPrefs, { places: ['bento'], diet: 'no peanuts' });
+    a.get('store').set(STORAGE_KEYS.suggestCache, { v: 5, date: a.get('todayStr')(), sig: 's', result: {} });
+    a.get('store').set(STORAGE_KEYS.validation, [{ id: 'v1', runs: [] }]);
+
+    // Trigger an active Undo toast via deleteFavorite
+    a.run('renderFavManage = () => {};');
+    a.get('deleteFavorite')(a.get('db').favs()[0], 'Deleted Oatmeal');
+    assert.equal(toastContainer.children.length, 1);
+    assert.equal(toastContainer.children[0].dataset.toastKind, 'action');
+
+    // clearAll must wipe every store AND remove the active Undo toast (leaving only the routine 'cleared' toast)
+    a.get('clearAll')();
+    assert.deepEqual(plain(a.get('db').scaleRefs()), []);
+    assert.deepEqual(plain(a.get('db').scaleRefsOn()), []);
+    assert.equal(a.localStorage.getItem(STORAGE_KEYS.suggestPrefs), null);
+    assert.equal(a.localStorage.getItem(STORAGE_KEYS.suggestCache), null);
+    assert.equal(a.localStorage.getItem(STORAGE_KEYS.validation), null);
+    assert.equal(toastContainer.children.length, 1, 'only routine cleared toast should remain');
+    assert.equal(toastContainer.children[0].dataset.toastKind, 'routine', 'stale Undo action toast must be disposed');
+  });
+
+  test('ACTIONS["clear-key"] requires confirmTwice before clearing saved Gemini API key', () => {
+    const { app: a, body, mkEl } = makeQaDomEnv({
+      storage: { nutrilens_lang_v1: 'en', nutrilens_apikey_v1: 'AIzaSySavedKey99999' }
+    });
+    const apiKeyInput = mkEl('input', { id: 'apiKeyInput', value: 'AIzaSySavedKey99999' });
+    const apiVerifyStatus = mkEl('div', { id: 'apiVerifyStatus' });
+    const apiStatusDot = mkEl('span', { id: 'apiStatusDot' });
+    const apiStatusText = mkEl('span', { id: 'apiStatusText' });
+    const appBanner = mkEl('div', { id: 'appBanner' });
+    const clearBtn = mkEl('button', { type: 'button', dataset: { action: 'clear-key' } });
+    const labelSpan = mkEl('span', { dataset: { i18n: 'btnClearKey' }, textContent: 'Clear key' });
+    clearBtn.append(labelSpan);
+    body.append(apiKeyInput, apiVerifyStatus, apiStatusDot, apiStatusText, appBanner, clearBtn);
+
+    // 1st click only arms confirmTwice; saved key remains untouched
+    a.get('ACTIONS')['clear-key'](clearBtn);
+    assert.equal(a.get('db').apiKey(), 'AIzaSySavedKey99999', '1st click must not delete API key');
+    assert.equal(clearBtn.classList.contains('ring-rose-500'), true, '1st click must arm confirmTwice');
+    assert.equal(labelSpan.textContent, a.get('t')('confirmClearKey'));
+
+    // 2nd click confirms and wipes API key
+    a.get('ACTIONS')['clear-key'](clearBtn);
+    assert.equal(a.get('db').apiKey(), '', '2nd click must clear API key');
+    assert.equal(clearBtn.classList.contains('ring-rose-500'), false);
+    assert.equal(labelSpan.textContent, a.get('t')('btnClearKey'));
+  });
+
+  test('#validateModal shows valPickMode toast when no modes selected, preserves runs/modes on photo upload, and removes photo cleanly', async () => {
+    const { app: a, body, mkEl, toastContainer } = makeQaDomEnv({
+      storage: { nutrilens_lang_v1: 'en', nutrilens_apikey_v1: 'AIzaSyTestKey12345' }
+    });
+    const valBody = mkEl('div', { id: 'valBody' });
+    const valLabel = mkEl('input', { id: 'valLabel', value: 'Bento' });
+    const valNote = mkEl('input', { id: 'valNote', value: 'Half rice' });
+    const valCal = mkEl('input', { id: 'valCal', value: '500' });
+    const valP = mkEl('input', { id: 'valP', value: '30' });
+    const valC = mkEl('input', { id: 'valC', value: '60' });
+    const valF = mkEl('input', { id: 'valF', value: '15' });
+    const valStd = mkEl('input', { id: 'valStd', type: 'checkbox', checked: false });
+    const valPre = mkEl('input', { id: 'valPre', type: 'checkbox', checked: false });
+    const valRuns = mkEl('select', { id: 'valRuns', value: '1' });
+    const valCost = mkEl('p', { id: 'valCost' });
+    body.append(valBody, valLabel, valNote, valCal, valP, valC, valF, valStd, valPre, valRuns, valCost);
+
+    // 1. Photo upload preserves runs=1, std=false, pre=false (instead of resetting to 3/true/true)
+    a.run('downscaleImage = async () => ({ data: "data:image/jpeg;base64,AAA", info: { w: 100, h: 100 } });');
+    const photoInput = mkEl('input', { type: 'file', dataset: { valPhoto: '0' } });
+    photoInput.files = [{ name: 'meal.jpg' }];
+    await a.get('onValidationPhoto')(photoInput);
+    const valState = a.get('validation');
+    assert.equal(valState.images[0], 'data:image/jpeg;base64,AAA');
+    assert.deepEqual(plain(valState.opts), { std: false, pre: false, runs: 1 }, 'photo upload must preserve std/pre/runs');
+    assert.match(valBody.innerHTML, /data-action="val-remove-photo" data-idx="0"/, 'occupied photo slot must render remove button');
+    assert.match(valBody.innerHTML, /<option value="1" selected>/, 'rendered #valRuns must preserve runs=1');
+
+    // 2. Clicking val-run with both std & pre unchecked shows error toast instead of silent no-op
+    await a.get('runValidation')();
+    assert.equal(toastContainer.children.length, 1, 'unchecked modes must show valPickMode error toast');
+    assert.equal(toastContainer.children[0].getAttribute('role'), 'alert');
+    assert.ok(toastContainer.children[0].children.some(c => c.textContent === a.get('t')('valPickMode')));
+
+    // 3. Removing uploaded photo clears slot 0 while preserving opts and form fields
+    a.get('ACTIONS')['val-remove-photo'](mkEl('button', { dataset: { idx: '0' } }));
+    assert.equal(valState.images[0], null, 'val-remove-photo must clear slot image');
+    assert.deepEqual(plain(valState.opts), { std: false, pre: false, runs: 1 }, 'photo removal must preserve std/pre/runs');
+    assert.equal(valLabel.value, 'Bento');
+  });
+
+  test('English dashboard uses singular "Logged 1 meal today" vs plural "Logged 2 meals today"', () => {
+    const { app: a, body, mkEl } = makeQaDomEnv({ storage: { nutrilens_lang_v1: 'en' } });
+    const dashIds = ['dashboardTitle', 'totalCalDisplay', 'goalCalDisplay', 'mealCountDisplay', 'suggestBtn',
+      'remainCalDisplay', 'calorieStatusBadge', 'remainCalLabel', 'calBar', 'plateStrip'];
+    const els = Object.fromEntries(dashIds.map(id => [id, mkEl('div', { id })]));
+    body.append(...Object.values(els));
+    for (const m of a.get('MACROS')) {
+      for (const prefix of ['total', 'goal', 'pct', 'over', 'bar', 'prog']) body.append(mkEl('div', { id: prefix + m.id }));
+    }
+    a.run('renderPlates = () => {};');
+    const today = a.get('todayStr')();
+    const meal = i => ({ id: 'm' + i, cal: 400, p: 30, c: 40, f: 12, time: '12:00', name: 'Meal ' + i });
+
+    a.get('renderDashboard')([meal(1)], { cal: 2000, p: 120, c: 200, f: 60 }, today);
+    assert.equal(els.mealCountDisplay.textContent, 'Logged 1 meal today');
+
+    a.get('renderDashboard')([meal(1), meal(2)], { cal: 2000, p: 120, c: 200, f: 60 }, today);
+    assert.equal(els.mealCountDisplay.textContent, 'Logged 2 meals today');
+
+    a.get('renderDashboard')([], { cal: 2000, p: 120, c: 200, f: 60 }, today);
+    assert.equal(els.mealCountDisplay.textContent, 'Logged 0 meals today');
+  });
+});
+
+

@@ -844,6 +844,7 @@ function importJSON(file, onDone = null) {
       if (pendingGoals) db.resetGoals(pendingGoals, db.firstRecordedDate());
       if (Array.isArray(d.photos)) photoHooks.importList(d.photos);     // backups since 2026-11-18 carry the meal photos
       store.setStr(STORAGE_KEYS.lastBackup, todayStr());           // what is stored now is also in that file
+      clearToasts({ keepAction: false });
       modal.close(); toast(t('importOk')); renderAll(); onDone?.();
     } catch { toast(t('importBad'), 'error'); }
   };

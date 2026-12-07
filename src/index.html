@@ -209,7 +209,7 @@
             <circle cx="18" cy="18" r="2.2" fill="#3F6E5E"/>
           </svg>
         </div>
-        <h1 class="sr-only min-[440px]:not-sr-only min-[440px]:truncate font-bold text-lg sm:text-xl leading-tight text-balance">
+        <h1 class="sr-only sm:not-sr-only sm:truncate font-bold text-lg sm:text-xl leading-tight text-balance">
           <span translate="no">NutriLens AI</span> <span data-i18n="appTitleSub"></span>
         </h1>
       </div>
@@ -583,16 +583,16 @@
           <h2 id="weightTitle" class="font-bold text-xl leading-snug text-balance" data-i18n="weightSecTitle"></h2>
           <p id="weightSecDesc" class="text-sm text-slate-500 mt-0.5 text-balance" data-i18n="weightSecDesc"></p>
         </div>
-        <form id="weightForm" class="flex items-center gap-2" novalidate>
-          <label for="dailyWeightInput" class="text-sm"><span id="weightDateLabel" class="font-bold"></span></label>
+        <form id="weightForm" class="flex flex-wrap items-center gap-2" novalidate>
+          <label for="dailyWeightInput" class="text-sm shrink-0"><span id="weightDateLabel" class="font-bold inline-block whitespace-nowrap"></span></label>
           <button
             type="button"
             id="weightDeleteBtn"
             data-action="delete-weight"
-            class="hidden icon-btn text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+            class="hidden icon-btn shrink-0 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
             data-i18n-title="weightDelete"
             data-i18n-aria-label="weightDelete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
-          <div class="relative flex items-center">
+          <div class="relative flex items-center shrink-0">
             <input
               type="text"
               inputmode="decimal"
@@ -602,7 +602,7 @@
               class="field w-24 pr-8 font-bold mono text-base sm:text-sm" />
             <span class="absolute right-2.5 text-xs text-slate-400 mono">kg</span>
           </div>
-          <button type="submit" class="btn btn-primary">
+          <button type="submit" class="btn btn-primary shrink-0 whitespace-nowrap">
             <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
             <span data-i18n="btnLogWeight"></span>
           </button>
@@ -740,12 +740,12 @@
         </div>
       </details>
 
-      <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
+      <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
         <input
           type="checkbox"
           id="syncWeightOnSaveGoal"
           checked
-          class="accent-emerald-600 w-4 h-4" /><span data-i18n="syncWeightCheck"></span>
+          class="accent-emerald-600 w-4 h-4 shrink-0" /><span data-i18n="syncWeightCheck"></span>
       </label>
       <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="goalFromToday"></p>
 
@@ -795,7 +795,7 @@
         data-i18n-aria-label="dataModalTitle">
         <button
           type="button"
-          class="tab-btn min-h-[36px] flex-1 text-center px-2.5 py-2 whitespace-nowrap"
+          class="tab-btn min-h-[36px] flex-auto text-center px-2.5 py-2 text-xs sm:text-sm whitespace-nowrap"
           role="tab"
           id="dataTab-favs"
           aria-controls="dataPanel-favs"
@@ -806,7 +806,7 @@
           data-i18n="dataTabFavs"></button>
         <button
           type="button"
-          class="tab-btn min-h-[36px] flex-1 text-center px-2.5 py-2 whitespace-nowrap"
+          class="tab-btn min-h-[36px] flex-auto text-center px-2.5 py-2 text-xs sm:text-sm whitespace-nowrap"
           role="tab"
           id="dataTab-backup"
           aria-controls="dataPanel-backup"
@@ -817,7 +817,7 @@
           data-i18n="dataTabBackup"></button>
         <button
           type="button"
-          class="tab-btn min-h-[36px] flex-1 text-center px-2.5 py-2 whitespace-nowrap"
+          class="tab-btn min-h-[36px] flex-auto text-center px-2.5 py-2 text-xs sm:text-sm whitespace-nowrap"
           role="tab"
           id="dataTab-advanced"
           aria-controls="dataPanel-advanced"
@@ -844,7 +844,8 @@
           <form
             id="favForm"
             class="hidden space-y-2.5 text-sm bg-white dark:bg-night-card p-3
-                   rounded-xl border border-emerald-200 dark:border-emerald-800/60">
+                   rounded-xl border border-emerald-200 dark:border-emerald-800/60"
+            novalidate>
             <div class="flex flex-col gap-1">
               <label for="newFavName" class="text-xs font-bold text-slate-600 dark:text-slate-300" data-i18n="favNamePh"></label>
               <input
@@ -855,6 +856,7 @@
                 data-i18n-placeholder="favNamePh"
                 class="field w-full py-1.5" />
             </div>
+            <p id="favError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300" role="alert"></p>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div class="flex flex-col gap-1">
                 <label for="newFavCal" class="text-xs text-slate-600 dark:text-slate-300" data-i18n="favCalTitle"></label>
@@ -903,7 +905,7 @@
               <button type="submit" class="btn btn-primary px-4 py-1.5" data-i18n="btnSave"></button>
             </div>
           </form>
-          <div id="favManageList" class="space-y-1.5"></div>
+          <div id="favManageList" class="divide-y divide-slate-200/70 dark:divide-night-border"></div>
         </div>
 
         <!-- Scale references: measured once, ticked under the photos (js: renderRefManage) -->
@@ -913,7 +915,7 @@
             <span data-i18n="refTitle"></span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="refHint"></p>
-          <div id="refList" class="space-y-1.5"></div>
+          <div id="refList" class="divide-y divide-slate-200/70 dark:divide-night-border"></div>
           <form id="refForm" class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_1fr_auto] gap-1.5 text-sm" novalidate>
             <input
               type="text"
@@ -1029,7 +1031,7 @@
 
   <!-- API settings modal -->
   <div id="apiModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
-    <div class="modal-panel max-w-md">
+    <div class="modal-panel max-w-md !pb-0">
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-night-border pb-3">
         <h3 id="apiModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
           <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-key"/></svg>
@@ -1110,10 +1112,11 @@
           <button
             type="button"
             data-action="clear-key"
-            class="text-rose-600 dark:text-rose-300 hover:underline min-h-[36px] inline-flex items-center px-1
+            class="text-rose-600 dark:text-rose-300 hover:underline min-h-[36px] inline-flex items-center px-1.5
                    rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                   dark:focus-visible:ring-emerald-400"
-            data-i18n="btnClearKey"></button>
+                   dark:focus-visible:ring-emerald-400">
+            <span data-i18n="btnClearKey"></span>
+          </button>
         </div>
       </div>
 
@@ -1153,7 +1156,10 @@
         <p class="text-xs text-slate-400 text-pretty" data-i18n="modePreciseHint"></p>
       </details>
 
-      <div class="flex justify-end gap-2 pt-2">
+      <div
+        class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]
+               bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200
+               dark:border-night-border flex justify-end gap-2">
         <button
           type="button"
           data-action="close-modal"
@@ -1251,10 +1257,15 @@
         data-i18n-placeholder="suggestNotePh"
         data-i18n-aria-label="suggestNotePh"
         class="field w-full rounded-xl px-3.5 py-2.5 text-base sm:text-sm" />
-      <details class="text-sm">
+      <details class="group text-sm">
         <summary class="cursor-pointer min-h-[36px] flex items-center justify-between gap-2">
-          <span class="font-bold" data-i18n="dietPrefsLabel"></span>
-          <span id="dietPrefsSummary" class="text-xs text-slate-500 dark:text-slate-400 truncate"></span>
+          <span class="font-bold shrink-0" data-i18n="dietPrefsLabel"></span>
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span id="dietPrefsSummary" class="text-xs text-slate-500 dark:text-slate-400 truncate"></span>
+            <svg
+              class="icon chev shrink-0 text-slate-400 transition-transform group-open:rotate-180"
+              aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          </span>
         </summary>
         <textarea
           id="dietPrefs"
@@ -1282,8 +1293,8 @@
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
         </button>
       </div>
-      <label id="shareGoalsRow" class="flex items-center gap-2 text-sm">
-        <input type="checkbox" id="shareGoals" class="accent-emerald-600 w-4 h-4" checked />
+      <label id="shareGoalsRow" class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+        <input type="checkbox" id="shareGoals" class="accent-emerald-600 w-4 h-4 shrink-0" checked />
         <span data-i18n="shareShowGoals"></span>
       </label>
       <div class="rounded-xl border border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel overflow-hidden">
@@ -1370,12 +1381,12 @@
       </div>
       <!-- Apply-to scope: only shown when a linked favorite or identical records exist -->
       <div id="editScopeWrap" class="hidden panel p-3 space-y-2 text-sm">
-        <label id="scopeFavRow" class="hidden flex items-start gap-2 cursor-pointer">
-          <input type="checkbox" id="scopeFav" class="mt-1 accent-emerald-600 w-4 h-4" />
+        <label id="scopeFavRow" class="hidden flex items-start gap-2 min-h-[36px] py-1 cursor-pointer">
+          <input type="checkbox" id="scopeFav" class="mt-1 accent-emerald-600 w-4 h-4 shrink-0" />
           <span id="scopeFavText"></span>
         </label>
-        <label id="scopeTwinsRow" class="hidden flex items-start gap-2 cursor-pointer">
-          <input type="checkbox" id="scopeTwins" class="mt-1 accent-emerald-600 w-4 h-4" />
+        <label id="scopeTwinsRow" class="hidden flex items-start gap-2 min-h-[36px] py-1 cursor-pointer">
+          <input type="checkbox" id="scopeTwins" class="mt-1 accent-emerald-600 w-4 h-4 shrink-0" />
           <span id="scopeTwinsText"></span>
         </label>
       </div>

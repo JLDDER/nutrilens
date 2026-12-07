@@ -6,7 +6,7 @@ Each user on the GitHub Pages build brings their own Gemini API key (stored only
 ## Project layout
 
 NutriLens uses a **zero-bundler single-file inline architecture**: `scripts.json` is the single source of truth for the
-16 ordered ES scripts loaded by `index.html` during development and inlined verbatim into `dist/index.html` by `build.mjs`.
+16 ordered classic scripts loaded by `index.html` during development and inlined verbatim into `dist/index.html` by `build.mjs`.
 Non-photos modules never reference `photos.*` or `photoStore.*` directly; they communicate exclusively through the
 `photoHooks` / `registerPhotoHooks(...)` lifecycle bridge defined in `js/config.js`.
 
@@ -32,9 +32,9 @@ Non-photos modules never reference `photos.*` or `photoStore.*` directly; they c
 | 5 | `js/storage.js` | `localStorage` wrapper, Claude cloud sync, sanitizers, `db` repository, `keyTierCache`, ordered data migrations (`nutrilens_schema_version` = 3), demo seeding, and JSON/CSV backup I/O |
 | 6 | `js/domain.js` | Pure nutrition math (BMR/TDEE/macros, `goalsOn`, `sumNutrients`, `movingAverage`, `mealTargets`, `dayStatus`) |
 | 7 | `js/precise.js` | Prompt builders (Standard v7, Precise **v14**, Suggestions v5), JSON schemas, `FOOD_TABLE` matching, and decomposed `combinePrecise` helpers (`resolveItemWeight`, `resolveFoodAndMethod`, `resolveOilAndCoating`, `applyConventionsAndLedger`) |
-| 8 | `js/ai.js` | Gemini & Claude clients, Paid/Free tier auto-detection (`probePaidTier`, `pickLatestFreeFlash`, `resolveAnalysisRoute`), thinking-level fallback, Google Search quota backoff, and 3-stage analysis / suggestion pipelines |
+| 8 | `js/ai.js` | Gemini & Claude clients, Paid/Free tier auto-detection (`probePaidTier`, `pickLatestFreeFlash`, `resolveAnalysisRoute`), thinking-level fallback, Google Search quota backoff, image compression (`downscaleImage`), and 3-stage analysis / suggestion pipelines |
 | 9 | `js/chart.js` | Zero-dependency inline SVG weight trend chart (Fritsch-Carlson monotone cubic spline, 7-day moving average, CSS-variable light/dark theming, mouse/touch/keyboard crosshair & tooltip) |
-| 10 | `js/ui.js` | Shared `state`, accessible swipe-to-dismiss toasts (touch & mouse drag, timer pause, preserved Undo action), focus-trapping `modal`, `confirmTwice`, and image compression (`downscaleImage`) |
+| 10 | `js/ui.js` | Shared `state`, accessible swipe-to-dismiss toasts (touch & mouse drag, timer pause, preserved Undo action), focus-trapping `dialogA11y` / `modal`, `dirtyGuard`, and `confirmTwice` |
 | 11 | `js/views.js` | View renderers: dashboard calorie & macro bars, celadon plate rims, meal timeline, favorites bar, scale reference chips, history table, reminder banners, and job queue cards |
 | 12 | `js/onboarding.js` | First-run 3-step onboarding flow and illustrated API key setup guide |
 | 13 | `js/validation.js` | Multi-mode accuracy validation (`資料管理 → 準確度驗證`) and CSV export |
@@ -91,8 +91,9 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
   衛福部 TFND, 日本食品標準成分表 八訂, and USDA) when food and method match, otherwise from the model;
   oil is added from measured absorption rates only when the value excludes it; weights take the outlier-filtered median
   of the main estimate and two Flash-Lite re-estimates (Stage 2 is skipped when there are no photos or every item already
-  comes from a visible nutrition label). A printed package total (`packageKcal`) rescales only that package's items
-  (`inPackage`) within a 0.5–1.8 factor guard, while keeping `FOOD_TABLE` and verified label rows locked.
+  comes from a visible nutrition label). A printed package total (`packageKcal`) rescales that package's non-table items
+  (`inPackage` with `model` / `label` / `published` / `convention` sources) within a 0.5–1.8 factor guard, keeping
+  `FOOD_TABLE` rows locked and leaving all-label packages untouched when they already agree within ±5%.
 - **Fat ledger (precise v14, `js/fat.js`, spec 《NutriLens_脂肪帳本規格》 v9.2)** — every gram of fat is filed as food (A),
   topping (B), cooking oil (C) or soup / sauce (D) and displayed beneath the total with a plausible fat range.
   Cooking oil uses measured uptake per 100 g AS SERVED from 日本食品標準成分表 八訂 表 13 (C column) / 表 14 (`OIL_STATS`).
@@ -129,9 +130,9 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
 
 `js/chart.js` renders a **zero-dependency inline SVG weight trend chart** (no Chart.js or external CDN required):
 - Smooth **Fritsch-Carlson monotone cubic Hermite spline** (prevents overshoot and keeps consecutive equal weights flat)
-  paired with a **7-day moving average** curve computed on the full history before range slicing (`7 / 14 / 30 / All`).
+  paired with a **7-day moving average** curve computed on the full history before range slicing (`7 / 14 / All`).
 - Graceful handling of empty, single-point, and constant-weight degenerate series (symmetric `±0.5 kg` Y-axis bounds).
-- Automatic light/dark celadon theming via CSS custom properties (`--wc-*`), plus interactive mouse, touch, and keyboard
+- Automatic light/dark celadon theming via CSS custom properties (`--chart-*`), plus interactive mouse, touch, and keyboard
   (`ArrowLeft` / `ArrowRight`) crosshair & tooltip inspection.
 
 ## Swipe-to-dismiss toasts

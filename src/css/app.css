@@ -122,16 +122,23 @@ html.dark select.field option {
   background-color: #212D28;
   color: #E1E8E3;
 }
+:where(button, a, summary, [role="tab"], [role="menuitem"]):focus-visible {
+  outline: 2px solid #2E5245;
+  outline-offset: 2px;
+}
+:where(html.dark) :where(button, a, summary, [role="tab"], [role="menuitem"]):focus-visible {
+  outline-color: #7AA896;
+}
 .select-themed:focus-visible,
 details > summary:focus-visible {
-  outline: 2px solid #3F6E5E;
+  outline: 2px solid #2E5245;
   outline-offset: 2px;
   border-radius: 8px;
 }
 html.dark .slider:focus-visible,
 html.dark .select-themed:focus-visible,
 html.dark details > summary:focus-visible {
-  outline-color: #76AE98;
+  outline-color: #7AA896;
 }
 
 /* Icons from the inline SVG sprite (<use href="#i-…">) */

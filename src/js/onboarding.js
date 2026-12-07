@@ -34,8 +34,10 @@ const onboarding = {
   status: () => onboarding.load().status,
   save(patch) { store.set(STORAGE_KEYS.onboarding, { ...onboarding.load(), ...patch }); },
   /** In-memory form state for the current visit. */
-  form: { keyStatus: null, gender: null, age: '', height: '', weight: '', activity: 1.375, goal: 'lose' }
+  form: { keyStatus: null, gender: null, age: '', height: '', weight: '', activity: 1.375, goal: 'lose' },
+  replay: false
 };
+const onboardingOpen = () => !!$('#onboarding') && !$('#onboarding').classList.contains('hidden');
 
 /** Maps key-verification errors to a sentence with a next step. */
 function keyErrorMessage(err) {
@@ -45,16 +47,24 @@ function keyErrorMessage(err) {
   return String(err.message || err);
 }
 
-function openOnboarding(step = 'welcome') {
+function openOnboarding(step = 'welcome', { replay = false } = {}) {
+  clearToasts();
   const el = $('#onboarding');
   const trigger = document.activeElement;
-  if (el.classList.contains('hidden')) scrollLock.lock();
+  const wasClosed = el.classList.contains('hidden');
+  if (wasClosed) {
+    onboarding.replay = Boolean(replay || onboarding.status() === 'done');
+    scrollLock.lock();
+  } else if (replay) {
+    onboarding.replay = true;
+  }
   el.classList.remove('hidden');
   showOnboardingStep(step);
   dialogA11y.activate(el, { initialFocus: $('#obBody [data-ob-focus]'), trigger });
 }
 function closeOnboarding() {
   const el = $('#onboarding');
+  onboarding.replay = false;
   if (!el.classList.contains('hidden')) scrollLock.unlock();
   el.classList.add('hidden');
   dialogA11y.deactivate(el);
@@ -135,7 +145,8 @@ const OB_STEP_VIEWS = {
       <label for="obKey" class="text-xs font-bold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
       <div class="flex gap-2">
         <div class="relative flex-1 flex items-center">
-          <input type="password" id="obKey" autocomplete="off" spellcheck="false" value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
+          <input type="password" id="obKey" autocomplete="off" spellcheck="false" placeholder="AIza..."
+            value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
           <button type="button" data-action="toggle-password" data-target="obKey" aria-pressed="false"
             aria-label="${esc(t('showKey'))}" title="${esc(t('showKey'))}"
             class="absolute right-1 w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500
@@ -190,7 +201,7 @@ const OB_STEP_VIEWS = {
     </div>
     <div class="space-y-1.5">
       <div class="text-xs font-bold">${t('obGoal')}</div>
-      <div class="grid grid-cols-3 gap-2">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         ${GOAL_PRESETS.map(g => choiceCard('obGoal', g.key, f.goal === g.key, t(g.label), t(g.desc))).join('')}
       </div>
     </div>
@@ -210,8 +221,8 @@ const OB_STEP_VIEWS = {
       </div>`).join('')}</div>
     <p class="panel p-3 text-xs text-slate-600 dark:text-slate-300 text-pretty">${t('obNoteTip')}</p>
     ${hasDemoData() ? `
-      <label class="flex items-center gap-2 text-sm cursor-pointer select-none">
-        <input type="checkbox" id="obClearDemo" checked class="accent-emerald-600" />
+      <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+        <input type="checkbox" id="obClearDemo" checked class="accent-emerald-600 w-4 h-4 shrink-0" />
         ${t('obClearDemo')}
       </label>` : ''}
     <div class="space-y-2">
@@ -319,6 +330,7 @@ function onboardingBack() {
 
 /* Key guide sheet (reachable from the onboarding key step and the API settings modal) */
 function openKeyGuide() {
+  clearToasts();
   const shots = GUIDE_IMAGE_FILES;
   $('#guideSteps').innerHTML = KEY_GUIDE_STEPS.map((s, i) => `
     <li class="flex gap-3"><span

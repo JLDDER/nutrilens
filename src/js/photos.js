@@ -333,6 +333,21 @@ function setPhotoZoom(zoomed) {
     if (btn.dataset) { btn.dataset.i18nAriaLabel = key; btn.dataset.i18nTitle = key; }
     btn.querySelector?.('use')?.setAttribute?.('href', on ? '#i-zoom-out' : '#i-zoom-in');
   }
+  const scroller = $('#photoScroller');
+  if (scroller) {
+    const center = () => {
+      if (on) {
+        const dx = (scroller.scrollWidth || 0) - (scroller.clientWidth || 0);
+        const dy = (scroller.scrollHeight || 0) - (scroller.clientHeight || 0);
+        scroller.scrollLeft = Math.max(0, Math.round(dx / 2));
+        scroller.scrollTop = Math.max(0, Math.round(dy / 2));
+      } else {
+        scroller.scrollTo?.(0, 0);
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(center);
+    else center();
+  }
 }
 
 async function openPhotoViewer(mealId) {
@@ -619,7 +634,13 @@ async function buildShareImage() {
     preview.classList.toggle('max-h-[55vh]', share.kind === 'meal'); preview.classList.toggle('w-auto', share.kind === 'meal');
     preview.classList.toggle('mx-auto', share.kind === 'meal'); preview.classList.toggle('w-full', share.kind !== 'meal');
     // Most desktop browsers cannot share files; the Claude artifact frame blocks Web Share even where the phone could.
-    $('[data-action="share-send"]').classList.toggle('hidden', IS_CLAUDE || !canShareFiles(shareFile()));
+    const hideSend = IS_CLAUDE || !canShareFiles(shareFile());
+    $('[data-action="share-send"]').classList.toggle('hidden', hideSend);
+    const saveBtn = $('[data-action="share-save"]');
+    if (saveBtn) {
+      saveBtn.classList.toggle('btn-primary', hideSend);
+      saveBtn.classList.toggle('btn-soft', !hideSend);
+    }
     shareButtons().forEach(b => { b.disabled = false; });
   } catch (err) {
     console.warn('[NutriLens] share image failed', err); toast(t('shareFailed'), 'error');
