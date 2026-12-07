@@ -54,7 +54,7 @@ describe('3. food groups and the no-oil fat bounds', () => {
     const b = fn('groupFatBounds');
     assert.deepEqual(plain(b('starch', '白飯')), [0.1, 2.3]);
     assert.equal(plain(b('veg', '燙青菜'))[1], 0.5);
-    assert.equal(plain(b('meat', '雞胸'))[1], 9.1);
+    assert.equal(plain(b('meat', '雞胸'))[1], 8.4);   // R179 帶皮雞胸 moved to meat_fat; ceiling is now R204 牛肚（水煮） 8.4
     assert.equal(plain(b('meat', '五花肉'))[1], 44.2);
   });
   test('filled starch foods keep the bounds of measured filled products, so a pan-fried 生煎包 still gets its oil', () => {
@@ -162,4 +162,138 @@ describe('10. rowOil.keep and packaged toppings', () => {
     near(drink.cal, beforeDrink.cal, 0.01, 'non-package drink must remain unchanged');
   });
 });
+
+describe('11. Wave C — FOOD_TABLE metadata fixes, Taiwanese foods & findFoodFor', () => {
+  const find = (k, n) => fn('findFoodFor')(k, n)?.key ?? null;
+  const byKey = k => fn('findFood')(k);
+
+  test('all 7 FOOD_TABLE metadata invariants hold (p+c+f <= 100, groups, prefried, rowMethod, pairKey, groupedFoodKeys)', () => {
+    const table = fn('FOOD_TABLE');
+    const canonical = new Set(['starch', 'meat_lean', 'meat_fat', 'seafood', 'egg', 'soy', 'dairy', 'veg', 'fruit', 'mixed', 'topping', 'drink', 'nut']);
+    for (const r of table) {
+      assert.ok(r.p + r.c + r.f <= 100 + 1e-9, `${r.id} ${r.key} p+c+f=${r.p + r.c + r.f}`);
+      assert.ok(canonical.has(r.group), `${r.id} ${r.key} unexpected group ${r.group}`);
+      if (r.pairKey) assert.ok(byKey(r.pairKey), `${r.id} ${r.key} broken pairKey ${r.pairKey}`);
+    }
+    // 1. Unsweetened yogurt does NOT resolve to R101 sweetened yogurt (c: 11.3)
+    const unsweet = fn('findFoodFor')('', '無糖優格');
+    assert.equal(unsweet?.key, '優格（原味，無糖）');
+    assert.ok(unsweet.c < 6, `expected c < 6, got ${unsweet.c}`);
+    assert.equal(fn('findFoodFor')('', '無糖全脂優格')?.key, '優格（原味，無糖）');
+    assert.equal(fn('findFoodFor')('', '希臘優格')?.key, '希臘優格（無糖）');
+    assert.equal(byKey('優格（全脂，原味）').aliases.includes('無糖優格'), false);
+    // 2. R031 天婦羅（甜不辣） is not prefried, while 蝦（天婦羅） remains deepfry
+    assert.equal(byKey('天婦羅（甜不辣）').prefried, false);
+    assert.equal(byKey('天婦羅（甜不辣）').rowMethod, 'none');
+    assert.equal(byKey('蝦（天婦羅）').rowMethod, 'deepfry');
+    assert.equal(byKey('蝦（天婦羅）').pairKey, '蝦（水煮）');
+    // 3. R304 香油（白芝麻油） sum <= 100
+    const oil = byKey('香油（白芝麻油）');
+    assert.deepEqual([oil.p, oil.c, oil.f], [0, 0, 100]);
+    // 4. Re-grouped rows
+    for (const [k, g] of [
+      ['雞胸（帶皮，烤／煎）', 'meat_fat'], ['烤雞（去骨）', 'meat_fat'], ['烤雞翅', 'meat_fat'], ['貢丸', 'meat_fat'],
+      ['豬肚（水煮）', 'meat_lean'], ['牛肚（水煮）', 'meat_lean'], ['豆皮壽司', 'starch'],
+      ['雞蛋豆腐', 'soy'], ['麵腸', 'soy'], ['珍珠奶茶（全糖）', 'drink'], ['珍珠奶茶（半糖）', 'drink'],
+      ['珍珠奶茶（微糖）', 'drink'], ['烏龍奶茶（全糖）', 'drink'], ['烏龍奶茶（半糖）', 'drink'],
+      ['烏龍奶茶（微糖）', 'drink'], ['鮮奶茶（無糖）', 'drink'], ['奶茶（三合一，已沖泡）', 'drink']
+    ]) assert.equal(byKey(k).group, g, `${k} group`);
+    // 5. No spurious prefried on drinks, desserts, braised meats, pizza
+    for (const k of ['豆漿（含糖）', '米漿', '冰淇淋（香草）', '鹹豆漿（含油條）', '滷豬腳', '披薩（夏威夷）', '鳳梨酥', '貢丸']) {
+      assert.equal(byKey(k).prefried, false, `${k} prefried`);
+    }
+    for (const k of ['油條', '甜甜圈', '洋芋片', '油豆腐', '炸豆皮', '麵筋（油炸）', '烤雞（去骨）', '烤雞翅', '肉鬆（肉酥）']) {
+      assert.equal(byKey(k).prefried, true, `${k} prefried`);
+    }
+    // 6. Non-stirfried prepared rows have rowMethod: 'none'
+    for (const k of ['泡麵（整碗含湯）', '雞肉咖哩（醬料部分）', '豬肉咖哩（醬料部分）', '涼拌豆芽（韓式）']) {
+      assert.equal(byKey(k).rowMethod, 'none', `${k} rowMethod`);
+      assert.equal(byKey(k).asCooked, true, `${k} asCooked`);
+    }
+    // 7. groupedFoodKeys covers 100% of rows with 0 duplicates and 0 fallback 'other'
+    const catalog = fn('groupedFoodKeys')();
+    assert.ok(!catalog.includes('其他 (other)'), 'all canonical rows belong to the 8 buckets');
+    const listed = catalog.split('\n').flatMap(l => l.split(': ')[1].split('、'));
+    assert.equal(listed.length, table.length);
+    assert.equal(new Set(listed).size, table.length);
+    // Forward-compat extra groups in FOOD_KEY_GROUPS buckets 7 & 8
+    const extra = fn('groupedFoodKeys')([
+      { key: '測試湯', group: 'soup' }, { key: '測試醬', group: 'sauce' }, { key: '測試油', group: 'oil' }
+    ]);
+    assert.ok(!extra.includes('其他 (other)'));
+  });
+
+  test('new Taiwanese everyday foods and high-frequency natural aliases resolve cleanly', () => {
+    const cases = [
+      ['原味蛋餅', '原味蛋餅'], ['蛋餅', '原味蛋餅'], ['凍豆腐', '凍豆腐'], ['貢丸', '貢丸'],
+      ['紫米飯', '紫米飯'], ['蒸地瓜', '地瓜（蒸）'], ['燕麥粥', '燕麥片（煮）'],
+      ['米粉', '米粉（煮）'], ['麵線', '麵線（煮）'], ['鮭魚', '大西洋鮭魚（烤／煎）'],
+      ['煎鮭魚', '大西洋鮭魚（烤／煎）'], ['烤鮭魚', '大西洋鮭魚（烤／煎）'],
+      ['虱目魚', '虱目魚肚（煎／烤）'], ['乾煎虱目魚肚', '虱目魚肚（煎／烤）'],
+      ['吳郭魚', '吳郭魚（蒸／烤）'], ['台灣鯛', '吳郭魚（蒸／烤）'], ['鯛魚片', '吳郭魚（蒸／烤）'],
+      ['番薯葉', '地瓜葉（燙）'], ['燙地瓜葉', '地瓜葉（燙）'], ['玉米筍', '玉米筍（燙）'],
+      ['小黃瓜', '小黃瓜（生）'], ['小番茄', '小番茄'], ['泡菜', '韓式泡菜'],
+      ['無糖黑豆漿', '黑豆漿（無糖）'], ['無糖燕麥奶', '燕麥奶（無糖）'], ['乳清蛋白', '乳清蛋白粉（原味）'],
+      ['舒肥雞胸', '雞胸（去皮，水煮）'], ['水餃', '水餃（高麗菜，熟）'], ['毛豆', '毛豆（煮）'],
+      ['義大利麵', '義大利麵（煮）'], ['鱈魚', '真鱈（烤）'], ['清蒸鱈魚', '真鱈（烤）'],
+      ['米血糕', '豬血糕'], ['溏心蛋', '溫泉蛋'], ['海帶', '海帶（滷）'], ['滷海帶', '海帶（滷）'],
+      ['海帶結', '海帶（滷）'], ['海帶芽', '海帶芽（燙）'],
+      ['滷豆皮', '豆腐皮'], ['濕豆皮', '豆腐皮'], ['生豆皮', '豆腐皮'], ['滷豆包', '豆腐皮'], ['濕豆包', '豆腐皮']
+    ];
+    for (const [name, expected] of cases) assert.equal(find('', name), expected, name);
+    // Non-fried 濕豆包 / 滷豆包 keep 豆腐皮 end-to-end inside combinePrecise (not overridden to 炸豆皮)
+    const wet = one({ name: '濕豆包', method: 'plain', foodType: 'other' });
+    assert.equal(wet.src.key, '豆腐皮');
+    // 原味蛋餅 is panfry asCooked so combinePrecise does not double-add panfry oil
+    const crepe = one({ name: '原味蛋餅', method: 'panfry', foodType: 'starch' });
+    assert.equal(crepe.src.key, '原味蛋餅');
+    assert.equal(crepe.src.oilG, 0);
+  });
+
+  test('stripTrailingCount, drink sweetness, cooking prefixes, veg fallback and negative guards', () => {
+    const strip = fn('stripTrailingCount');
+    assert.equal(strip('無糖豆漿 375ml'), '無糖豆漿');
+    assert.equal(strip('煎鮭魚 150g'), '煎鮭魚');
+    assert.equal(strip('無糖黑豆漿 1 瓶'), '無糖黑豆漿');
+    assert.equal(strip('烤白吐司 兩片（少油）'), '烤白吐司');
+    assert.equal(strip('無糖拿鐵 大杯（去冰）'), '無糖拿鐵');
+    assert.equal(strip('白飯（半碗）'), '白飯');
+    assert.equal(strip('雞胸（去皮，水煮）'), '雞胸（去皮，水煮）');
+    assert.equal(strip('紅茶（無糖）'), '紅茶（無糖）');
+    assert.equal(strip('地瓜（烤，去皮）'), '地瓜（烤，去皮）');
+
+    // Drink sweetness & stacked suffixes
+    assert.equal(find('', '無糖拿鐵大杯'), '拿鐵（無糖）');
+    assert.equal(find('', '無糖拿鐵 大杯（去冰）'), '拿鐵（無糖）');
+    assert.equal(find('', '無糖拿鐵（熱飲）'), '拿鐵（無糖）');
+    assert.equal(find('', '半糖珍珠奶茶（微冰）'), '珍珠奶茶（半糖）');
+    assert.equal(find('', '微糖珍奶 700ml'), '珍珠奶茶（微糖）');
+    assert.equal(find('', '無糖鮮奶茶（熱）'), '鮮奶茶（無糖）');
+    assert.equal(find('', '半糖烏龍奶茶中杯'), '烏龍奶茶（半糖）');
+    assert.equal(find('', '無糖紅茶（去冰）'), '紅茶（無糖）');
+    assert.equal(find('', '無糖綠茶 500mL'), '綠茶（無糖）');
+
+    // Cooking prefixes & plain-veg stir-fry fallback
+    assert.equal(find('', '炒空心菜'), '空心菜（燙）');
+    assert.equal(find('', '蒜炒地瓜葉'), '地瓜葉（燙）');
+    assert.equal(find('', '清炒玉米筍'), '玉米筍（燙）');
+    assert.equal(find('', '炒高麗菜'), '高麗菜（炒）');
+    assert.equal(find('', '清蒸蛤蜊'), '蛤蜊（蒸）');
+    assert.equal(find('', '碳烤秋刀魚'), '秋刀魚（烤）');
+    assert.equal(find('', '氣炸地瓜'), '地瓜（烤，去皮）');
+    assert.equal(find('', '香煎鯖魚'), '鯖魚（烤／煎）');
+    assert.equal(find('', '酥炸茄子'), '茄子（炸，裹粉）');
+    assert.equal(find('', '舒肥雞里肌'), '雞里肌（水煮）');
+    // Stir-fried empty-water-spinach via plain-veg fallback gets stir-fry oil added by combinePrecise
+    const stirVeg = one({ name: '炒空心菜', method: 'stirfry', foodType: 'veg' });
+    assert.equal(stirVeg.src.key, '空心菜（燙）');
+    assert.ok(stirVeg.src.oilG > 3, `expected stirfry oil on plain veg fallback, got ${stirVeg.src.oilG}`);
+
+    // CRITICAL NEGATIVE GUARDS: composite dishes must NOT match raw/single ingredients
+    for (const neg of ['香雞蛋吐司', '滷雞腿', '烤鴨飯', '煎餃', '炸雞排', '咖哩雞飯', '滷排骨', '炒米粉', '炒烏龍麵', '烤雞腿']) {
+      assert.equal(find('', neg), null, `negative guard failed for ${neg}`);
+    }
+  });
+});
+
 

@@ -238,7 +238,7 @@ describe('ledger and range', () => {
     assert.equal(a.src.cut, '五花'); near(a.f, 42.0, 0.1);
   });
   test('the plausibility check flags and widens, never moves the centre', () => {
-    const a = one({ name: '燙地瓜葉', foodType: 'veg', fatPer100g: 25 });
+    const a = one({ name: '燙A菜', foodType: 'veg', fatPer100g: 25 });
     assert.equal(a.src.uncertain, true); near(a.f, 25, 1e-9);
   });
 });

@@ -140,7 +140,7 @@ describe('Task 12: combinePrecise decomposed pure helpers', () => {
     assert.ok(oilInfo.oil.mid > 0, 'breaded deep-fried pork loin adds frying oil');
     assert.equal(oilInfo.coatCPer100, 12, 'plain FOOD_TABLE base row gets MEXT deepfry_breaded coating starch carbs');
 
-    // #29 guard: lean meat whose model fat already includes stir-fry oil (12 > meat_lean 9.1 bound) does not double-count oil
+    // #29 guard: lean meat whose model fat already includes stir-fry oil (12 > meat_lean 8.4 bound) does not double-count oil
     const rawLean = {
       name: '蒜炒雞胸', foodKey: '', method: 'stirfry', foodType: 'meat',
       proteinPer100g: 28, carbsPer100g: 0, fatPer100g: 12, oilSheen: 'light'

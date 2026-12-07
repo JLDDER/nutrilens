@@ -91,8 +91,8 @@ const FOOD_KEY_GROUPS = [
   ['海鮮水產 (seafood)', ['seafood']],
   ['蛋豆乳品 (egg/soy/dairy)', ['egg', 'soy', 'dairy']],
   ['蔬菜菇類與水果 (veg/fruit)', ['veg', 'fruit']],
-  ['外食複合熟食 (mixed)', ['mixed']],
-  ['醬料飲品與堅果 (topping/drink/nut)', ['topping', 'drink', 'nut']]
+  ['外食複合熟食 (mixed)', ['mixed', 'prepared', 'dish', 'soup']],
+  ['醬料飲品與堅果 (topping/drink/nut)', ['topping', 'drink', 'nut', 'sauce', 'oil']]
 ];
 /** Formats FOOD_TABLE keys into deterministic semantic groups covering 100% of rows with 0 duplicates. Pure. */
 function groupedFoodKeys(table = FOOD_TABLE) {
@@ -385,25 +385,75 @@ const foodNorm = k => String(k || '').trim().replace(/\s+/g, '').replace(/\(/g, 
 const FOOD_INDEX = new Map(FOOD_TABLE.flatMap(f => [f.key, ...(f.aliases || [])].map(k => [foodNorm(k), f])));
 const findFood = key => (key ? FOOD_INDEX.get(foodNorm(key)) || null : null);
 
-/** Strips trailing quantity/unit suffixes (e.g. "烤白吐司 2 片" → "烤白吐司", "黃金奇異果 1 顆" → "黃金奇異果"). */
-const stripTrailingCount = s => String(s || '')
-  .replace(/\s*[（(]\s*(?:約\s*)?(?:[\d.]+|半)\s*(?:片|顆|個|塊|份|杯|碗|條|根|支|隻|粒|段)\s*[）)]\s*$/g, '')
-  .replace(/\s*(?:[×xX]\s*[\d.]+|(?:約\s*)?[\d.]+\s*(?:片|顆|個|塊|份|杯|碗|條|根|支|隻|粒|段))\s*$/g, '')
-  .trim();
-/** Deterministic FOOD_TABLE lookup: exact foodKey first, then safe normalized name / unambiguous cooking-prefix match
- *  (e.g. "炒高麗菜" → "高麗菜（炒）", "烤白吐司 2 片" → "白吐司", "水煮雞胸肉片" → "雞胸（去皮，水煮）"). Pure. */
+const COUNT_UNIT_RE = '(?:片|顆|個|塊|份|杯|碗|條|根|支|隻|粒|段|瓶|盒|包|罐|串|大杯|中杯|小杯)';
+const MEASURE_UNIT_RE = '(?:公克|毫升|mL|ml|ML|cc|CC|kg|g)';
+const MODIFIER_TOKEN_RE = '(?:少油|去油|去冰|微冰|少冰|正常冰|半熟|去皮|半碗|熱飲|冰飲|溫熱|常溫|溫|冰|熱|大杯|中杯|小杯|微辣|小辣|中辣|大辣|不辣)';
+const TRAILING_PAREN_RE = new RegExp(
+  `\\s*[（(]\\s*(?:約\\s*)?(?:[\\d.]+\\s*(?:${MEASURE_UNIT_RE}|${COUNT_UNIT_RE})`
+  + `|[一二兩三四五半]\\s*${COUNT_UNIT_RE}`
+  + `|${MODIFIER_TOKEN_RE}(?:\\s*[,，、/／]\\s*${MODIFIER_TOKEN_RE})*)\\s*[）)]\\s*$`
+);
+const TRAILING_BARE_RE = new RegExp(
+  `\\s*(?:[×xX]\\s*[\\d.]+|(?:約\\s*)?(?:[\\d.]+\\s*(?:${MEASURE_UNIT_RE}|${COUNT_UNIT_RE})`
+  + `|[一二兩三四五半]\\s*${COUNT_UNIT_RE}|大杯|中杯|小杯))\\s*$`
+);
+const DRINK_SWEET_PREFIX_RE = /^(無糖|微糖|半糖|全糖|含糖|甜)(.+)$/;
+const COOK_PREFIX_RULES = [
+  { re: /^(?:清炒|快炒|蒜炒|炒)(.+)$/, suffixes: ['（炒）'], vegFallback: true },
+  { re: /^(?:川燙|汆燙|清燙|水煮|燙|煮)(.+)$/, suffixes: ['（燙）', '（煮）', '（水煮）', '（燙／蒸）'] },
+  { re: /^(?:清蒸|蒸)(.+)$/, suffixes: ['（蒸）', '（蒸／烤）', '（燙／蒸）', '（水煮）'] },
+  { re: /^(?:碳烤|炭烤|炙烤|氣炸|烤)(.+)$/, suffixes: ['（烤）', '（烤／煎）', '（煎／烤）', '（蒸／烤）', '（烤，去皮）'] },
+  { re: /^(?:香煎|乾煎|嫩煎|煎)(.+)$/, suffixes: ['（煎）', '（煎／烤）', '（烤／煎）'] },
+  { re: /^(?:酥炸|油炸|炸)(.+)$/, suffixes: ['（炸）', '（炸，裹粉）', '（炸，裹麵包粉）'] },
+  { re: /^舒肥(.+)$/, suffixes: ['（去皮，水煮）', '（水煮）'] }
+];
+
+/** Strips trailing quantity, unit, cup-size and non-essential modifier suffixes while preserving defining qualifiers
+ *  like （無糖）, （全糖）, （炒）, （炸）, （燙） and （帶皮）. Pure. */
+function stripTrailingCount(s) {
+  let cur = String(s || '').trim();
+  for (let i = 0; i < 4 && cur; i++) {
+    const next = cur.replace(TRAILING_PAREN_RE, '').replace(TRAILING_BARE_RE, '').trim();
+    if (next === cur) break;
+    cur = next;
+  }
+  return cur;
+}
+/** Matches prefix-sweetness drink names (e.g. "無糖拿鐵" → "拿鐵（無糖）", "半糖珍奶" → "珍珠奶茶（半糖）"). Pure. */
+function matchDrinkSweetness(clean) {
+  const sweet = clean.match(DRINK_SWEET_PREFIX_RE);
+  if (!sweet) return null;
+  const lvl = sweet[1] === '甜' ? '含糖' : sweet[1];
+  const base = sweet[2] === '珍奶' ? '珍珠奶茶' : sweet[2];
+  return findFood(`${base}（${lvl}）`);
+}
+/** Matches unambiguous cooking-method prefixes to suffixed FOOD_TABLE rows (plus plain-veg base fallback for stir-fried
+ *  greens that lack a dedicated （炒） row, so combinePrecise adds measured stir-fry oil on top). Pure. */
+function matchCookPrefix(clean) {
+  for (const rule of COOK_PREFIX_RULES) {
+    const m = clean.match(rule.re);
+    if (!m) continue;
+    for (const suf of rule.suffixes) {
+      const hit = findFood(`${m[1]}${suf}`);
+      if (hit) return hit;
+    }
+    if (rule.vegFallback) {
+      const veg = findFood(`${m[1]}（燙）`);
+      if (veg && veg.group === 'veg' && !veg.asCooked) return veg;
+    }
+  }
+  return null;
+}
+/** Deterministic FOOD_TABLE lookup: exact foodKey first, then exact/normalized name, drink sweetness normalization,
+ *  and unambiguous cooking-prefix match without matching composite dishes onto raw bases. Pure. */
 function findFoodFor(foodKey, name) {
   const direct = findFood(foodKey);
   if (direct) return direct;
+  const exact = findFood(name);
+  if (exact) return exact;
   const clean = stripTrailingCount(name);
   if (!clean) return null;
-  const byName = findFood(clean);
-  if (byName) return byName;
-  const stir = clean.match(/^(?:清炒|快炒|蒜炒|炒)(.+)$/);
-  if (stir) return findFood(`${stir[1]}（炒）`);
-  const boil = clean.match(/^(?:川燙|汆燙|清燙|水煮|燙)(.+)$/);
-  if (boil) return findFood(`${boil[1]}（燙）`) || findFood(`${boil[1]}（煮）`) || findFood(`${boil[1]}（水煮）`) || findFood(`${boil[1]}（燙／蒸）`);
-  return null;
+  return findFood(clean) || matchDrinkSweetness(clean) || matchCookPrefix(clean);
 }
 
 /** The most frequent method; a tie goes to the earliest vote (the main answer). Pure. */
@@ -554,7 +604,9 @@ function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').sl
   let initialFood = label ? null : findFoodFor(raw.foodKey, name);
   const proxy = !label && !initialFood ? SAUCE_PROXY.find(r => r.re.test(name)) : null;
   if (proxy) initialFood = findFood(proxy.row);
-  if (ruleApplies && rule.row) initialFood = findFood(rule.row) || initialFood;
+  if (ruleApplies && rule.row && !(initialFood?.key === '豆腐皮' && rule.row === '炸豆皮')) {
+    initialFood = findFood(rule.row) || initialFood;
+  }
   const noOil = !!(seg?.noOil || parsedNote.noOilAll);
   const { votes, method, methodFromNote, forcedSub } = resolveMethodVotes(raw, {
     index, name, context, seg, rule, ruleApplies, methodSets, mainWeight
