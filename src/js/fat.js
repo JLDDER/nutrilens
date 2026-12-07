@@ -377,7 +377,7 @@ function contextsFor(items, parsed) {
 function subMethod(method, { name = '', foodType = 'mixed', fatPer100 = 0, skinless = false } = {}) {
   if (method === 'stirfry') return foodType === 'veg' ? 'stirfry_veg' : 'stirfry_cut';
   if (method === 'panfry') {
-    if (/豆腐|豆干/.test(name)) return 'panfry_tofu';
+    if (/豆腐|豆干|豆乾/.test(name)) return 'panfry_tofu';
     if (foodType === 'starch' || (foodType !== 'meat' && /蘿蔔糕|蔥抓餅|蔥油餅|蛋餅|鍋貼|煎餃|煎包|(?<!肉)餅/.test(name))) return 'panfry_starch';
     const isSkinless = skinless || /去皮/.test(name);
     if ((!isSkinless && /帶皮|雞腿/.test(name)) || /鮭|鯖|虱目魚|五花|三層|秋刀|魚肚|鴨/.test(name) || fatPer100 >= 10) return 'panfry_skin_fatty';

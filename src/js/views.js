@@ -829,7 +829,7 @@ function renderAnalysis() {
   $('#resReasoning').textContent = a.reasoning;
   $('#resMeta').textContent = analysisMetaText(a);
   const diagRow = $('#resDiagRow');
-  if (diagRow) diagRow.classList.toggle('hidden', !!a.isDemo || !db.perfLog().length);
+  if (diagRow) diagRow.classList.toggle('hidden', !!a.isDemo || !a.meta || !db.perfLog().length);
   $('#resTableBody').innerHTML = a.items.map(analysisItemTemplate).join('');
   $('#firstResultHint').classList.toggle('hidden', store.has(STORAGE_KEYS.hintResult));
   renderRefineState();

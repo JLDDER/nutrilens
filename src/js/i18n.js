@@ -1410,7 +1410,7 @@ const I18N = {
     refineNeedText: 'Enter what you want to adjust first',
     refineNeedKey: 'Set a Gemini API key first to refine with AI',
     foodSearchLabel: 'Search built-in food table',
-    foodSearchPh: 'Search 332 built-in foods to add (e.g. tofu, yogurt, salmon)',
+    foodSearchPh: 'Search 332 built-in foods in Chinese (e.g. 豆乾, 無糖優格, 鮭魚)',
     foodSearchEmpty: 'No matching built-in food; tap Add item to enter manually',
     scaleItemLabel: 'Quick scale',
     scaleItemHalf: 'Halve this item (0.5x)',

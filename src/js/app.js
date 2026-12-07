@@ -307,6 +307,7 @@ function onItemInput(el) {
   // A nutrient edit sets that item's per-gram density at the eaten weight. Editing P/C/F recomputes
   // kcal (4/4/9) like the saved-meal editor; a typed kcal is kept as the user's override.
   const w = effectiveWeight(it, state.portion); if (!(w > 0)) return;
+  it.macroEdited = true;
   it.d = { ...it.d, [field]: v / w };
   if (field !== 'cal') {
     const n = itemNutrients(it, state.portion);
@@ -328,6 +329,20 @@ const scaleEditRow = (row, factor) => {
   if (row.weight > 0) return rescaleEditRow(row, Math.max(1, Math.round(row.weight * factor)));
   return { ...roundItem({ ...row, cal: row.cal * factor, p: row.p * factor, c: row.c * factor, f: row.f * factor }), d: null };
 };
+const editBaseFactor = ed => {
+  const s = ed?.scalePct ?? ed?.portionPct;
+  return s > 0 ? 100 / s : 1;
+};
+/** Canonical draft snapshot of #mealModal for baseline-aware dirtyGuard tracking. Pure. */
+function editDraftSnapshot(ed) {
+  if (!ed) return null;
+  return {
+    name: $('#editMealName')?.value || '',
+    ...(ed.favId ? {} : { date: $('#editMealDate')?.value || '', time: $('#editMealTime')?.value || '' }),
+    items: ed.items.map(i => [i.name, i.weight, i.cal, i.p, i.c, i.f])
+  };
+}
+const syncEditDirty = () => { if (state.editing) dirtyGuard.syncBaseline('mealModal', editDraftSnapshot(state.editing)); };
 /** Inserts an authoritative FOOD_TABLE row (100 g baseline with linear weight-scaling density) into analysis or mealModal. */
 function pickFoodRow(scope, key) {
   const row = findFood(key); if (!row) return;
@@ -336,10 +351,8 @@ function pickFoodRow(scope, key) {
     const ed = state.editing; if (!ed) return;
     const item = toEditRow({ name: row.key, weight: 100, cal, p: row.p, c: row.c, f: row.f });
     ed.items.push(item);
-    if (Array.isArray(ed.baseItems)) {
-      ed.baseItems.push(scaleEditRow(item, ed.portionPct > 0 ? 100 / ed.portionPct : 1));
-    }
-    dirtyGuard.mark('mealModal');
+    if (Array.isArray(ed.baseItems)) ed.baseItems.push(scaleEditRow(item, editBaseFactor(ed)));
+    syncEditDirty();
     clearFoodSearch('edit');
     renderMealEditor();
     $('#editItemsBody > [data-idx]:last-child [data-edit="weight"]')?.select?.();
@@ -349,6 +362,7 @@ function pickFoodRow(scope, key) {
   const factor = state.portion > 0 ? 1 / state.portion : 1;
   const src = {
     kind: 'table', key: row.key, srcName: row.srcName, method: 'plain',
+    basePer100: { p: row.p, c: row.c, f: row.f },
     asCooked: !!row.asCooked, oilIncluded: !!row.asCooked, wholeDish: !!row.asCooked, oilG: 0
   };
   a.items.push(toEditableItem({
@@ -366,9 +380,9 @@ function scaleItem(scope, idx, mult) {
   if (scope === 'edit') {
     const ed = state.editing, item = ed?.items?.[idx]; if (!item) return;
     ed.items[idx] = scaleEditRow(item, mult);
-    if (Array.isArray(ed.baseItems) && ed.baseItems[idx]) ed.baseItems[idx] = scaleEditRow(ed.baseItems[idx], mult);
+    if (Array.isArray(ed.baseItems) && ed.baseItems[idx]) ed.baseItems[idx] = scaleEditRow(ed.items[idx], editBaseFactor(ed));
     ed.portionPct = null;
-    dirtyGuard.mark('mealModal');
+    syncEditDirty();
     renderMealEditor();
     return;
   }
@@ -395,9 +409,10 @@ async function runRefineAnalysis() {
   renderRefineState();
   try {
     let images = Array.isArray(a.images) && a.images.length ? a.images : [];
-    if (!images.length && a.jobId) {
+    const expectedPhotos = Math.max(Array.isArray(a.slots) ? a.slots.length : 0, a.angleCount || 0);
+    if (a.jobId && (!images.length || images.length < expectedPhotos)) {
       const stored = await photoHooks.getForJob(a.jobId).catch(() => []);
-      if (Array.isArray(stored) && stored.length) { images = [...stored]; a.images = images; }
+      if (Array.isArray(stored) && stored.length > images.length) { images = [...stored]; a.images = images; }
     }
     if (ctrl.signal.aborted || state.analysis !== a) return;
     const currentItems = a.items.map(it => {
@@ -629,13 +644,13 @@ function setEditorMode(isFavorite) {
 function openMealEditor(mealId) {
   const meal = db.meals().find(m => m.id === mealId); if (!meal) return;
   const items = editableItems(meal);
-  state.editing = { mealId, items, baseItems: items.map(cloneEditRow), portionPct: 100 };
+  state.editing = { mealId, items, baseItems: items.map(cloneEditRow), portionPct: 100, scalePct: 100 };
   setEditorMode(false);
   clearFoodSearch('edit');
   $('#editMealName').value = meal.name; $('#editMealDate').value = meal.date; $('#editMealTime').value = meal.time;
   renderEditScope(meal);
   renderMealEditor();
-  dirtyGuard.reset('mealModal');
+  dirtyGuard.reset('mealModal', editDraftSnapshot(state.editing));
   modal.open('mealModal');
 }
 /** Edits a favorite from the data modal; closing the editor returns there (see modal.onClose). */
@@ -643,13 +658,13 @@ function openFavoriteEditor(idx) {
   const fav = db.favs()[idx]; if (!fav) return;
   modal.close();
   const items = editableItems(fav);
-  state.editing = { favId: fav.id, items, baseItems: items.map(cloneEditRow), portionPct: 100 };
+  state.editing = { favId: fav.id, items, baseItems: items.map(cloneEditRow), portionPct: 100, scalePct: 100 };
   setEditorMode(true);
   clearFoodSearch('edit');
   $('#editMealName').value = fav.name;
   $('#editScopeWrap').classList.add('hidden');
   renderMealEditor();
-  dirtyGuard.reset('mealModal');
+  dirtyGuard.reset('mealModal', editDraftSnapshot(state.editing));
   modal.open('mealModal');
 }
 /** Scales all items in #mealModal relative to the initial baseItems snapshot (¼ / ½ / ¾ / 100%). */
@@ -658,8 +673,9 @@ function applyEditPortionPreset(pct) {
   if (!Array.isArray(ed.baseItems) || ed.baseItems.length !== ed.items.length) ed.baseItems = ed.items.map(cloneEditRow);
   const factor = pct / 100;
   ed.items = ed.baseItems.map(b => scaleEditRow(b, factor));
+  ed.scalePct = pct;
   ed.portionPct = pct;
-  dirtyGuard.mark('mealModal');
+  syncEditDirty();
   renderMealEditor();
 }
 /** What an edit may also touch: the linked favorite and other records that are still identical copies. */
@@ -683,11 +699,11 @@ function renderEditScope(meal) {
 
 function onEditInput(el) {
   const tr = el.closest('[data-idx]'), i = Number(tr.dataset.idx), ed = state.editing, item = ed?.items[i]; if (!item) return;
-  dirtyGuard.mark('mealModal');
   const field = el.dataset.edit;
   if (field === 'name') {
     item.name = el.value;
     if (ed.baseItems?.[i]) ed.baseItems[i].name = el.value;
+    syncEditDirty();
     return;
   }
   const v = num(el.value, NaN); if (!Number.isFinite(v) || v < 0) return;
@@ -702,25 +718,26 @@ function onEditInput(el) {
     if (field !== 'cal') $('[data-edit="cal"]', tr).value = row.cal;
   }
   if (Array.isArray(ed.baseItems) && ed.baseItems[i]) {
-    ed.baseItems[i] = scaleEditRow(row, ed.portionPct > 0 ? 100 / ed.portionPct : 1);
+    ed.baseItems[i] = scaleEditRow(row, editBaseFactor(ed));
   }
   if (ed.portionPct !== 100) { ed.portionPct = null; renderEditPortionButtons(); }
+  syncEditDirty();
   renderMealEditorTotals();
 }
 function addEditItem() {
-  dirtyGuard.mark('mealModal');
   const row = toEditRow({ name: t('newItem'), weight: 100, cal: 0, p: 0, c: 0, f: 0 });
   state.editing.items.push(row);
   if (Array.isArray(state.editing.baseItems)) {
-    state.editing.baseItems.push(scaleEditRow(row, state.editing.portionPct > 0 ? 100 / state.editing.portionPct : 1));
+    state.editing.baseItems.push(scaleEditRow(row, editBaseFactor(state.editing)));
   }
+  syncEditDirty();
   renderMealEditor();
   $('#editItemsBody > [data-idx]:last-child [data-edit="name"]')?.select();
 }
 function removeEditItem(idx) {
-  dirtyGuard.mark('mealModal');
   state.editing.items.splice(idx, 1);
   state.editing.baseItems?.splice(idx, 1);
+  syncEditDirty();
   renderMealEditor();
 }
 /**
@@ -1420,9 +1437,9 @@ const INPUT_HANDLERS = {
   newFavName: el => setFieldError(el, $('#favError'), ''),
   newRefName: el => setFieldError(el, $('#refError'), ''),
   newRefSize: el => setFieldError(el, $('#refError'), ''),
-  editMealName: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
-  editMealDate: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
-  editMealTime: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
+  editMealName: syncEditDirty,
+  editMealDate: syncEditDirty,
+  editMealTime: syncEditDirty,
   obAge: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); },
   obHeight: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); },
   obWeight: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); }
@@ -1436,8 +1453,8 @@ const CHANGE_HANDLERS = {
   apiModelSelect: onModelSelectInput,
   analysisModeSelect: syncApiDirty,
   calcWeekendFlex: el => setCalcWeekendFlex(el.checked),
-  editMealDate: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
-  editMealTime: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
+  editMealDate: syncEditDirty,
+  editMealTime: syncEditDirty,
   resMealName: el => { if (state.analysis) { state.analysis.name = el.value; state.analysis.dirty = true; } },
   dietPrefs: el => {
     const diet = cleanText(el.value, CONFIG.suggest.dietMax);

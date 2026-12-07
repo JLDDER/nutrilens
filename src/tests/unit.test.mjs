@@ -4442,3 +4442,235 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
     assert.equal(paused.minFoodDays, 10, 'aligned-days pause must report minFoodDays=10 (e.g. 9/10)');
   });
 });
+
+describe('Phase 3 Review Fixes — C1, I1-I4 & M6-M9', () => {
+  test('C1: serializeRefineItems uses src.basePer100 (zero double-oil on 三杯雞 & 番茄炒蛋蓋料) and switches to plain on macroEdited', () => {
+    const a = loadApp();
+    const combine = a.get('combinePrecise');
+    const toEdit = a.get('toEditableItem');
+    const serialize = a.get('serializeRefineItems');
+    const rawMeal = [
+      { name: '三杯雞', weight: 200, weightLow: 180, weightHigh: 220, foodKey: '', method: 'stirfry', foodType: 'mixed',
+        proteinPer100g: 16, carbsPer100g: 6, fatPer100g: 8 },
+      { name: '番茄炒蛋蓋料', weight: 200, weightLow: 180, weightHigh: 220, foodKey: '', method: 'stirfry', foodType: 'mixed',
+        proteinPer100g: 7, carbsPer100g: 5, fatPer100g: 6 },
+      { name: '白飯', weight: 200, weightLow: 180, weightHigh: 220, foodKey: '白飯', method: 'plain', foodType: 'starch',
+        proteinPer100g: 2.7, carbsPer100g: 37, fatPer100g: 0.3 }
+    ];
+    const pass1 = plain(combine(rawMeal, { note: '' }));
+    assert.deepEqual(pass1[0].src.basePer100, { p: 16, c: 6, f: 8 });
+    assert.deepEqual(pass1[1].src.basePer100, { p: 7, c: 5, f: 6 });
+
+    // scaleToPackage and toEditableItem preserve src.basePer100 untouched
+    const pkgScaled = plain(a.get('scaleToPackage')(combine([
+      { ...rawMeal[0], inPackage: true }
+    ], { note: '' }), 500));
+    assert.deepEqual(pkgScaled[0].src.basePer100, { p: 16, c: 6, f: 8 });
+
+    // Round-trip 1 & 2: untouched 三杯雞 and 番茄炒蛋蓋料 echo serialized p/c/f + method while rice halves
+    let current = pass1.map(it => toEdit(it));
+    for (let round = 0; round < 2; round++) {
+      const ser = plain(serialize(current));
+      assert.equal(ser[0].method, 'stirfry');
+      assert.equal(ser[0].f, 8);
+      assert.equal(ser[1].method, 'stirfry');
+      assert.equal(ser[1].f, 6);
+      const nextRaw = ser.map((s, idx) => ({
+        name: s.name, weight: idx === 2 ? 100 : s.weight, weightLow: idx === 2 ? 90 : s.weight,
+        weightHigh: idx === 2 ? 110 : s.weight, foodKey: s.foodKey || '', method: s.method,
+        foodType: idx === 2 ? 'starch' : 'mixed',
+        proteinPer100g: s.p, carbsPer100g: s.c, fatPer100g: s.f
+      }));
+      const refined = plain(combine(nextRaw, { note: '白飯只吃一半' }));
+      assert.equal(refined[0].f, pass1[0].f, `round ${round + 1}: 三杯雞 fat must stay identical`);
+      assert.equal(refined[0].cal, pass1[0].cal, `round ${round + 1}: 三杯雞 cal must stay identical`);
+      assert.equal(refined[1].f, pass1[1].f, `round ${round + 1}: 番茄炒蛋蓋料 fat must stay identical`);
+      assert.equal(refined[1].cal, pass1[1].cal, `round ${round + 1}: 番茄炒蛋蓋料 cal must stay identical`);
+      current = refined.map(it => toEdit(it));
+    }
+
+    // Manual macro edit via onItemInput marks macroEdited=true -> serialize emits final density with method:'plain'
+    a.run('renderAnalysisTotals = () => {}; state.portion = 1;');
+    a.get('state').analysis = { name: 'test', dirty: false, items: pass1.map(it => toEdit(it)) };
+    const fakeEl = { dataset: { item: 'f' }, value: '30', closest: () => ({ dataset: { idx: '0' } }) };
+    a.get('onItemInput')(fakeEl);
+    assert.equal(a.get('state').analysis.items[0].macroEdited, true);
+    const editedSer = plain(serialize(a.get('state').analysis.items));
+    assert.equal(editedSer[0].method, 'plain', 'macroEdited item must serialize with method: plain');
+    assert.equal(editedSer[0].f, 15, 'macroEdited item must emit user-edited per-100g fat (30g / 200g)');
+    // Items lacking basePer100 also serialize with method:'plain' (never double-oil legacy/standard items)
+    const legacySer = plain(serialize([{ name: '炒菜', weight: 100, d: { p: 0.02, c: 0.05, f: 0.08 }, src: { method: 'stirfry' } }]));
+    assert.equal(legacySer[0].method, 'plain');
+  });
+
+  test('I1: runRefineAnalysis reloads all photos via photoHooks.getForJob when persistJobs truncated images to 1 preview', async () => {
+    const { app: a, body, mkEl } = makePhase1Dom({
+      storage: {
+        nutrilens_apikey_v1: 'PAID-KEY',
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_search_off_until_v1: String(Date.now() + 3600e3)
+      }
+    });
+    a.get('keyTierCache').set('PAID-KEY', { tier: 'paid', freeFlash: 'gemini-3.8-flash' });
+    const refineInput = mkEl('input', { id: 'refineInput', value: '白飯減半' });
+    const resMealName = mkEl('input', { id: 'resMealName', value: '便當' });
+    body.append(refineInput, resMealName);
+    let getCalls = 0, sentInlineCounts = [];
+    a.ctx.__getForJob = async () => {
+      getCalls++;
+      return ['data:image/jpeg;base64,P0', 'data:image/jpeg;base64,P1', 'data:image/jpeg;base64,P2'];
+    };
+    a.run(`
+      renderAnalysis = () => {}; renderRefineState = () => {}; toast = () => {};
+      registerPhotoHooks({ getForJob: id => globalThis.__getForJob(id) });
+      state.portion = 1;
+      state.analysis = {
+        name: '便當', reasoning: '', summary: '', angleCount: 3, refCount: 0,
+        modelUsed: 'gemini-4-neon', meta: {}, totalMs: 1000, isDemo: false, precise: true,
+        jobId: 'job-3p', date: '2026-12-07', time: '12:00', mealType: 'lunch', dirty: false, refining: false,
+        images: ['data:image/jpeg;base64,P0'], slots: [0, 1, 2], note: '', refs: [], hasNutritionLabel: true,
+        baseItems: [], items: [toEditableItem({ name: '白飯', weight: 200, cal: 320, p: 5.4, c: 74, f: 0.6 })]
+      };
+    `);
+    a.setFetch(async (_url, init) => {
+      const parts = JSON.parse(init.body).contents[0].parts;
+      sentInlineCounts.push(parts.filter(p => p.inline_data).length);
+      return {
+        ok: true, status: 200, headers: new Headers(),
+        async text() {
+          return JSON.stringify({
+            candidates: [{ content: { parts: [{ text: JSON.stringify({
+              name: '便當', reasoning: '白飯減半', packageKcal: 0,
+              items: [{ name: '白飯', weight: 100, weightLow: 90, weightHigh: 110, foodKey: '白飯', method: 'plain',
+                foodType: 'starch', proteinPer100g: 2.7, carbsPer100g: 37, fatPer100g: 0.3 }]
+            }) }] }, finishReason: 'STOP' }],
+            usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 40, thoughtsTokenCount: 5 }
+          });
+        }
+      };
+    });
+    await a.get('runRefineAnalysis')();
+    assert.equal(getCalls, 1, 'must reload full 3-photo set when a.images.length (1) < expectedPhotos (3)');
+    assert.equal(sentInlineCounts[0], 3, 'all 3 photos must be sent to refine');
+    assert.equal(a.get('state').analysis.images.length, 3);
+    // Second refinement already has all 3 photos -> no redundant IDB lookup
+    refineInput.value = '再少一點';
+    await a.get('runRefineAnalysis')();
+    assert.equal(getCalls, 1, 'second refine must reuse loaded 3 photos without extra IDB fetch');
+    assert.equal(sentInlineCounts[1], 3);
+  });
+
+  test('I2: serializeRefineItems scales labelKcal proportionally when a fromLabel item is resized', () => {
+    const a = loadApp();
+    const [soy] = plain(a.get('combinePrecise')([{
+      name: '無糖高纖豆漿', fromLabel: true, weight: 400, weightLow: 400, weightHigh: 400,
+      proteinPer100g: 3.4, carbsPer100g: 5.5, fatPer100g: 1.6, labelKcal: 155, foodType: 'other'
+    }], {}));
+    const ed = a.get('toEditableItem')(soy);
+    const serAt = w => plain(a.get('serializeRefineItems')([{ ...ed, weight: w }]))[0];
+    assert.equal(serAt(400).labelKcal, 155);
+    assert.equal(serAt(200).labelKcal, 78);
+    assert.equal(serAt(360).labelKcal, 140);
+    assert.equal(serAt(0).labelKcal, undefined);
+    // Fallback when density `d` is absent uses rounded item.cal
+    const noDensity = plain(a.get('serializeRefineItems')([{ name: '豆漿', weight: 200, cal: 78, fromLabel: true, labelKcal: 155 }]))[0];
+    assert.equal(noDensity.labelKcal, 78);
+  });
+
+  test('I3 & I4: #mealModal keeps baseItems in one 100% scalePct frame on multi-keystroke edits and resets dirtyGuard on 100->50->100%', () => {
+    const { app: a, body, mkEl } = makePhase1Dom();
+    const ids = ['mealModalTitleText', 'mealEditHintText', 'editMealName', 'editMealDate', 'editMealTime',
+      'editScopeWrap', 'scopeFav', 'scopeTwins', 'scopeFavRow', 'scopeTwinsRow', 'scopeFavText', 'scopeTwinsText',
+      'editItemsBody', 'editTotals', 'editPortionPctText', 'editFoodSearch', 'editFoodResults'];
+    const els = Object.fromEntries(ids.map(id => [id, mkEl(id.startsWith('scope') && !id.endsWith('Row') && !id.endsWith('Text') ? 'input' : 'div', { id })]));
+    body.append(...Object.values(els));
+    a.run(`
+      modal.open = () => {}; modal.close = () => {};
+      db.saveMeals([{
+        id: 'm-edit', date: '2026-12-07', time: '12:00', name: '午餐', cal: 460, p: 36, c: 74, f: 4,
+        items: [
+          { name: '白飯', weight: 200, cal: 320, p: 5, c: 74, f: 1 },
+          { name: '雞胸', weight: 100, cal: 140, p: 31, c: 0, f: 3 }
+        ]
+      }]);
+      db.saveFavs([{
+        id: 'f-edit', name: '常用餐', cal: 460, p: 36, c: 74, f: 4,
+        items: [{ name: '白飯', weight: 200, cal: 320, p: 5, c: 74, f: 1 }]
+      }]);
+    `);
+    a.get('openMealEditor')('m-edit');
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), false, 'freshly opened mealModal must be clean');
+    assert.equal(a.get('state').editing.scalePct, 100);
+
+    // I4: 100% -> 50% -> 100% cleanly reverts dirtyGuard to false
+    a.get('applyEditPortionPreset')(50);
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), true);
+    assert.deepEqual(plain(a.get('state').editing.items).map(x => x.weight), [100, 50]);
+    a.get('applyEditPortionPreset')(100);
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), false, '100% -> 50% -> 100% must clear dirtyGuard');
+    assert.deepEqual(plain(a.get('state').editing.items).map(x => x.weight), [200, 100]);
+
+    // I4: meal name change & revert clears dirtyGuard
+    els.editMealName.value = '午餐改名';
+    a.get('INPUT_HANDLERS').editMealName();
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), true);
+    els.editMealName.value = '午餐';
+    a.get('INPUT_HANDLERS').editMealName();
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), false, 'reverting meal name must clear dirtyGuard');
+
+    // I3: 50% preset -> type "8" then "85" on item 1 -> click 50% again must stay [100, 85] (not [100, 43])
+    a.get('applyEditPortionPreset')(50);
+    const makeRowMock = idx => {
+      const inputs = { cal: { value: '' }, p: { value: '' }, c: { value: '' }, f: { value: '' } };
+      return {
+        dataset: { idx: String(idx) },
+        querySelector: sel => inputs[sel.match(/data-edit="(\w+)"/)?.[1]] || { value: '' }
+      };
+    };
+    const row1 = makeRowMock(1);
+    a.get('onEditInput')({ dataset: { edit: 'weight' }, value: '8', closest: () => row1 });
+    assert.equal(a.get('state').editing.scalePct, 50, 'scalePct must stay 50 after first keystroke');
+    assert.equal(a.get('state').editing.portionPct, null);
+    a.get('onEditInput')({ dataset: { edit: 'weight' }, value: '85', closest: () => row1 });
+    assert.equal(a.get('state').editing.scalePct, 50, 'scalePct must stay 50 after second keystroke');
+    assert.equal(a.get('state').editing.baseItems[1].weight, 170);
+    a.get('applyEditPortionPreset')(50);
+    assert.deepEqual(plain(a.get('state').editing.items).map(x => x.weight), [100, 85],
+      're-clicking 50% after typing 8 -> 85 must produce [100, 85], not [100, 43]');
+
+    // I4: favorite editor baseline resets cleanly & reverts 100% -> 50% -> 100%
+    a.get('openFavoriteEditor')(0);
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), false);
+    a.get('applyEditPortionPreset')(50);
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), true);
+    a.get('applyEditPortionPreset')(100);
+    assert.equal(a.get('dirtyGuard').isDirty('mealModal'), false);
+  });
+
+  test('M6-M9: en foodSearchPh Chinese examples, fullwidth searchNorm, #resDiagRow meta guard, and panfry_tofu 豆乾', () => {
+    const { app: a, body, mkEl } = makePhase1Dom();
+    // M6
+    assert.match(a.get('I18N').en.foodSearchPh, /豆乾.*無糖優格.*鮭魚/);
+    // M7
+    assert.equal(a.get('searchNorm')('１００％'), a.get('searchNorm')('100%'));
+    assert.ok(plain(a.get('searchFoods')('１小匙')).some(r => r.key.includes('1 小匙')));
+    // M9
+    assert.equal(a.get('subMethod')('panfry', { name: '鐵板豆乾', foodType: 'other' }), 'panfry_tofu');
+    // M8: #resDiagRow hidden when a.meta is null (e.g. fromSuggest) even with perfLog populated
+    const ids = ['analysisResultBox', 'resMealName', 'resBadge', 'resReasoning', 'resMeta', 'resDiagRow',
+      'resTableBody', 'firstResultHint', 'resRange', 'resTotalCal', 'resTotalP', 'resTotalC', 'resTotalF'];
+    const els = Object.fromEntries(ids.map(id => [id, mkEl('div', { id })]));
+    body.append(...Object.values(els));
+    a.get('db').recordPerf({ id: 'old-scan', mode: 'api', outcome: 'ok' });
+    a.get('state').analysis = {
+      name: '建議餐', reasoning: 'ok', isDemo: false, fromSuggest: true, meta: null, dirty: false,
+      items: [a.get('toEditableItem')({ name: '白飯', weight: 100, cal: 160, p: 3, c: 37, f: 0.3 })]
+    };
+    a.get('renderAnalysis')();
+    assert.equal(els.resDiagRow.classList.contains('hidden'), true, 'fromSuggest with meta:null must hide #resDiagRow');
+    a.get('state').analysis.meta = { ms: 1000, thoughts: 10, prompt: 100 };
+    a.get('renderAnalysis')();
+    assert.equal(els.resDiagRow.classList.contains('hidden'), false, 'real scan with meta & perfLog must show #resDiagRow');
+  });
+});
+

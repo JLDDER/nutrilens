@@ -385,8 +385,12 @@ function serializeRefineItems(items) {
   const list = Array.isArray(items) ? items : [];
   return list.map(it => {
     const w = Math.max(0, Math.round(num(it?.weight, 0)));
+    const hasBase = !it?.macroEdited && it?.src?.basePer100 && typeof it.src.basePer100 === 'object';
     let p100, c100, f100;
-    if (it?.d && typeof it.d === 'object') {
+    if (hasBase) {
+      const b = it.src.basePer100;
+      p100 = round1(num(b.p)); c100 = round1(num(b.c)); f100 = round1(num(b.f));
+    } else if (it?.d && typeof it.d === 'object') {
       p100 = round1(num(it.d.p) * 100); c100 = round1(num(it.d.c) * 100); f100 = round1(num(it.d.f) * 100);
     } else if (Number.isFinite(num(it?.proteinPer100g, NaN))) {
       p100 = round1(num(it.proteinPer100g)); c100 = round1(num(it.carbsPer100g)); f100 = round1(num(it.fatPer100g));
@@ -395,10 +399,14 @@ function serializeRefineItems(items) {
     } else {
       p100 = 0; c100 = 0; f100 = 0;
     }
-    const foodKey = promptData(it?.src?.key || it?.foodKey || '');
-    const method = COOK_METHODS[it?.src?.method || it?.method] ? (it?.src?.method || it?.method) : 'plain';
-    const fromLabel = it?.src?.kind === 'label' || it?.fromLabel === true;
-    const labelKcal = Math.round(num(it?.src?.labelKcal ?? it?.labelKcal, 0));
+    const foodKey = it?.macroEdited ? '' : promptData(it?.src?.key || it?.foodKey || '');
+    const rawMethod = it?.src?.method || it?.method;
+    const method = hasBase && COOK_METHODS[rawMethod] ? rawMethod : 'plain';
+    const fromLabel = !it?.macroEdited && (it?.src?.kind === 'label' || it?.fromLabel === true);
+    const hasLabelKcal = fromLabel && num(it?.src?.labelKcal ?? it?.labelKcal, 0) > 0;
+    const labelKcal = !hasLabelKcal || !(w > 0) ? 0
+      : (it?.d && num(it.d.cal, 0) > 0 ? Math.round(num(it.d.cal) * w)
+        : (num(it?.cal, 0) > 0 ? Math.round(num(it.cal)) : 0));
     return {
       name: promptData(it?.name || ''), weight: w, p: p100, c: c100, f: f100,
       ...(foodKey ? { foodKey } : {}), method,
@@ -454,9 +462,10 @@ const findFood = key => (key ? FOOD_INDEX.get(foodNorm(key)) || null : null);
 const VARIANT_FROM = '臺乾麵飯雞豬魚蝦湯滷餅餃鍋優鮭鱈鯛鯖蔥薑蘿蔔筍葉穀漿醬鹽鹹無鮮腸燒紅綠藍黃蘋鳳櫻樂蕃雜糧麥糰饅頭漢薩凍絲條塊顆隻個氣熱溫飲鐵濃減雙單帶裏裡燻煙臘鵝鴨貝蠔蠣魷鮪鰻吳蘆蓮莧萵鮑鴻銀霧釋龍棗楊異堅';
 const VARIANT_TO = '台干面饭鸡猪鱼虾汤卤饼饺锅优鲑鳕鲷鲭葱姜萝卜笋叶谷浆酱盐咸无鲜肠烧红绿蓝黄苹凤樱乐番杂粮麦团馒头汉萨冻丝条块颗只个气热温饮铁浓减双单带里里熏烟腊鹅鸭贝蚝蛎鱿鲔鳗吴芦莲苋莴鲍鸿银雾释龙枣杨异坚';
 const VARIANT_MAP = new Map([...VARIANT_FROM].map((ch, i) => [ch, VARIANT_TO[i]]));
-/** Normalizes whitespace, case, punctuation, and Traditional/Simplified CJK variants for live food search. Pure. */
+/** Normalizes whitespace, fullwidth ASCII, case, punctuation, and Traditional/Simplified CJK variants for live food search. Pure. */
 function searchNorm(s) {
-  const base = foodNorm(s).toLowerCase();
+  const half = String(s || '').replace(/[\uFF01-\uFF5E]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+  const base = foodNorm(half).toLowerCase();
   let out = '';
   for (const ch of base) out += VARIANT_MAP.get(ch) || ch;
   return out;
@@ -1033,6 +1042,7 @@ function applyConventionsAndLedger(raw, { index = 0, name = String(raw.name || '
   const item = {
     name, weight, p: n.p, c: n.c, f: n.f, cal,
     src: { kind, key: food?.key || '', srcName: food?.srcName || '',
+      basePer100: { p: per100.p, c: per100.c, f: per100.f },
       method: label ? 'plain' : method, sub: finalSub, methodVotes: votes,
       methodSplit: !label && !methodFromNote && new Set(votes).size > 1, methodFromNote, context,
       asCooked, oilIncluded: asCooked, wholeDish: asCooked && !rowOil, oilG: lr.oilG, oilSrc: oil.src,
