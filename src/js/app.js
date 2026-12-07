@@ -1182,18 +1182,13 @@ function calcDraftSnapshot(d) {
     weekendBoostPct: s.weekendFlex ? s.weekendBoostPct : DEFAULT_CALC.weekendBoostPct
   };
 }
-const FORMULA_TDEE_KEYS = new Set(['activity', 'gender', 'age', 'height', 'bodyFatPct']);
+const FORMULA_TDEE_KEYS = new Set(['activity', 'gender', 'age', 'height']);
 function setCalcDraftField(key, next) {
   const d = state.calcDraft;
   if (d[key] === next) return false;
   d[key] = next;
   if (FORMULA_TDEE_KEYS.has(key) && d.adaptiveTdee != null) d.adaptiveTdee = null;
   return true;
-}
-function markCalcInitEdit(key) {
-  if (!state.calcInit) return;
-  if (key === 'deficit') state.calcInit.deficitEdited = true;
-  else if (key === 'protein_g_kg') state.calcInit.proteinEdited = true;
 }
 function openGoalModal() {
   const latest = db.weights().filter(w => !w.demo).at(-1);
@@ -1205,50 +1200,25 @@ function openGoalModal() {
   };
   // Profiles saved before a range changed (e.g. deficit 30 % when the maximum is now 25 %) are brought into range
   ALL_CALC_SLIDERS.forEach(sl => { draft[sl.key] = clamp(num(draft[sl.key], DEFAULT_CALC[sl.key]), sl.min, sl.max); });
+  if (draft.goalMode !== 'custom') draft.goalMode = deriveGoalMode(draft);
   state.calcDraft = draft;
-  state.calcInit = {
-    goalMode: draft.goalMode, deficit: draft.deficit, protein_g_kg: draft.protein_g_kg,
-    deficitEdited: false, proteinEdited: false
-  };
+  const adv = $('#calcAdvanced'); if (adv) adv.open = false;
   dirtyGuard.reset('goalModal', calcDraftSnapshot(draft));
   modal.open('goalModal'); renderCalc();
 }
 function syncModeFromSliders(d) {
   if (d.goalMode === 'custom') return;
-  if (d.deficit === 0) d.goalMode = 'maintain';
-  else if (d.deficit < 0) d.goalMode = 'gain';
-  else if (!(d.goalMode === 'recomp' && d.deficit <= 8)) d.goalMode = 'lose';
-}
-const CALC_MODE_DEFAULTS = {
-  lose: d => (d.activity <= 1.2 ? 12 : 15),
-  maintain: () => 0,
-  gain: () => -10,
-  recomp: () => 5
-};
-function syncCalcModeProtein(d, mode, prevMode, init, backToInit) {
-  if (mode === 'recomp') {
-    d.protein_g_kg = backToInit && !init.proteinEdited ? init.protein_g_kg : 2.0;
-    return;
-  }
-  if (init && !init.proteinEdited && (backToInit || prevMode === 'recomp')) {
-    d.protein_g_kg = init.protein_g_kg;
-  }
+  d.goalMode = deriveGoalMode(d);
 }
 function applyCalcMode(mode) {
-  if (!GOAL_MODES.includes(mode)) return;
-  const d = state.calcDraft, prevMode = d.goalMode, init = state.calcInit;
-  const backToInit = Boolean(init && mode === init.goalMode);
-  const keepDeficit = backToInit && !init.deficitEdited;
+  if (mode !== 'recommended' && mode !== 'custom') return;
+  const d = state.calcDraft;
   if (mode === 'custom') {
-    if (!d.customGoals) {
-      d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: prevMode === 'custom' ? 'lose' : prevMode }));
-    }
-    if (keepDeficit) d.deficit = init.deficit;
+    if (!d.customGoals) d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: deriveGoalMode(d) }));
+    d.goalMode = 'custom';
   } else {
-    d.deficit = keepDeficit ? init.deficit : CALC_MODE_DEFAULTS[mode](d);
+    d.goalMode = deriveGoalMode(d);
   }
-  d.goalMode = mode;
-  syncCalcModeProtein(d, mode, prevMode, init, backToInit);
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(d));
   renderCalc();
 }
@@ -1267,8 +1237,8 @@ function onCalcInput(el) {
   el.classList.toggle('invalid', isInvalid);
   if (isInvalid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   if (valid || el.type === 'range') {
-    if (setCalcDraftField(key, valid ? v : clamp(v, cfg.min, cfg.max))) markCalcInitEdit(key);
-    if (key === 'deficit') syncModeFromSliders(state.calcDraft);
+    setCalcDraftField(key, valid ? v : clamp(v, cfg.min, cfg.max));
+    if (key === 'deficit' || key === 'protein_g_kg') syncModeFromSliders(state.calcDraft);
     dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
     renderCalc();
   }
@@ -1276,8 +1246,8 @@ function onCalcInput(el) {
 /** Leaving a typed field (blur / Enter) commits it: out-of-range values snap to the nearest limit. */
 function onCalcCommit(el) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === el.dataset.calc), v = num(el.value, NaN); if (!cfg) return;
-  if (Number.isFinite(v) && setCalcDraftField(cfg.key, clamp(v, cfg.min, cfg.max))) markCalcInitEdit(cfg.key);
-  if (cfg.key === 'deficit') syncModeFromSliders(state.calcDraft);
+  if (Number.isFinite(v)) setCalcDraftField(cfg.key, clamp(v, cfg.min, cfg.max));
+  if (cfg.key === 'deficit' || cfg.key === 'protein_g_kg') syncModeFromSliders(state.calcDraft);
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid'); el.value = state.calcDraft[cfg.key];
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
   renderCalc();
@@ -1348,10 +1318,8 @@ function onCalcCustomCommit(el) {
 function stepCalc(key, dir) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === key); if (!cfg) return;
   const decimals = String(cfg.step).split('.')[1]?.length ?? 0;
-  if (setCalcDraftField(key, Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals)))) {
-    markCalcInitEdit(key);
-  }
-  if (key === 'deficit') syncModeFromSliders(state.calcDraft);
+  setCalcDraftField(key, Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals)));
+  if (key === 'deficit' || key === 'protein_g_kg') syncModeFromSliders(state.calcDraft);
   const numEl = $('#calc-num-' + key);
   numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid');
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
@@ -1377,10 +1345,7 @@ function applyGoals() {
 }
 function resetCalc() {
   state.calcDraft = { ...DEFAULT_CALC };
-  state.calcInit = {
-    goalMode: DEFAULT_CALC.goalMode, deficit: DEFAULT_CALC.deficit, protein_g_kg: DEFAULT_CALC.protein_g_kg,
-    deficitEdited: false, proteinEdited: false
-  };
+  const adv = $('#calcAdvanced'); if (adv) adv.open = false;
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
   renderCalc(); toast(t('calcResetOk'));
 }

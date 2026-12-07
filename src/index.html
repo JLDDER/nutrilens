@@ -795,14 +795,15 @@
         </div>
       </div>
 
-      <!-- Quick goal mode pills (js: renderStaticTemplates / renderCalc) -->
+      <!-- 2-mode toggle: Recommended vs Custom (js: renderStaticTemplates / renderCalc) -->
       <div
         id="calcModes"
-        class="flex flex-wrap gap-1.5"
+        class="inline-flex bg-slate-100 dark:bg-night-panel p-1 rounded-full border border-slate-200
+               dark:border-night-border self-start"
         role="group"
         data-i18n-aria-label="calcModeGroup"></div>
 
-      <div class="panel p-4 space-y-4">
+      <div id="calcBodyCard" class="panel p-4 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="text-sm font-bold" data-i18n="calcBodyMetrics"></div>
           <div
@@ -829,46 +830,18 @@
           </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3" id="calcBody"></div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 pt-3 border-t border-slate-100 dark:border-night-border">
-          <div class="flex flex-col gap-1">
-            <label for="calc-bodyFatPct" class="text-xs font-bold" data-i18n="calcBodyFatLabel"></label>
-            <div class="relative flex items-center">
-              <input
-                type="text"
-                inputmode="decimal"
-                data-numeric
-                data-calc-opt="bodyFatPct"
-                id="calc-bodyFatPct"
-                autocomplete="off"
-                placeholder="5–60"
-                aria-describedby="calc-bf-hint"
-                class="field w-full pr-8 mono" />
-              <span class="absolute right-2.5 text-xs text-slate-500 mono">%</span>
-            </div>
-            <p id="calc-bf-hint" class="text-xs text-slate-500 dark:text-slate-400 text-pretty"></p>
-          </div>
-          <div class="flex flex-col gap-1">
-            <label for="calc-targetWeight" class="text-xs font-bold" data-i18n="calcTargetWeightLabel"></label>
-            <div class="relative flex items-center">
-              <input
-                type="text"
-                inputmode="decimal"
-                data-numeric
-                data-calc-opt="targetWeight"
-                id="calc-targetWeight"
-                autocomplete="off"
-                placeholder="25–250"
-                aria-describedby="calc-tw-hint"
-                class="field w-full pr-9 mono" />
-              <span class="absolute right-2.5 text-xs text-slate-500 mono">kg</span>
-            </div>
-            <p id="calc-tw-hint" class="text-xs text-slate-500 dark:text-slate-400 text-pretty"></p>
-          </div>
-        </div>
       </div>
 
-      <div class="panel p-4 space-y-4">
-        <div class="text-sm font-bold" data-i18n="calcStrategyTitle"></div>
+      <div id="calcStrategyCard" class="panel p-4 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div id="calcStrategyTitle" class="text-sm font-bold" data-i18n="calcStrategyTitle"></div>
+          <span
+            id="calcGoalBadge"
+            aria-live="polite"
+            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold
+                   bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300
+                   border border-emerald-200/80 dark:border-emerald-800/60"></span>
+        </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3" id="calcStrategy"></div>
         <div id="calcCustomBox" class="hidden space-y-3">
           <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcCustomHint"></p>
@@ -947,43 +920,93 @@
           data-i18n="calcLowCarbWarn"></p>
       </div>
 
-      <!-- Optional Weekend Flexibility (Mon–Thu lighter, Fri–Sun higher, exact weekly calorie invariance) -->
-      <div class="panel p-4 space-y-2.5">
-        <label for="calcWeekendFlex" class="flex items-center justify-between gap-3 min-h-[36px] cursor-pointer select-none">
-          <span class="text-sm font-bold" data-i18n="calcWeekendFlexTitle"></span>
-          <input type="checkbox" id="calcWeekendFlex" class="accent-emerald-600 w-4 h-4 shrink-0" />
-        </label>
-        <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcWeekendFlexDesc"></p>
-        <div id="calcWeekendBoostWrap" class="hidden space-y-2 pt-1">
-          <div class="flex flex-wrap items-center gap-1.5" role="group" data-i18n-aria-label="calcWeekendBoostLabel">
-            <button
-              type="button"
-              data-action="calc-weekend-boost"
-              data-boost="5"
-              aria-pressed="false"
-              class="range-btn border border-slate-200 dark:border-night-border mono">+5%</button>
-            <button
-              type="button"
-              data-action="calc-weekend-boost"
-              data-boost="10"
-              aria-pressed="false"
-              class="range-btn border border-slate-200 dark:border-night-border mono">+10%</button>
-            <button
-              type="button"
-              data-action="calc-weekend-boost"
-              data-boost="12"
-              aria-pressed="false"
-              class="range-btn border border-slate-200 dark:border-night-border mono">+12%</button>
-            <button
-              type="button"
-              data-action="calc-weekend-boost"
-              data-boost="15"
-              aria-pressed="false"
-              class="range-btn border border-slate-200 dark:border-night-border mono">+15%</button>
+      <!-- Optional & advanced settings stay collapsed by default so everyday setup stays calm -->
+      <details id="calcAdvanced" class="panel p-4 text-sm">
+        <summary class="font-bold flex items-center justify-between gap-2 min-h-[28px]">
+          <span class="flex items-center gap-2 min-w-0">
+            <span data-i18n="calcAdvTitle"></span>
+            <span
+              id="calcAdvBadge"
+              class="hidden px-2 py-0.5 rounded-full text-xs font-bold
+                     bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"></span>
+          </span>
+          <svg class="icon chev transition shrink-0" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+        </summary>
+        <div class="mt-3 pt-3 border-t border-slate-100 dark:border-night-border space-y-4">
+          <div class="space-y-2">
+            <label for="calcWeekendFlex" class="flex items-center justify-between gap-3 min-h-[36px] cursor-pointer select-none">
+              <span class="text-xs font-bold" data-i18n="calcWeekendFlexTitle"></span>
+              <input type="checkbox" id="calcWeekendFlex" class="accent-emerald-600 w-4 h-4 shrink-0" />
+            </label>
+            <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcWeekendFlexDesc"></p>
+            <div id="calcWeekendBoostWrap" class="hidden space-y-2 pt-1">
+              <div class="flex flex-wrap items-center gap-1.5" role="group" data-i18n-aria-label="calcWeekendBoostLabel">
+                <button
+                  type="button"
+                  data-action="calc-weekend-boost"
+                  data-boost="5"
+                  aria-pressed="false"
+                  class="range-btn border border-slate-200 dark:border-night-border mono">+5%</button>
+                <button
+                  type="button"
+                  data-action="calc-weekend-boost"
+                  data-boost="10"
+                  aria-pressed="false"
+                  class="range-btn border border-slate-200 dark:border-night-border mono">+10%</button>
+                <button
+                  type="button"
+                  data-action="calc-weekend-boost"
+                  data-boost="12"
+                  aria-pressed="false"
+                  class="range-btn border border-slate-200 dark:border-night-border mono">+12%</button>
+                <button
+                  type="button"
+                  data-action="calc-weekend-boost"
+                  data-boost="15"
+                  aria-pressed="false"
+                  class="range-btn border border-slate-200 dark:border-night-border mono">+15%</button>
+              </div>
+              <p id="calcWeekendPreview" class="text-xs font-bold text-emerald-700 dark:text-emerald-400 mono text-pretty" aria-live="polite"></p>
+            </div>
           </div>
-          <p id="calcWeekendPreview" class="text-xs font-bold text-emerald-700 dark:text-emerald-400 mono text-pretty" aria-live="polite"></p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-3 pt-3 border-t border-slate-100 dark:border-night-border">
+            <div class="flex flex-col gap-1">
+              <label for="calc-targetWeight" class="text-xs font-bold" data-i18n="calcTargetWeightLabel"></label>
+              <div class="relative flex items-center">
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  data-numeric
+                  data-calc-opt="targetWeight"
+                  id="calc-targetWeight"
+                  autocomplete="off"
+                  placeholder="25–250"
+                  aria-describedby="calc-tw-hint"
+                  class="field w-full pr-9 mono" />
+                <span class="absolute right-2.5 text-xs text-slate-500 mono">kg</span>
+              </div>
+              <p id="calc-tw-hint" class="text-xs text-slate-500 dark:text-slate-400 text-pretty"></p>
+            </div>
+            <div id="calcBfField" class="flex flex-col gap-1">
+              <label for="calc-bodyFatPct" class="text-xs font-bold" data-i18n="calcBodyFatLabel"></label>
+              <div class="relative flex items-center">
+                <input
+                  type="text"
+                  inputmode="decimal"
+                  data-numeric
+                  data-calc-opt="bodyFatPct"
+                  id="calc-bodyFatPct"
+                  autocomplete="off"
+                  placeholder="5–60"
+                  aria-describedby="calc-bf-hint"
+                  class="field w-full pr-8 mono" />
+                <span class="absolute right-2.5 text-xs text-slate-500 mono">%</span>
+              </div>
+              <p id="calc-bf-hint" class="text-xs text-slate-500 dark:text-slate-400 text-pretty"></p>
+            </div>
+          </div>
         </div>
-      </div>
+      </details>
 
       <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcDisclaimer"></p>
 

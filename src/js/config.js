@@ -224,14 +224,11 @@ const CALC_OPT_BOUNDS = {
   targetWeight: { min: CONFIG.weight.min, max: CONFIG.weight.max, step: 0.5 }
 };
 const CUSTOM_GOAL_MAX = { cal: 10000, macro: 1500 };
-const CALC_GOAL_MODES = [
-  { id: 'lose', label: 'calcModeLose' },
-  { id: 'maintain', label: 'calcModeMaintain' },
-  { id: 'gain', label: 'calcModeGain' },
-  { id: 'recomp', label: 'calcModeRecomp' },
+const GOAL_MODES = ['lose', 'maintain', 'gain', 'recomp', 'custom'];
+const CALC_UI_MODES = [
+  { id: 'recommended', label: 'calcModeRecommended' },
   { id: 'custom', label: 'calcModeCustom' }
 ];
-const GOAL_MODES = CALC_GOAL_MODES.map(m => m.id);
 const ACTIVITY_LEVELS = [
   { factor: 1.2, label: 'act1' }, { factor: 1.375, label: 'act2' }, { factor: 1.55, label: 'act3' },
   { factor: 1.725, label: 'act4' }, { factor: 1.9, label: 'act5' }

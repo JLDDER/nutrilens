@@ -100,7 +100,9 @@ const calcSliderTemplate = s => `
       min="${s.min}" max="${s.max}" step="${s.step}" data-i18n-aria-label="${s.label}" />
     ${s.key === 'deficit'
       ? '<p id="calc-live-deficit" class="text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></p>'
-      : ''}
+      : s.key === 'protein_g_kg'
+        ? '<p id="calc-live-protein" class="text-xs font-bold text-emerald-700 dark:text-emerald-400 mono" aria-live="polite"></p>'
+        : ''}
     <p id="calc-range-hint-${s.key}" class="text-xs text-slate-500 dark:text-slate-400 -mt-1 text-pretty">
       ${s.hint ? `<span data-i18n="${s.hint}"></span> ` : ''}<span class="mono">(${s.min}–${s.max})</span>
     </p>
@@ -115,7 +117,7 @@ const activitySelectTemplate = () => `
   </div>`;
 
 const calcModeButton = m => `<button type="button" data-action="calc-mode" data-mode="${m.id}" aria-pressed="false"
-  class="px-3 py-1.5 min-h-[36px] rounded-full border text-xs transition
+  class="px-4 py-1.5 min-h-[36px] rounded-full text-sm transition
          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
          dark:focus-visible:ring-emerald-400" data-i18n="${m.label}"></button>`;
 
@@ -123,7 +125,7 @@ function renderStaticTemplates() {
   $('#macroBars').innerHTML = MACROS.map(macroBarTemplate).join('');
   $('#uploadSlots').innerHTML = UPLOAD_SLOTS.map(uploadSlotTemplate).join('');
   const modes = $('#calcModes');
-  if (modes) modes.innerHTML = CALC_GOAL_MODES.map(calcModeButton).join('');
+  if (modes) modes.innerHTML = CALC_UI_MODES.map(calcModeButton).join('');
   $('#calcBody').innerHTML = CALC_SLIDERS.body.map(calcSliderTemplate).join('') + activitySelectTemplate();
   $('#calcStrategy').innerHTML = CALC_SLIDERS.strategy.map(calcSliderTemplate).join('');
 }
@@ -649,7 +651,7 @@ function renderWeight() {
 /** Explains the numbers: BMR method, then protein → fat → carbs, each as grams ↔ kcal. */
 function renderCalcExplain(cs, r) {
   const methodEl = $('#calc-bmr-method');
-  if (methodEl) methodEl.textContent = r.bmrMethod === 'katch' ? t('calcBmrKatch', { lbm: r.lbm }) : t('calcBmrMifflin');
+  if (methodEl) methodEl.textContent = t('calcBmrMifflin');
   const v = {
     w: r.proteinRefWeight, pk: cs.protein_g_kg, fp: cs.fat_pct, cal: fmtNum(r.target),
     p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal)
@@ -663,11 +665,9 @@ function renderCalcExplain(cs, r) {
       + line('text-sky-600 dark:text-sky-300', 'calcExplainCustomF');
     return;
   }
-  const basisNote = r.proteinBasis === 'adj'
-    ? `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainBasisAdj', { bmi: r.bmi.toFixed(1), ref: r.proteinRefWeight }))}</div>`
-    : r.proteinBasis === 'lbm' && r.proteinRefWeight < cs.weight
-      ? `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainBasisLbm', { bf: cs.bodyFatPct, lbm: r.lbm, ref: r.proteinRefWeight }))}</div>`
-      : '';
+  const basisNote = r.proteinBasis === 'lbm' && r.proteinRefWeight < cs.weight
+    ? `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainBasisLbm', { bf: cs.bodyFatPct, lbm: r.lbm, ref: r.proteinRefWeight }))}</div>`
+    : '';
   $('#calcExplain').innerHTML = `<div class="font-bold">${esc(t('calcExplainHead'))}</div>`
     + basisNote + line('text-rose-600 dark:text-rose-300', 'calcExplainP') + line('text-sky-600 dark:text-sky-300', 'calcExplainF')
     + line('text-amber-700 dark:text-amber-400', r.overflow ? 'calcExplainCZero' : 'calcExplainC');
@@ -891,22 +891,34 @@ function renderAnalysisTotals() {
 }
 
 const CALC_MODE_CLS = {
-  on: 'px-3 py-1.5 min-h-[36px] rounded-full border text-xs font-bold transition bg-emerald-600 border-emerald-600 '
-    + 'text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
-  off: 'px-3 py-1.5 min-h-[36px] rounded-full border text-xs font-normal transition bg-white dark:bg-night-panel '
-    + 'border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200 hover:border-emerald-400 '
+  on: 'px-4 py-1.5 min-h-[36px] rounded-full text-sm font-bold transition bg-emerald-600 text-white '
+    + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
+  off: 'px-4 py-1.5 min-h-[36px] rounded-full text-sm font-normal transition text-slate-600 dark:text-slate-300 '
+    + 'hover:text-slate-900 dark:hover:text-white '
     + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
 };
 
 function renderCalcModes(cs, r) {
-  const mode = cs.goalMode || 'lose', isCustom = mode === 'custom';
+  const isCustom = cs.goalMode === 'custom', uiMode = isCustom ? 'custom' : 'recommended';
   $$('[data-action="calc-mode"]').forEach(b => {
-    const on = b.dataset.mode === mode;
+    const on = b.dataset.mode === uiMode;
     b.className = CALC_MODE_CLS[on ? 'on' : 'off'];
     b.setAttribute('aria-pressed', String(on));
   });
+  $('#calcBodyCard')?.classList.toggle('hidden', isCustom);
+  $('#calcBfField')?.classList.toggle('hidden', isCustom);
   $('#calcStrategy')?.classList.toggle('hidden', isCustom);
   $('#calcCustomBox')?.classList.toggle('hidden', !isCustom);
+  const titleEl = $('#calcStrategyTitle');
+  if (titleEl) {
+    titleEl.dataset.i18n = isCustom ? 'calcCustomTitle' : 'calcStrategyTitle';
+    titleEl.textContent = t(titleEl.dataset.i18n);
+  }
+  const badgeEl = $('#calcGoalBadge');
+  if (badgeEl) {
+    badgeEl.classList.toggle('hidden', isCustom);
+    if (!isCustom) badgeEl.textContent = t('calcGoalBadge_' + deriveGoalMode(cs));
+  }
   if (isCustom) {
     const cg = cs.customGoals || goalsFromMacros(r);
     for (const k of ['cal', 'p', 'c', 'f']) {
@@ -920,6 +932,7 @@ function renderCalcModes(cs, r) {
 }
 
 function renderCalcOptionalFields(cs, r) {
+  const isCustom = cs.goalMode === 'custom';
   const bfEl = $('#calc-bodyFatPct'), twEl = $('#calc-targetWeight');
   if (bfEl && document.activeElement !== bfEl) {
     bfEl.value = cs.bodyFatPct ?? '';
@@ -931,11 +944,9 @@ function renderCalcOptionalFields(cs, r) {
   }
   const bfHint = $('#calc-bf-hint');
   if (bfHint) {
-    bfHint.textContent = r.bmrMethod === 'katch'
-      ? t('calcBfHintKatch', { lbm: r.lbm })
-      : r.proteinBasis === 'adj'
-        ? t('calcBfHintAdj', { bmi: r.bmi.toFixed(1), ref: r.proteinRefWeight })
-        : t('calcBfHintOpt');
+    bfHint.textContent = r.proteinBasis === 'lbm'
+      ? t('calcBfHintLbm', { lbm: r.lbm, ref: r.proteinRefWeight })
+      : t('calcBfHintOpt');
   }
   const twHint = $('#calc-tw-hint');
   if (twHint) {
@@ -945,6 +956,18 @@ function renderCalcOptionalFields(cs, r) {
         ? t('calcTwHintReached')
         : t('calcTwHintDiff', { d: `${diff > 0 ? '+' : ''}${diff.toFixed(1)}` });
     } else twHint.textContent = t('calcTwHintOpt');
+  }
+  const livePro = $('#calc-live-protein');
+  if (livePro) {
+    livePro.textContent = r.proteinBasis === 'lbm' && r.proteinRefWeight < cs.weight
+      ? t('calcProteinLiveLbm', { bf: cs.bodyFatPct, ref: r.proteinRefWeight, pk: cs.protein_g_kg, g: r.p.g })
+      : t('calcProteinLiveBw', { w: r.proteinRefWeight, pk: cs.protein_g_kg, g: r.p.g });
+  }
+  const advBadge = $('#calcAdvBadge');
+  if (advBadge) {
+    const active = (cs.weekendFlex ? 1 : 0) + (cs.targetWeight != null ? 1 : 0) + (!isCustom && cs.bodyFatPct != null ? 1 : 0);
+    advBadge.classList.toggle('hidden', active === 0);
+    if (active > 0) advBadge.textContent = t('calcAdvActive', { n: active });
   }
 }
 

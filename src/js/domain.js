@@ -8,8 +8,6 @@
 /** Energy per gram (Atwater factors). */
 const KCAL_PER_G = { p: 4, c: 4, f: 9 };
 const KCAL_PER_KG = 7700;
-const BMI_ADJ_THRESHOLD = 27.5;
-const BMI_IBW_REF = 24;
 const BMI_UNDERWEIGHT = 18.5;
 const FAT_FLOOR_MIN_G = 35;
 const FAT_FLOOR_G_KG = 0.6;
@@ -25,21 +23,18 @@ function validBodyFatPct(v) {
   return Number.isFinite(n) && n >= CALC_OPT_BOUNDS.bodyFatPct.min && n <= CALC_OPT_BOUNDS.bodyFatPct.max ? round1(n) : null;
 }
 
-/** Resolves BMR formula (Katch-McArdle when body fat % is known, else Mifflin-St Jeor) and protein reference weight. */
+/**
+ * Resolves BMR (always Mifflin-St Jeor so optional fields never alter calorie estimates)
+ * and protein reference weight (actual body weight by default, or LBM-scaled only when body fat % is explicitly entered).
+ */
 function computeBodyBasis(s) {
   const bmi = round1(computeBmi(s.weight, s.height));
+  const bmr = 10 * s.weight + 6.25 * s.height - 5 * s.age + (s.gender === 'female' ? -161 : 5);
   const bf = validBodyFatPct(s.bodyFatPct);
   if (bf !== null) {
     const rawLbm = s.weight * (1 - bf / 100);
-    const bmr = 370 + 21.6 * rawLbm;
     const proteinRefWeight = round1(Math.min(s.weight, rawLbm / LBM_REF_DIVISOR));
-    return { bmi, lbm: round1(rawLbm), bmr, bmrMethod: 'katch', proteinRefWeight, proteinBasis: 'lbm' };
-  }
-  const bmr = 10 * s.weight + 6.25 * s.height - 5 * s.age + (s.gender === 'female' ? -161 : 5);
-  if (bmi > BMI_ADJ_THRESHOLD) {
-    const ibw = BMI_IBW_REF * ((s.height / 100) ** 2);
-    const adjWeight = ibw + 0.25 * (s.weight - ibw);
-    return { bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(Math.min(s.weight, adjWeight)), proteinBasis: 'adj' };
+    return { bmi, lbm: round1(rawLbm), bmr, bmrMethod: 'mifflin', proteinRefWeight, proteinBasis: 'lbm' };
   }
   return { bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(s.weight), proteinBasis: 'bw' };
 }

@@ -514,9 +514,10 @@ function sanitizeCustomGoals(cg) {
   return cal > 0 ? { cal, p, c, f } : null;
 }
 function deriveGoalMode(out) {
-  if (out.deficit === 0) return 'maintain';
-  if (out.deficit < 0) return 'gain';
-  return out.deficit <= 5 && out.protein_g_kg >= 1.9 ? 'recomp' : 'lose';
+  const def = num(out?.deficit, 0), pk = num(out?.protein_g_kg, 0);
+  if (def < 0) return 'gain';
+  if (def === 0) return pk >= 1.8 ? 'recomp' : 'maintain';
+  return def <= 5 && pk >= 1.8 ? 'recomp' : 'lose';
 }
 function sanitizeCalcProfile(p) {
   const src = p && typeof p === 'object' && !Array.isArray(p) ? p : {};

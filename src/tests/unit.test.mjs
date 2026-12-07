@@ -3472,11 +3472,11 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.deepEqual(plain(detail(gap2, 7, 14)), { delta: -0.4, days: 2, baseDate: '2026-10-09', nearWeek: false });
   });
 
-  test('Part B1: Katch-McArdle BMR + LBM protein, high-BMI Adjusted Body Weight cap, and zero normal-BMI regression', () => {
+  test('Part B1: Mifflin-St Jeor calorie invariance (bodyFatPct never alters calories), full BW protein by default, LBM protein only when bodyFatPct is set', () => {
     const a = loadApp();
     const cm = a.get('computeMacros'), bmiFn = a.get('computeBmi');
 
-    // Normal BMI (70 kg / 170 cm -> BMI 24.2): unchanged Mifflin-St Jeor & full BW protein
+    // Normal BMI (70 kg / 170 cm -> BMI 24.2): Mifflin-St Jeor & full BW protein
     const normal = plain(cm({ gender: 'male', weight: 70, height: 170, age: 30, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22 }));
     assert.equal(normal.bmrMethod, 'mifflin');
     assert.equal(normal.proteinBasis, 'bw');
@@ -3486,26 +3486,33 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.equal(normal.p.g, 126);
     assert.equal(normal.lbm, null);
 
-    // High BMI without BF% (140 kg / 175 cm -> BMI 45.7): Adjusted BW = 73.5 + 0.25*(140-73.5) = 90.1 kg -> 162 g protein
-    near(bmiFn(140, 175), 45.714, 0.01);
-    const highBmi = plain(cm({ gender: 'male', weight: 140, height: 175, age: 35, activity: 1.375, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
+    // High BMI without BF% (88.6 kg / 168 cm -> BMI 31.4): uses actual BW (88.6 × 2.0 = 177 g), zero hidden AdjBW override
+    near(bmiFn(88.6, 168), 31.39, 0.02);
+    const highBmi = plain(cm({ gender: 'male', weight: 88.6, height: 168, age: 32, activity: 1.55, deficit: 25, protein_g_kg: 2.0, fat_pct: 25 }));
     assert.equal(highBmi.bmrMethod, 'mifflin');
-    assert.equal(highBmi.proteinBasis, 'adj');
-    assert.equal(highBmi.proteinRefWeight, 90.1);
-    assert.equal(highBmi.p.g, 162);
+    assert.equal(highBmi.proteinBasis, 'bw');
+    assert.equal(highBmi.proteinRefWeight, 88.6);
+    assert.equal(highBmi.bmr, 1781);
+    assert.equal(highBmi.target, 2070);
+    assert.equal(highBmi.p.g, 177);
 
-    // Body fat % provided (80 kg, 35% BF -> LBM 52 kg -> Katch BMR = round(370 + 21.6*52) = 1493, ref = 52/0.8 = 65 kg)
-    const katch = plain(cm({ gender: 'female', weight: 80, height: 165, age: 30, activity: 1.375, deficit: 15, protein_g_kg: 1.8, fat_pct: 25, bodyFatPct: 35 }));
-    assert.equal(katch.bmrMethod, 'katch');
-    assert.equal(katch.proteinBasis, 'lbm');
-    assert.equal(katch.lbm, 52);
-    assert.equal(katch.bmr, 1493);
-    assert.equal(katch.proteinRefWeight, 65);
-    assert.equal(katch.p.g, 117);
+    // Body fat % provided (80 kg, 35% BF -> LBM 52 kg): BMR & target calories STAY Mifflin-St Jeor (unchanged!), protein uses LBM ref 65 kg
+    const baseNoBf = plain(cm({ gender: 'female', weight: 80, height: 165, age: 30, activity: 1.375, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
+    const withBf = plain(cm({ gender: 'female', weight: 80, height: 165, age: 30, activity: 1.375, deficit: 15, protein_g_kg: 1.8, fat_pct: 25, bodyFatPct: 35 }));
+    assert.equal(withBf.bmrMethod, 'mifflin');
+    assert.equal(withBf.bmr, baseNoBf.bmr, 'optional bodyFatPct must not change BMR');
+    assert.equal(withBf.tdee, baseNoBf.tdee, 'optional bodyFatPct must not change TDEE');
+    assert.equal(withBf.target, baseNoBf.target, 'optional bodyFatPct must not change daily calorie target');
+    assert.equal(withBf.proteinBasis, 'lbm');
+    assert.equal(withBf.lbm, 52);
+    assert.equal(withBf.proteinRefWeight, 65);
+    assert.equal(withBf.p.g, 117);
 
-    // Lean lifter with BF% 15% (70 kg -> LBM 59.5, 59.5/0.8 = 74.4 capped to 70 kg)
+    // Lean lifter with BF% 15% (70 kg -> LBM 59.5, 59.5/0.8 = 74.4 capped to 70 kg; calories unchanged)
+    const leanBase = plain(cm({ gender: 'male', weight: 70, height: 175, age: 25, activity: 1.55, deficit: 0, protein_g_kg: 2.0, fat_pct: 25 }));
     const lean = plain(cm({ gender: 'male', weight: 70, height: 175, age: 25, activity: 1.55, deficit: 0, protein_g_kg: 2.0, fat_pct: 25, bodyFatPct: 15 }));
-    assert.equal(lean.bmrMethod, 'katch');
+    assert.equal(lean.bmrMethod, 'mifflin');
+    assert.equal(lean.target, leanBase.target);
     assert.equal(lean.proteinBasis, 'lbm');
     assert.equal(lean.proteinRefWeight, 70);
     assert.equal(lean.p.g, 140);
@@ -3542,42 +3549,48 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.equal(errToasts.at(-1)?.msg, a.get('t')('calcOverflowBlock'));
   });
 
-  test('Part B3: 5 goal modes, custom mode P/C/F-kcal sync, target weight timeline, renderCalc UI, and legacy JSON backup compatibility', () => {
+  test('Part B3: 2-tab Recommended/Custom toggle, dynamic goal badge, custom P/C/F-kcal sync, target weight timeline, and legacy JSON backup compatibility', () => {
     class FakeFileReader { readAsText(file) { this.onload?.({ target: { result: file.text } }); } }
     const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
     a.run('renderAll = () => {}; modal.close = () => {}; toast = () => {};');
 
     // Mount calc DOM elements for end-to-end renderCalc verification
     const calcIds = ['calc-bmr', 'calc-tdee', 'calc-target', 'calc-p-g', 'calc-c-g', 'calc-f-g',
-      'calc-live-deficit', 'calcWarn', 'calcBmrWarn', 'calc-bmr-flag', 'calcLowCarbWarn',
+      'calc-live-deficit', 'calc-live-protein', 'calcWarn', 'calcBmrWarn', 'calc-bmr-flag', 'calcLowCarbWarn',
       'calcLowFatWarn', 'calcUnderweightWarn', 'calcPaceLine', 'calcExplain', 'calc-bmr-method',
-      'calc-bf-hint', 'calc-tw-hint', 'calcStrategy', 'calcCustomBox', 'saveGoalsBtn'];
+      'calc-bf-hint', 'calc-tw-hint', 'calcBodyCard', 'calcBfField', 'calcStrategy', 'calcCustomBox',
+      'calcStrategyTitle', 'calcGoalBadge', 'calcAdvBadge', 'saveGoalsBtn'];
     const els = Object.fromEntries(calcIds.map(id => [id, mkEl('div', { id })]));
     const bfInp = mkEl('input', { id: 'calc-bodyFatPct' });
     const twInp = mkEl('input', { id: 'calc-targetWeight' });
     const customInps = Object.fromEntries(['cal', 'p', 'c', 'f'].map(k => [k, mkEl('input', { id: 'calc-custom-' + k })]));
     body.append(...Object.values(els), bfInp, twInp, ...Object.values(customInps));
 
-    // Quick goal modes including sedentary lose=12%, active lose=15%, recomp=5% + 2.0 g/kg, custom
-    a.get('state').calcDraft = { ...a.get('DEFAULT_CALC'), activity: 1.2 };
-    a.get('applyCalcMode')('lose');
-    assert.equal(a.get('state').calcDraft.deficit, 12);
-    a.get('state').calcDraft.activity = 1.55;
-    a.get('applyCalcMode')('lose');
-    assert.equal(a.get('state').calcDraft.deficit, 15);
-    a.get('applyCalcMode')('maintain');
-    assert.equal(a.get('state').calcDraft.deficit, 0);
-    a.get('applyCalcMode')('gain');
-    assert.equal(a.get('state').calcDraft.deficit, -10);
-    a.get('applyCalcMode')('recomp');
-    assert.equal(a.get('state').calcDraft.deficit, 5);
-    assert.equal(a.get('state').calcDraft.protein_g_kg, 2.0);
+    // Recommended mode dynamically classifies lose / maintain / gain / recomp from deficit + protein_g_kg
+    a.get('state').calcDraft = { ...a.get('DEFAULT_CALC'), weight: 88.6, height: 168, age: 32, deficit: 25, protein_g_kg: 2.0, fat_pct: 25 };
+    a.get('renderCalc')();
+    assert.equal(els.calcBodyCard.classList.contains('hidden'), false);
+    assert.equal(els.calcGoalBadge.textContent, a.get('t')('calcGoalBadge_lose'));
+    assert.equal(els['calc-live-protein'].textContent, '→ 88.6 kg × 2 = 177 g');
+    assert.equal(els.calcAdvBadge.classList.contains('hidden'), true);
 
-    // Custom mode editing P/C/F updates kcal; editing kcal adjusts C; renderCalc updates DOM cleanly
+    a.get('state').calcDraft.deficit = 0; a.get('state').calcDraft.protein_g_kg = 1.6;
+    a.get('renderCalc')();
+    assert.equal(els.calcGoalBadge.textContent, a.get('t')('calcGoalBadge_maintain'));
+    a.get('state').calcDraft.protein_g_kg = 1.9;
+    a.get('renderCalc')();
+    assert.equal(els.calcGoalBadge.textContent, a.get('t')('calcGoalBadge_recomp'));
+    a.get('state').calcDraft.deficit = -10;
+    a.get('renderCalc')();
+    assert.equal(els.calcGoalBadge.textContent, a.get('t')('calcGoalBadge_gain'));
+
+    // Custom mode hides body card & sliders, shows 4 direct inputs; editing P/C/F updates kcal; editing kcal adjusts C
     a.get('applyCalcMode')('custom');
     assert.equal(a.get('state').calcDraft.goalMode, 'custom');
+    assert.equal(els.calcBodyCard.classList.contains('hidden'), true);
     assert.equal(els.calcStrategy.classList.contains('hidden'), true);
     assert.equal(els.calcCustomBox.classList.contains('hidden'), false);
+    assert.equal(els.calcGoalBadge.classList.contains('hidden'), true);
     const mkInp = (field, value) => ({ dataset: { calcCustom: field }, value: String(value), classList: { toggle() {}, remove() {} }, setAttribute() {}, removeAttribute() {} });
     a.get('onCalcCustomInput')(mkInp('p', 150));
     a.get('onCalcCustomInput')(mkInp('f', 60));
@@ -3765,20 +3778,15 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     }
   });
 
-  test('Review Fix 3: BMI thresholds use 1-decimal rounded BMI consistently (no BMI 27.5 > 27.5 or BMI 18.5 < 18.5 contradictions)', () => {
+  test('Review Fix 3: BMI 18.5 underweight guard uses 1-decimal rounded BMI consistently and high BMI keeps full BW protein', () => {
     const a = loadApp();
     const cm = a.get('computeMacros');
 
-    // 79.55 kg / 170 cm -> rawBmi 27.526, rounded 27.5 -> NOT > 27.5 -> proteinBasis 'bw'
-    const at275 = plain(cm({ gender: 'male', weight: 79.55, height: 170, age: 30, activity: 1.55, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
-    assert.equal(at275.bmi, 27.5);
-    assert.equal(at275.proteinBasis, 'bw');
-    assert.equal(at275.proteinRefWeight, 79.6);
-
-    // 79.7 kg / 170 cm -> rawBmi 27.578, rounded 27.6 -> > 27.5 -> proteinBasis 'adj'
+    // High BMI without BF% keeps full body weight for protein (no silent AdjBW reduction)
     const at276 = plain(cm({ gender: 'male', weight: 79.7, height: 170, age: 30, activity: 1.55, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
     assert.equal(at276.bmi, 27.6);
-    assert.equal(at276.proteinBasis, 'adj');
+    assert.equal(at276.proteinBasis, 'bw');
+    assert.equal(at276.proteinRefWeight, 79.7);
 
     // 53.4 kg / 170 cm -> rawBmi 18.478, rounded 18.5 -> NOT < 18.5 -> underweightCut false (formula & custom)
     const at185 = plain(cm({ gender: 'female', weight: 53.4, height: 170, age: 25, activity: 1.375, deficit: 15, protein_g_kg: 1.6, fat_pct: 25 }));
@@ -3824,7 +3832,7 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.equal(plain(a.get('globalThis.__r4Toasts')).at(-1)?.msg, a.get('t')('calcTargetPositive'));
   });
 
-  test('Review Fix 5: canonical calcDraftSnapshot prevents false-positive dirtyGuard on lose->custom->lose and Reset at defaults', () => {
+  test('Review Fix 5: canonical calcDraftSnapshot prevents false-positive dirtyGuard on recommended->custom->recommended and Reset at defaults', () => {
     const { app: a } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
     a.run('renderCalc = () => {}; modal.open = () => {}; toast = () => {};');
 
@@ -3833,11 +3841,11 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     a.get('openGoalModal')();
     assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false);
 
-    // Switching lose -> custom -> lose leaves customGoals populated on draft, yet snapshot must remain clean
+    // Switching recommended -> custom -> recommended leaves customGoals populated on draft, yet snapshot must remain clean
     a.get('applyCalcMode')('custom');
     assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
-    a.get('applyCalcMode')('lose');
-    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'lose -> custom -> lose must not leave false-positive dirty flag');
+    a.get('applyCalcMode')('recommended');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'recommended -> custom -> recommended must not leave false-positive dirty flag');
 
     // Opening at DEFAULT_CALC and clicking Reset must remain clean despite key order
     a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC') });
@@ -4305,25 +4313,25 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
 
     a.get('openGoalModal')();
     assert.equal(a.get('state').calcDraft.adaptiveTdee, 2250);
-    // Non-formula edits keep adaptiveTdee intact
+    // Non-formula edits keep adaptiveTdee intact (including optional bodyFatPct since it does not alter BMR/TDEE)
     a.get('onCalcInput')(mkInp({ calc: 'deficit' }, 20));
     a.get('stepCalc')('protein_g_kg', 1);
     a.get('onCalcInput')(mkInp({ calc: 'fat_pct' }, 25));
     a.get('onCalcOptInput')(mkInp({ calcOpt: 'targetWeight' }, '70'));
+    a.get('onCalcOptInput')(mkInp({ calcOpt: 'bodyFatPct' }, '20'));
+    a.get('onCalcOptCommit')(mkInp({ calcOpt: 'bodyFatPct' }, '22.5'));
     a.get('CHANGE_HANDLERS').calcWeekendFlex({ checked: true });
     // No-op formula commits / same-gender clicks also keep adaptiveTdee intact
     a.get('onCalcCommit')(mkInp({ calc: 'age' }, '30'));
     a.get('ACTIONS')['calc-gender']({ dataset: { gender: 'male' } });
     assert.equal(a.get('state').calcDraft.adaptiveTdee, 2250, 'non-formula edits & no-ops must keep adaptiveTdee intact');
 
-    // Formula inputs each clear adaptiveTdee: activity, gender, age (stepCalc), height (onCalcCommit), bodyFatPct (onCalcOptInput/Commit)
+    // Formula inputs each clear adaptiveTdee: activity, gender, age (stepCalc), height (onCalcCommit)
     const formulaActions = [
       () => a.get('onCalcInput')(mkInp({ calc: 'activity' }, '1.725', 'select-one')),
       () => a.get('ACTIONS')['calc-gender']({ dataset: { gender: 'female' } }),
       () => a.get('stepCalc')('age', 1),
-      () => a.get('onCalcCommit')(mkInp({ calc: 'height' }, '180')),
-      () => a.get('onCalcOptInput')(mkInp({ calcOpt: 'bodyFatPct' }, '20')),
-      () => a.get('onCalcOptCommit')(mkInp({ calcOpt: 'bodyFatPct' }, '22.5'))
+      () => a.get('onCalcCommit')(mkInp({ calc: 'height' }, '180'))
     ];
     for (const runEdit of formulaActions) {
       a.get('openGoalModal')();
@@ -5206,29 +5214,26 @@ describe('v16 QA Fixes — 13 findings regression tests', () => {
     assert.equal(twInp.getAttribute('aria-invalid'), null);
     assert.match(plain(a.get('globalThis.__qaToasts')).at(-1).m, /25–250/);
 
-    // QA #5: lose (20%, 1.8) -> custom -> lose and lose -> recomp -> lose keep initial deficit & protein with clean dirtyGuard
+    // QA #5: recommended -> custom -> recommended keeps sliders untouched and stays clean; slider edits derive goalMode dynamically
     a.get('applyCalcMode')('custom');
     assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
-    a.get('applyCalcMode')('lose');
+    a.get('applyCalcMode')('recommended');
     assert.equal(a.get('state').calcDraft.deficit, 20);
     assert.equal(a.get('state').calcDraft.protein_g_kg, 1.8);
-    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'lose (20%) -> custom -> lose must stay clean');
+    assert.equal(a.get('state').calcDraft.goalMode, 'lose');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'recommended -> custom -> recommended must stay clean');
 
-    a.get('applyCalcMode')('recomp');
-    assert.equal(a.get('state').calcDraft.deficit, 5);
-    assert.equal(a.get('state').calcDraft.protein_g_kg, 2.0);
-    a.get('applyCalcMode')('lose');
-    assert.equal(a.get('state').calcDraft.deficit, 20, 'lose -> recomp -> lose must restore initial 20% deficit');
-    assert.equal(a.get('state').calcDraft.protein_g_kg, 1.8, 'lose -> recomp -> lose must restore initial 1.8 g/kg protein');
-    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'lose -> recomp -> lose must not trigger false dirty prompt');
-
-    // Manual slider edit unlocks preset on subsequent mode click
-    const defEl = mkEl('input', { id: 'calc-num-deficit', type: 'text', dataset: { calc: 'deficit' }, value: '18' });
-    body.append(defEl);
+    // Moving deficit & protein sliders updates derived goalMode dynamically (lose / recomp / maintain / gain)
+    const defEl = mkEl('input', { id: 'calc-num-deficit', type: 'text', dataset: { calc: 'deficit' }, value: '0' });
+    const proEl = mkEl('input', { id: 'calc-num-protein_g_kg', type: 'text', dataset: { calc: 'protein_g_kg' }, value: '1.6' });
+    body.append(defEl, proEl);
     a.get('onCalcInput')(defEl);
-    a.get('applyCalcMode')('recomp');
-    a.get('applyCalcMode')('lose');
-    assert.equal(a.get('state').calcDraft.deficit, 15, 'after manual deficit edit, lose uses activity preset 15%');
+    assert.equal(a.get('state').calcDraft.goalMode, 'recomp', 'deficit 0 + protein 1.8 derives recomp');
+    a.get('onCalcInput')(proEl);
+    assert.equal(a.get('state').calcDraft.goalMode, 'maintain', 'deficit 0 + protein 1.6 derives maintain');
+    defEl.value = '-10';
+    a.get('onCalcInput')(defEl);
+    assert.equal(a.get('state').calcDraft.goalMode, 'gain', 'negative deficit derives gain');
   });
 
   test('QA #4 & #7: Escape strictly closes active top layer, menu/modal open dismisses food search, and combobox supports ARIA + ArrowDown/Up', () => {
@@ -5686,7 +5691,7 @@ describe('Golden-5 Part 1 — Offline safety, Voice guards, Sanitization, Math/R
     assert.equal(sumEl.classList.contains('hidden'), true, 'demo-only meals must keep #weeklySummary hidden');
     assert.equal(sumEl.innerHTML, '');
 
-    // applyCalcMode: custom -> lose -> custom reverts cleanly to non-dirty
+    // applyCalcMode: custom -> recommended -> custom reverts cleanly to non-dirty
     const cApp = loadApp();
     cApp.run('modal.open = () => {}; renderCalc = () => {};');
     cApp.get('db').saveCalcProfile({
@@ -5695,10 +5700,10 @@ describe('Golden-5 Part 1 — Offline safety, Voice guards, Sanitization, Math/R
     });
     cApp.get('openGoalModal')();
     assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), false);
-    cApp.get('applyCalcMode')('lose');
+    cApp.get('applyCalcMode')('recommended');
     assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), true);
     cApp.get('applyCalcMode')('custom');
-    assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), false, 'custom -> lose -> custom must revert cleanly to non-dirty');
+    assert.equal(cApp.get('dirtyGuard').isDirty('goalModal'), false, 'custom -> recommended -> custom must revert cleanly to non-dirty');
   });
 });
 
