@@ -3,8 +3,8 @@
  * NutriLens AI — inline SVG weight trend chart (loaded after app.js)
  * ---------------------------------------------------------------------
  * Zero external dependencies: Fritsch-Carlson monotone cubic spline,
- * 7-day moving average, CSS-variable light/dark theming, and mouse /
- * touch / keyboard crosshair & tooltip inspection.
+ * calendar-aware EWMA trend, true calendar X-axis, optional target weight line,
+ * CSS-variable light/dark theming, and mouse / touch / keyboard inspection.
  * ===================================================================== */
 
 const chartsAvailable = () => true;
@@ -83,24 +83,76 @@ function computeWeightYScale(values) {
   return { min: loT / 10, max: hiT / 10, ticks };
 }
 
-/** Selects non-overlapping X-axis label indices, always keeping first and last entries. */
-function pickXLabelIndices(n, plotW, minGap = 62) {
+const CHART_TARGET_MAX_DIST_KG = 15;
+
+/** Normalizes weight chart range ('14', '30', '90', 'all', 0) to positive calendar days or 0 (all). Pure. */
+function normalizeWeightRange(range) {
+  if (range === 'all' || range === 0 || range === '0' || range === null || range === undefined) return 0;
+  const n = Number(range);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+/** Slices a date-sorted weight/trend series by trailing calendar days (0 or 'all' keeps full history). Pure. */
+function sliceByRange(list, range) {
+  if (!Array.isArray(list) || !list.length) return [];
+  const days = normalizeWeightRange(range);
+  if (days <= 0) return list;
+  const cutoff = shiftDate(list.at(-1).date, -(days - 1));
+  return list.filter(w => w.date >= cutoff);
+}
+
+/** Selects non-overlapping X-axis label indices using actual pixel X coordinates, keeping first and last entries. */
+function pickXLabelIndices(points, minGap = 62) {
+  const n = points?.length || 0;
   if (n <= 0) return [];
   if (n === 1) return [0];
-  const maxLabels = Math.max(2, Math.floor(plotW / minGap) + 1);
-  if (n <= maxLabels) return Array.from({ length: n }, (_, i) => i);
-  const stride = Math.ceil((n - 1) / (maxLabels - 1));
-  const out = [];
-  for (let i = 0; i < n - 1; i += stride) out.push(i);
-  const pxPerIdx = plotW / (n - 1);
-  if (out.length > 1 && (n - 1 - out.at(-1)) * pxPerIdx < minGap) out.pop();
+  const endX = points[n - 1].x;
+  if (endX - points[0].x < minGap) return [0];
+  const out = [0];
+  let lastX = points[0].x;
+  for (let i = 1; i < n - 1; i++) {
+    if (points[i].x - lastX >= minGap && endX - points[i].x >= minGap) {
+      out.push(i);
+      lastX = points[i].x;
+    }
+  }
   out.push(n - 1);
   return out;
 }
 
+/** Resolves optional target weight metadata and whether it fits cleanly without squashing the Y-axis. Pure. */
+function resolveTargetLine(rawTw, seriesMin, seriesMax) {
+  if (rawTw === null || rawTw === undefined || String(rawTw).trim() === '') return null;
+  const v = num(rawTw, NaN);
+  if (!Number.isFinite(v) || v < CONFIG.weight.min || v > CONFIG.weight.max) return null;
+  const value = round1(v);
+  const dist = value < seriesMin ? seriesMin - value : value > seriesMax ? value - seriesMax : 0;
+  const direction = value < seriesMin ? 'down' : value > seriesMax ? 'up' : 'in';
+  return { value, inRange: dist <= CHART_TARGET_MAX_DIST_KG, direction };
+}
+
+/** Renders either an in-range horizontal dashed target weight line or a non-squashing edge indicator. Pure. */
+function buildTargetLineSvg(targetInfo, yAt, pad, W, H, targetLabel) {
+  if (!targetInfo) return { svg: '', meta: null };
+  const label = `${targetLabel} ${kg1(targetInfo.value)}`;
+  if (targetInfo.inRange) {
+    const y = svgNum(yAt(targetInfo.value));
+    const labelY = y < pad.top + 18 ? svgNum(y + 13) : svgNum(y - 5);
+    const svg = `<g class="wc-target" aria-hidden="true">`
+      + `<line class="wc-target-line" x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke-dasharray="6 4" />`
+      + `<text class="wc-target-label" x="${W - pad.right}" y="${labelY}" text-anchor="end">${esc(label)}</text></g>`;
+    return { svg, meta: { value: targetInfo.value, inRange: true, y } };
+  }
+  const arrow = targetInfo.direction === 'down' ? '↓' : '↑';
+  const noteY = targetInfo.direction === 'down' ? svgNum(H - pad.bottom - 5) : svgNum(pad.top + 12);
+  const svg = `<g class="wc-target" aria-hidden="true">`
+    + `<text class="wc-target-note" x="${W - pad.right}" y="${noteY}" text-anchor="end">${esc(`${arrow} ${label}`)}</text></g>`;
+  return { svg, meta: { value: targetInfo.value, inRange: false, y: null } };
+}
+
 /**
- * Pure SVG builder for the weight trend chart.
- * Returns `{ svg, points, empty, yTicks, xLabels, yDomain, dailyPath, maPath, width, height }`.
+ * Pure SVG builder for the weight trend chart (EWMA trend + true calendar-day X axis + optional target line).
+ * Returns `{ svg, points, empty, yTicks, xLabels, yDomain, dailyPath, maPath, targetLine, width, height }`.
  */
 function buildWeightChartSvg(list, range = 0, labels = {}, opts = {}) {
   const W = Math.max(260, Math.round(opts.width || 560));
@@ -109,43 +161,46 @@ function buildWeightChartSvg(list, range = 0, labels = {}, opts = {}) {
   const lbl = {
     daily: labels?.daily ?? t('chartDaily'),
     ma: labels?.ma ?? t('chartMA'),
+    target: labels?.target ?? t('chartTarget'),
     empty: labels?.empty ?? t('noData'),
     ariaLabel: labels?.ariaLabel ?? t('weightSecTitle')
   };
-  const clean = (Array.isArray(list) ? list : [])
-    .filter(w => w && typeof w.date === 'string' && Number.isFinite(Number(w.weight)))
-    .map(w => ({ date: w.date, weight: Number(w.weight) }));
-
-  const maAll = movingAverage(clean, 7);                     // compute on the full list before slicing
-  const n = range > 0 ? range : clean.length;
-  const view = clean.slice(-n), maView = maAll.slice(-n);
+  const trendAll = ewmaWeightTrend(list, 7);                 // compute EWMA on full history before slicing
+  const view = sliceByRange(trendAll, range);
 
   if (!view.length) {
     const svg = `<svg class="wc-svg w-full h-full block" viewBox="0 0 ${W} ${H}" role="img"`
       + ` aria-label="${esc(lbl.ariaLabel)}">`
       + `<text class="wc-empty" x="${svgNum(W / 2)}" y="${svgNum(H / 2)}" text-anchor="middle"`
       + ` dominant-baseline="middle">${esc(lbl.empty)}</text></svg>`;
-    return { svg, points: [], empty: true, yTicks: [], xLabels: [], yDomain: null, dailyPath: '', maPath: '', width: W, height: H };
+    return { svg, points: [], empty: true, yTicks: [], xLabels: [], yDomain: null, dailyPath: '', maPath: '',
+      targetLine: null, width: W, height: H };
   }
 
   const plotW = W - pad.left - pad.right;
   const plotH = H - pad.top - pad.bottom;
-  const scale = computeWeightYScale([...view.map(w => w.weight), ...maView]);
+  const seriesVals = [...view.map(w => w.weight), ...view.map(w => w.trend)];
+  const targetInfo = resolveTargetLine(opts.targetWeight, Math.min(...seriesVals), Math.max(...seriesVals));
+  const scale = computeWeightYScale(targetInfo?.inRange ? [...seriesVals, targetInfo.value] : seriesVals);
   const span = scale.max - scale.min;
-  const xAt = i => (view.length === 1 ? pad.left + plotW / 2 : pad.left + (i / (view.length - 1)) * plotW);
+  const firstDate = view[0].date, totalDays = daysBetween(firstDate, view.at(-1).date);
+  const xAt = dateStr => (view.length === 1 || totalDays <= 0
+    ? pad.left + plotW / 2
+    : pad.left + (daysBetween(firstDate, dateStr) / totalDays) * plotW);
   const yAt = v => pad.top + ((scale.max - v) / span) * plotH;
 
   const points = view.map((w, i) => ({
-    index: i, date: w.date, shortDate: w.date.slice(5), weight: w.weight, ma: maView[i],
-    x: svgNum(xAt(i)), y: svgNum(yAt(w.weight)), maY: svgNum(yAt(maView[i]))
+    index: i, date: w.date, shortDate: w.date.slice(5), weight: w.weight, ma: w.trend, trend: w.trend,
+    x: svgNum(xAt(w.date)), y: svgNum(yAt(w.weight)), maY: svgNum(yAt(w.trend))
   }));
   const yTicks = scale.ticks.map(v => ({ value: v, label: kg1(v), y: svgNum(yAt(v)) }));
-  const xLabels = pickXLabelIndices(view.length, plotW).map(idx => ({
+  const xLabels = pickXLabelIndices(points).map(idx => ({
     index: idx, date: view[idx].date, label: view[idx].date.slice(5), x: points[idx].x
   }));
 
   const dailyPath = monotonePath(points.map(p => ({ x: p.x, y: p.y })));
   const maPath = monotonePath(points.map(p => ({ x: p.x, y: p.maY })));
+  const targetBuilt = buildTargetLineSvg(targetInfo, yAt, pad, W, H, lbl.target);
 
   // Top legend centered within SVG width
   const item1W = 24 + estTextW(lbl.daily), item2W = 24 + estTextW(lbl.ma), gap = 16;
@@ -166,13 +221,13 @@ function buildWeightChartSvg(list, range = 0, labels = {}, opts = {}) {
     + `</g>`;
   const xAxisSvg = `<g class="wc-x-axis" aria-hidden="true">`
     + xLabels.map(xl => {
-      const anchor = view.length === 1 ? 'middle' : xl.index === 0 ? 'start' : xl.index === view.length - 1 ? 'end' : 'middle';
+      const anchor = xLabels.length === 1 ? 'middle' : xl.index === 0 ? 'start' : xl.index === view.length - 1 ? 'end' : 'middle';
       return `<text x="${xl.x}" y="${H - 8}" text-anchor="${anchor}">${esc(xl.label)}</text>`;
     }).join('') + `</g>`;
 
   const maPathSvg = maPath ? `<path class="wc-ma-line" data-series="ma" d="${maPath}" fill="none" stroke-dasharray="4 4" />` : '';
   const dailyPathSvg = dailyPath ? `<path class="wc-daily-line" data-series="daily" d="${dailyPath}" fill="none" />` : '';
-  const dotR = view.length === 1 ? 4.5 : 3.5;
+  const dotR = view.length === 1 ? 4.5 : 3.2;
   const dotsSvg = view.length <= 45
     ? `<g class="wc-dots">`
       + points.map(p => `<circle class="wc-dot" data-idx="${p.index}" cx="${p.x}" cy="${p.y}" r="${dotR}" />`).join('')
@@ -186,11 +241,11 @@ function buildWeightChartSvg(list, range = 0, labels = {}, opts = {}) {
 
   const svg = `<svg class="wc-svg w-full h-full block" viewBox="0 0 ${W} ${H}" role="img" tabindex="0"`
     + ` aria-label="${esc(lbl.ariaLabel)}">`
-    + `${legendSvg}${gridSvg}${yAxisSvg}${xAxisSvg}${maPathSvg}${dailyPathSvg}${dotsSvg}${overlaySvg}</svg>`;
+    + `${legendSvg}${gridSvg}${targetBuilt.svg}${yAxisSvg}${xAxisSvg}${dailyPathSvg}${maPathSvg}${dotsSvg}${overlaySvg}</svg>`;
 
   return {
     svg, points, empty: false, yTicks, xLabels,
-    yDomain: { min: scale.min, max: scale.max }, dailyPath, maPath, width: W, height: H
+    yDomain: { min: scale.min, max: scale.max }, dailyPath, maPath, targetLine: targetBuilt.meta, width: W, height: H
   };
 }
 
@@ -218,9 +273,10 @@ function renderWeightChart(list) {
   const width = Math.max(280, Math.round(host.clientWidth || 560));
   const height = Math.max(180, Math.round(host.clientHeight || 224));
   const labels = {
-    daily: t('chartDaily'), ma: t('chartMA'), empty: t('noData'), ariaLabel: t('weightSecTitle')
+    daily: t('chartDaily'), ma: t('chartMA'), target: t('chartTarget'), empty: t('noData'), ariaLabel: t('weightSecTitle')
   };
-  const chart = buildWeightChartSvg(list, state.weightRange, labels, { width, height });
+  const targetWeight = typeof db !== 'undefined' ? db.calcProfile().targetWeight : null;
+  const chart = buildWeightChartSvg(list, state.weightRange, labels, { width, height, targetWeight });
 
   if (chart.empty) {
     host.innerHTML = chart.svg;

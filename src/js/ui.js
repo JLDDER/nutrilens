@@ -21,7 +21,7 @@ const state = {
   calcDraft: { ...DEFAULT_CALC },
   /** True while the selected date should follow "today" (cleared when the user picks a date). */
   followToday: true,
-  weightRange: 14,                   // number of entries in the weight chart; 0 = all
+  weightRange: 14,                   // trailing calendar days in the weight chart; 0 = all
   tab: 'today',
   dataTab: 'favs',
   theme: 'light',

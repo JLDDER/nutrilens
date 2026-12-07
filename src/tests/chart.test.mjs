@@ -120,20 +120,21 @@ describe('inline SVG weight chart: pure helpers & degenerate edges', () => {
     assertNoOvershoot(res.maPath);
   });
 
-  test('14 entries: smooth monotone spline, dashed 7-day MA, 0.1 kg Y ticks, full-list MA before slice', () => {
+  test('14 entries: smooth monotone spline, dashed EWMA trend, 0.1 kg Y ticks, full-history EWMA before slice', () => {
     const full = makeWeights([
       73.5, 73.4, 73.2, 73.0, 72.8, 72.6,
       72.0, 72.0, 72.0, 72.8, 72.8, 72.4, 72.3, 72.1, 72.1, 72.1, 71.8, 71.9, 71.7, 71.6
     ], '2026-09-25');
-    const expectedMa = plain(fn('movingAverage')(full, 7));
-    const res = plain(fn('buildWeightChartSvg')(full, 14, { daily: '每日晨起體重', ma: '7 日移動平均線 (MA)' }));
+    const expectedTrend = plain(fn('ewmaWeightTrend')(full, 7));
+    const res = plain(fn('buildWeightChartSvg')(full, 14, { daily: '每日晨起體重', ma: '體重趨勢線 (EWMA)' }));
 
     assert.equal(res.empty, false);
     assert.equal(res.points.length, 14);
     assert.doesNotMatch(res.svg, /NaN|Infinity/);
-    // First sliced point's MA must come from the full list (index 6), not restarted from slice index 0
-    assert.equal(res.points[0].ma, expectedMa[6]);
-    assert.equal(res.points[13].ma, expectedMa[19]);
+    // First sliced point's EWMA trend must come from full history (index 6), not restarted from slice index 0
+    assert.equal(res.points[0].ma, expectedTrend[6].trend);
+    assert.equal(res.points[0].trend, expectedTrend[6].trend);
+    assert.equal(res.points[13].ma, expectedTrend[19].trend);
 
     // Smooth monotone cubic paths with zero overshoot
     assertNoOvershoot(res.dailyPath);
@@ -144,7 +145,7 @@ describe('inline SVG weight chart: pure helpers & degenerate edges', () => {
 
     // Legend labels present
     assert.ok(res.svg.includes('每日晨起體重'));
-    assert.ok(res.svg.includes('7 日移動平均線 (MA)'));
+    assert.ok(res.svg.includes('體重趨勢線 (EWMA)'));
 
     // Y ticks: exact 0.1 kg precision, unique, strictly ascending
     assert.ok(res.yTicks.length >= 3 && res.yTicks.length <= 7, `unexpected tick count: ${res.yTicks.length}`);
@@ -157,6 +158,59 @@ describe('inline SVG weight chart: pure helpers & degenerate edges', () => {
         assert.ok(diffTenths >= 1, 'Y ticks must increase by at least 0.1 kg');
       }
     }
+  });
+
+  test('true-calendar X axis spaces irregular date gaps proportionally and handles calendar ranges cleanly', () => {
+    const gapped = [
+      { date: '2026-10-01', weight: 74.0 },
+      { date: '2026-10-02', weight: 73.8 },
+      { date: '2026-10-11', weight: 73.1 }
+    ];
+    const res = plain(fn('buildWeightChartSvg')(gapped, 'all'));
+    assert.equal(res.points.length, 3);
+    const gap1 = res.points[1].x - res.points[0].x;
+    const gap2 = res.points[2].x - res.points[1].x;
+    assert.ok(gap1 > 0 && gap2 > 0);
+    // Day 0 -> Day 1 (1d) vs Day 1 -> Day 10 (9d): ratio must be 9.0
+    assert.ok(Math.abs(gap2 / gap1 - 9) < 0.05, `expected 9:1 calendar X spacing, got ${(gap2 / gap1).toFixed(2)}`);
+
+    // Calendar-day range slicing: 14-day window from 2026-11-30 keeps dates >= 2026-11-17
+    const sparse = [
+      { date: '2026-08-01', weight: 78.0 },
+      { date: '2026-10-20', weight: 75.5 },
+      { date: '2026-11-17', weight: 74.0 },
+      { date: '2026-11-25', weight: 73.6 },
+      { date: '2026-11-30', weight: 73.2 }
+    ];
+    assert.equal(plain(fn('buildWeightChartSvg')(sparse, 14)).points.length, 3);
+    assert.equal(plain(fn('buildWeightChartSvg')(sparse, 30)).points.length, 3);
+    assert.equal(plain(fn('buildWeightChartSvg')(sparse, 90)).points.length, 4);
+    assert.equal(plain(fn('buildWeightChartSvg')(sparse, 'all')).points.length, 5);
+    assert.equal(plain(fn('buildWeightChartSvg')(sparse, 0)).points.length, 5);
+
+    // Same-date zero-span entries never produce NaN/Infinity
+    const sameDay = [{ date: '2026-11-01', weight: 72.0 }, { date: '2026-11-01', weight: 72.4 }];
+    const zeroSpan = plain(fn('buildWeightChartSvg')(sameDay, 14));
+    assert.doesNotMatch(zeroSpan.svg, /NaN|Infinity/);
+    assert.equal(zeroSpan.points[0].x, zeroSpan.points[1].x);
+  });
+
+  test('target weight line draws dashed reference when close (±15 kg) and edge indicator when distant without squashing Y axis', () => {
+    const list = makeWeights([73.2, 73.0, 72.8, 72.9, 72.5, 72.3], '2026-11-01');
+    const near = plain(fn('buildWeightChartSvg')(list, 14, { target: '目標' }, { targetWeight: 70.0 }));
+    assert.equal(near.targetLine.inRange, true);
+    assert.equal(near.targetLine.value, 70.0);
+    assert.ok(near.yDomain.min <= 70.0 && near.yDomain.max >= 73.2);
+    assert.match(near.svg, /class="wc-target-line"[^>]*stroke-dasharray="6 4"/);
+    assert.match(near.svg, /class="wc-target-label"[^>]*>目標 70\.0 kg</);
+
+    // Distant target (-40 kg) must NOT pull yDomain down to 32 kg and must render edge note instead
+    const far = plain(fn('buildWeightChartSvg')(list, 14, { target: '目標' }, { targetWeight: 32.0 }));
+    assert.equal(far.targetLine.inRange, false);
+    assert.equal(far.targetLine.value, 32.0);
+    assert.ok(far.yDomain.min >= 71.0, `distant target squashed Y axis: min=${far.yDomain.min}`);
+    assert.doesNotMatch(far.svg, /class="wc-target-line"/);
+    assert.match(far.svg, /class="wc-target-note"[^>]*>↓ 目標 32\.0 kg</);
   });
 
   test('180 entries: X-axis labels thin automatically without overlap and include start/end dates', () => {

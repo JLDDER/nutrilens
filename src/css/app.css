@@ -208,9 +208,11 @@ html.dark .dark\:text-slate-400 { color: #9AABA3; }
 }
 .wc-svg text.wc-empty { font-size: 14px; }
 .wc-grid line { stroke: var(--chart-grid); stroke-width: 1; }
-.wc-daily-line { stroke: var(--chart-line); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.wc-ma-line { stroke: var(--chart-ma); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
-.wc-dot { fill: var(--chart-point-fill); stroke: var(--chart-line); stroke-width: 2; }
+.wc-target-line { stroke: var(--chart-line); stroke-width: 1.5; opacity: .65; }
+.wc-svg text.wc-target-label, .wc-svg text.wc-target-note { font-size: 11px; fill: var(--chart-line); font-weight: 700; }
+.wc-daily-line { stroke: var(--chart-line); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; opacity: .55; }
+.wc-ma-line { stroke: var(--chart-ma); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
+.wc-dot { fill: var(--chart-point-fill); stroke: var(--chart-line); stroke-width: 1.75; }
 .wc-crosshair { stroke: var(--chart-crosshair); stroke-width: 1; stroke-dasharray: 3 3; }
 .wc-active-dot { fill: var(--chart-line); stroke: var(--chart-point-fill); stroke-width: 2; }
 .wc-active-ma { fill: var(--chart-ma); stroke: var(--chart-point-fill); stroke-width: 1.5; }

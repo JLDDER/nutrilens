@@ -499,7 +499,7 @@ describe('prompts', () => {
   test('prompt versions', () => {
     assert.equal(fn('CONFIG').precise.promptVersion, 15);
     assert.equal(fn('CONFIG').gemini.promptVersion, 8);
-    assert.equal(fn('CONFIG').suggest.promptVersion, 6);
+    assert.equal(fn('CONFIG').suggest.promptVersion, 7);
   });
   test('the package rule asks for inPackage, and the schema has it', () => {
     assert.match(fn('buildPrecisePrompt')({ lang: 'zh', imageCount: 1, note: '' }).system, /inPackage = true only on the items inside that package/);
@@ -3154,92 +3154,95 @@ describe('Multi-Persona QA Fix Wave regressions', () => {
   });
 });
 
-describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
-  function makePhase1Dom({ storage = {} } = {}) {
-    const matchesSel = (el, sel) => {
-      if (!el || !sel) return false;
-      if (sel.includes(',')) return sel.split(',').some(s => matchesSel(el, s.trim()));
-      const wantChecked = sel.endsWith(':checked');
-      const base = wantChecked ? sel.slice(0, -8) : sel;
-      if (wantChecked && !el.checked) return false;
-      const m = base.match(/^([a-z0-9]*)((?:[#.][^#.[\s]+|\[[^\]]+\])*)$/i);
-      if (!m) return false;
-      const [, tag, rest] = m;
-      if (tag && el.tagName !== tag.toUpperCase()) return false;
-      for (const tok of rest.match(/#[^#.[\s]+|\.[^#.[\s]+|\[[^\]]+\]/g) || []) {
-        if (tok[0] === '#' && el.id !== tok.slice(1)) return false;
-        if (tok[0] === '.' && !el.classList.contains(tok.slice(1))) return false;
-        if (tok[0] === '[') {
-          const am = tok.slice(1, -1).match(/^([^=\]]+)(?:=["']?([^"'\]]*)["']?)?$/);
-          if (!am) return false;
-          const got = el.getAttribute(am[1]);
-          if (am[2] === undefined ? got === null : got !== am[2]) return false;
-        }
+function makePhase1Dom({ storage = {}, globals = {} } = {}) {
+  const matchesSel = (el, sel) => {
+    if (!el || !sel) return false;
+    if (sel.includes(',')) return sel.split(',').some(s => matchesSel(el, s.trim()));
+    const wantChecked = sel.endsWith(':checked');
+    const base = wantChecked ? sel.slice(0, -8) : sel;
+    if (wantChecked && !el.checked) return false;
+    const m = base.match(/^([a-z0-9]*)((?:[#.][^#.[\s]+|\[[^\]]+\])*)$/i);
+    if (!m) return false;
+    const [, tag, rest] = m;
+    if (tag && el.tagName !== tag.toUpperCase()) return false;
+    for (const tok of rest.match(/#[^#.[\s]+|\.[^#.[\s]+|\[[^\]]+\]/g) || []) {
+      if (tok[0] === '#' && el.id !== tok.slice(1)) return false;
+      if (tok[0] === '.' && !el.classList.contains(tok.slice(1))) return false;
+      if (tok[0] === '[') {
+        const am = tok.slice(1, -1).match(/^([^=\]]+)(?:=["']?([^"'\]]*)["']?)?$/);
+        if (!am) return false;
+        const got = el.getAttribute(am[1]);
+        if (am[2] === undefined ? got === null : got !== am[2]) return false;
       }
-      return true;
-    };
-    function mkEl(tag = 'div', opts = {}) {
-      const classes = new Set(opts.classes || []);
-      const attrs = new Map();
-      const el = {
-        tagName: tag.toUpperCase(),
-        id: opts.id || '',
-        name: opts.name ?? opts.attrs?.name ?? '',
-        type: opts.type || '',
-        value: opts.value ?? '',
-        checked: Boolean(opts.checked),
-        disabled: Boolean(opts.disabled),
-        textContent: opts.textContent ?? '',
-        innerHTML: opts.innerHTML ?? '',
-        placeholder: '',
-        className: '',
-        style: { setProperty(k, v) { this[k] = v; } },
-        dataset: { ...(opts.dataset || {}) },
-        children: [],
-        parentNode: null,
-        classList: {
-          add: (...cs) => cs.forEach(c => classes.add(c)),
-          remove: (...cs) => cs.forEach(c => classes.delete(c)),
-          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
-            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
-          contains: c => classes.has(c)
-        },
-        setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); if (k === 'name') el.name = String(v); },
-        getAttribute(k) {
-          if (k === 'id') return el.id || null;
-          if (k.startsWith('data-')) {
-            const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-            if (el.dataset[dk] !== undefined) return String(el.dataset[dk]);
-          }
-          return attrs.has(k) ? attrs.get(k) : null;
-        },
-        removeAttribute(k) { attrs.delete(k); },
-        scrollIntoView() {},
-        append(...nodes) {
-          for (const n of nodes) { if (n && typeof n === 'object') { n.parentNode = el; el.children.push(n); } }
-          return el;
-        }
-      };
-      for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
-      return el;
     }
-    const body = mkEl('body');
-    const walk = (root, out = []) => { for (const c of root.children) { out.push(c); walk(c, out); } return out; };
-    const listeners = {};
-    const doc = {
-      body, documentElement: mkEl('html'), activeElement: null, hidden: false, title: 'NutriLens AI',
-      querySelector: sel => walk(body).find(el => matchesSel(el, sel)) || null,
-      querySelectorAll: sel => walk(body).filter(el => matchesSel(el, sel)),
-      getElementById: id => walk(body).find(el => el.id === id) || null,
-      createElement: tag => mkEl(tag),
-      addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
-      removeEventListener() {}
+    return true;
+  };
+  function mkEl(tag = 'div', opts = {}) {
+    const classes = new Set(opts.classes || []);
+    const attrs = new Map();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: opts.id || '',
+      name: opts.name ?? opts.attrs?.name ?? '',
+      type: opts.type || '',
+      value: opts.value ?? '',
+      checked: Boolean(opts.checked),
+      disabled: Boolean(opts.disabled),
+      textContent: opts.textContent ?? '',
+      innerHTML: opts.innerHTML ?? '',
+      placeholder: '',
+      className: '',
+      style: { setProperty(k, v) { this[k] = v; } },
+      dataset: { ...(opts.dataset || {}) },
+      children: [],
+      parentNode: null,
+      classList: {
+        add: (...cs) => cs.forEach(c => classes.add(c)),
+        remove: (...cs) => cs.forEach(c => classes.delete(c)),
+        toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+          : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+        contains: c => classes.has(c)
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); if (k === 'name') el.name = String(v); },
+      getAttribute(k) {
+        if (k === 'id') return el.id || null;
+        if (k.startsWith('data-')) {
+          const dk = k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          if (el.dataset[dk] !== undefined) return String(el.dataset[dk]);
+        }
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      removeAttribute(k) { attrs.delete(k); },
+      scrollIntoView() {},
+      append(...nodes) {
+        for (const n of nodes) { if (n && typeof n === 'object') { n.parentNode = el; el.children.push(n); } }
+        return el;
+      }
     };
-    const dispatch = (ev, target) => (listeners[ev] || []).forEach(fn => fn({ target, preventDefault() {} }));
-    const app = loadApp({ storage, globals: { document: doc, window: { scrollY: 0, scrollTo() {}, addEventListener() {} } } });
-    return { app, doc, body, mkEl, dispatch };
+    for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
+    return el;
   }
+  const body = mkEl('body');
+  const walk = (root, out = []) => { for (const c of root.children) { out.push(c); walk(c, out); } return out; };
+  const listeners = {};
+  const doc = {
+    body, documentElement: mkEl('html'), activeElement: null, hidden: false, title: 'NutriLens AI',
+    querySelector: sel => walk(body).find(el => matchesSel(el, sel)) || null,
+    querySelectorAll: sel => walk(body).filter(el => matchesSel(el, sel)),
+    getElementById: id => walk(body).find(el => el.id === id) || null,
+    createElement: tag => mkEl(tag),
+    addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+    removeEventListener() {}
+  };
+  const dispatch = (ev, target) => (listeners[ev] || []).forEach(fn => fn({ target, preventDefault() {} }));
+  const app = loadApp({
+    storage,
+    globals: { document: doc, window: { scrollY: 0, scrollTo() {}, addEventListener() {} }, ...globals }
+  });
+  return { app, doc, body, mkEl, dispatch };
+}
 
+describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
   test('Bug 1: unified 25-250 kg weight range prevents clamping valid weights in sanitizeCalcProfile and openGoalModal', () => {
     const a = loadApp();
     a.run('renderCalc = () => {}; modal.open = () => {};');
@@ -3880,6 +3883,336 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.doesNotMatch(weightStats.innerHTML, /和一週前比/);
   });
 });
+
+describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & Suggest v7', () => {
+  test('ewmaWeightTrend smooths daily + gapped weigh-ins, clamps huge gaps, and leaves movingAverage untouched', () => {
+    const ewma = fn('ewmaWeightTrend'), ma = fn('movingAverage');
+    const daily = [
+      { date: '2026-10-01', weight: 75.0 },
+      { date: '2026-10-02', weight: 74.0 },
+      { date: '2026-10-03', weight: 74.0 }
+    ];
+    const res = plain(ewma(daily, 7));
+    assert.equal(res.length, 3);
+    assert.equal(res[0].trend, 75.0);
+    // alpha(1d, hl=7) = 1 - 0.5^(1/7) ≈ 0.09427 -> 75.0 - 0.09427 ≈ 74.9
+    assert.equal(res[1].trend, 74.9);
+    assert.equal(res[2].trend, 74.8);
+    // Unsorted input is sorted ascending
+    assert.deepEqual(plain(ewma([daily[2], daily[0], daily[1]], 7)), res);
+    // Gapped weigh-in (7 days -> alpha = 0.5): 75.0 -> 73.0 gives 74.0
+    const gap7 = plain(ewma([{ date: '2026-10-01', weight: 75.0 }, { date: '2026-10-08', weight: 73.0 }], 7));
+    assert.equal(gap7[1].trend, 74.0);
+    // Huge 60-day gap clamps alpha to 0.85: 75.0 + 0.85*(70.0 - 75.0) = 70.75 -> 70.8
+    const gap60 = plain(ewma([{ date: '2026-08-01', weight: 75.0 }, { date: '2026-09-30', weight: 70.0 }], 7));
+    assert.equal(gap60[1].trend, 70.8);
+    // Legacy movingAverage stays untouched
+    assert.deepEqual(plain(ma(daily, 7)), [75.0, 74.5, 74.3]);
+  });
+
+  test('weightTrendRate computes kg/wk and % BW/wk with 5-day minimum and 14d/28d fallback', () => {
+    const rate = fn('weightTrendRate'), shift = fn('shiftDate');
+    // < 5 calendar days -> null
+    assert.equal(rate([{ date: '2026-10-01', weight: 75.0 }, { date: '2026-10-05', weight: 74.5 }]), null);
+    // > 28 calendar days only -> null
+    assert.equal(rate([{ date: '2026-09-01', weight: 76.0 }, { date: '2026-10-15', weight: 74.0 }]), null);
+    // Steady-state loss over 45 days (-0.5 kg/wk) -> warmed EWMA converges to exact -0.5 kg/wk & ~-0.7% BW/wk
+    const steady = Array.from({ length: 45 }, (_, i) => ({
+      date: shift('2026-09-01', i), weight: Number((78.0 - i * (0.5 / 7)).toFixed(2))
+    }));
+    const r = plain(rate(steady, 14));
+    assert.ok(r && r.spanDays === 14);
+    assert.ok(Math.abs(r.kgPerWeek - -0.5) <= 0.1, `expected kgPerWeek near -0.5, got ${r.kgPerWeek}`);
+    assert.ok(r.pctPerWeek <= -0.5 && r.pctPerWeek >= -0.9, `unexpected pctPerWeek: ${r.pctPerWeek}`);
+    assert.equal(r.endTrend, r.latestTrend);
+    // Fallback when nearest entry >= 5d is 18 days old (within 28d)
+    const fb = plain(rate([{ date: '2026-10-01', weight: 76.0 }, { date: '2026-10-19', weight: 74.0 }], 14));
+    assert.ok(fb && fb.spanDays === 18 && fb.kgPerWeek < 0);
+  });
+
+  test('goalsForWeekday preserves exact 7-day calorie total, constant protein, fat floor, and zero change when disabled', () => {
+    const gfw = fn('goalsForWeekday'), shift = fn('shiftDate');
+    const base = { cal: 2058, p: 145, c: 220, f: 62 };
+    // Disabled -> exact same object/values
+    assert.strictEqual(gfw(base, '2026-12-12', { weekendFlex: false, weekendBoostPct: 12 }), base);
+    assert.strictEqual(gfw(base, '2026-12-12', null), base);
+
+    for (const cal of [2000, 1850, 2058, 1600]) {
+      for (const boost of [5, 10, 12, 15]) {
+        const b = { cal, p: 130, c: Math.round((cal - 130 * 4 - 55 * 9) / 4), f: 55 };
+        let sum = 0;
+        // 2026-12-07 (Mon) .. 2026-12-13 (Sun)
+        for (let i = 0; i < 7; i++) {
+          const d = shift('2026-12-07', i);
+          const day = plain(gfw(b, d, { weekendFlex: true, weekendBoostPct: boost }));
+          sum += day.cal;
+          assert.equal(day.p, b.p, 'protein must remain constant across all 7 days');
+          assert.ok(day.f >= Math.min(b.f, 35), 'fat floor must be preserved');
+          assert.ok(day.c >= 0, 'carbs must be non-negative');
+          assert.equal(day.flexTag, i >= 4 ? 'weekend' : 'weekday');
+        }
+        assert.equal(sum, 7 * cal, `exact weekly calorie invariance failed for cal=${cal}, boost=${boost}`);
+      }
+    }
+  });
+
+  test('weeklySummary calculates 7-day averages (ignoring unlogged days) and Mon-Sun weekly budget', () => {
+    const ws = fn('weeklySummary');
+    const goals = () => ({ cal: 2000, p: 140, c: 210, f: 60 });
+    // endDate = 2026-12-09 (Wed): Mon=12-07, Sun=12-13; 7-day rolling = 12-03..12-09
+    const meals = [
+      { date: '2026-12-04', cal: 1800, p: 130, c: 190, f: 55 },
+      { date: '2026-12-07', cal: 1000, p: 80, c: 100, f: 30 },
+      { date: '2026-12-07', cal: 1100, p: 70, c: 110, f: 35 }, // Mon total: 2100, p=150
+      { date: '2026-12-09', cal: 1950, p: 140, c: 205, f: 58 }  // Wed total: 1950
+    ];
+    const sum = plain(ws(meals, goals, '2026-12-09'));
+    assert.equal(sum.daysLogged, 3);
+    assert.equal(sum.avgCal, Math.round((1800 + 2100 + 1950) / 3));
+    assert.equal(sum.avgP, Math.round((130 + 150 + 140) / 3));
+    assert.equal(sum.weekStart, '2026-12-07');
+    assert.equal(sum.weekEnd, '2026-12-13');
+    assert.equal(sum.weekLoggedDays, 2);
+    assert.equal(sum.weekEatenCal, 4050);
+    assert.equal(sum.weekTotalBudget, 14000);
+    assert.equal(sum.weekRemainingBudget, 9950);
+    assert.equal(sum.weekLoggedTarget, 4000);
+    assert.equal(sum.weekBalanceSoFar, -50);
+
+    // Sunday endDate maps to same Mon-Sun week (not next week)
+    const sun = plain(ws(meals, goals, '2026-12-13'));
+    assert.equal(sun.weekStart, '2026-12-07');
+    assert.equal(sun.weekEnd, '2026-12-13');
+  });
+
+  test('estimateAdaptiveTdee pauses on insufficient/partial/demo data, converges accurately, damps ±100 kcal, and never mutates goals', () => {
+    const est = fn('estimateAdaptiveTdee'), shift = fn('shiftDate');
+    const prof = { ...fn('DEFAULT_CALC'), gender: 'male', weight: 75, height: 175, age: 30, activity: 1.55, deficit: 15 };
+    const formulaTdee = fn('computeMacros')(prof).tdee; // ~2633 kcal
+    const today = '2026-12-21';
+
+    // 1. Paused when < 12 valid food days or < 5 weigh-ins, and ignores demo + partial (<50%) days
+    const demoAndPartialMeals = [
+      ...Array.from({ length: 18 }, (_, i) => ({ date: shift(today, -i), cal: 2200, demo: true })),
+      ...Array.from({ length: 15 }, (_, i) => ({ date: shift(today, -i), cal: 500 })) // < 50% target
+    ];
+    const fewWeights = Array.from({ length: 4 }, (_, i) => ({ date: shift(today, -i * 4), weight: 75.0 }));
+    const p1 = plain(est(demoAndPartialMeals, fewWeights, prof, today));
+    assert.equal(p1.status, 'paused');
+    assert.equal(p1.validFoodDays, 0);
+    assert.equal(p1.weighIns, 4);
+
+    // 2. Plateau dataset: eats 2000 kcal/day for 21d, weight completely flat at 75.0 -> impliedTdee ≈ 2000
+    const plateauMeals = Array.from({ length: 21 }, (_, i) => ({ date: shift(today, -20 + i), cal: 2000 }));
+    const plateauWeights = Array.from({ length: 21 }, (_, i) => ({ date: shift(today, -20 + i), weight: 75.0 }));
+    const rPlateau = plain(est(plateauMeals, plateauWeights, prof, today));
+    assert.equal(rPlateau.status, 'ready');
+    assert.equal(rPlateau.impliedTdee, 2000);
+    // Damped ±100 kcal step cap from formulaTdee (~2633 -> ~2533)
+    assert.equal(rPlateau.recommendedTdee, formulaTdee - 100);
+    assert.equal(rPlateau.deltaTdee, -100);
+    assert.equal(rPlateau.needsAdjustment, true);
+
+    // 3. Steady-state deficit convergence: eats 2100 kcal/day, warmed EWMA drops -0.5 kg/wk (~550 kcal/d deficit -> implied ≈ 2650)
+    const lossWeights = Array.from({ length: 56 }, (_, i) => ({
+      date: shift(today, -55 + i), weight: Number((79.0 - i * (0.5 / 7)).toFixed(2))
+    }));
+    const lossMeals = Array.from({ length: 21 }, (_, i) => ({ date: shift(today, -20 + i), cal: 2100 }));
+    const rLoss = plain(est(lossMeals, lossWeights, prof, today));
+    assert.equal(rLoss.status, 'ready');
+    assert.ok(Math.abs(rLoss.impliedTdee - 2650) <= 60, `expected impliedTdee near 2650, got ${rLoss.impliedTdee}`);
+    // Close to formulaTdee (~2633) -> no unnecessary nudge
+    assert.equal(rLoss.needsAdjustment, false);
+
+    // 4. Higher-than-formula burn (surplus/recomp): eats 2900 kcal/day, weight flat -> impliedTdee ≈ 2900, +100 cap
+    const highMeals = Array.from({ length: 21 }, (_, i) => ({ date: shift(today, -20 + i), cal: 2900 }));
+    const rHigh = plain(est(highMeals, plateauWeights, prof, today));
+    assert.equal(rHigh.status, 'ready');
+    assert.equal(rHigh.impliedTdee, 2900);
+    assert.equal(rHigh.recommendedTdee, formulaTdee + 100);
+    assert.equal(rHigh.needsAdjustment, true);
+
+    // 5. Custom mode suppresses adjustment prompt
+    const rCustom = plain(est(plateauMeals, plateauWeights, {
+      ...prof, goalMode: 'custom', customGoals: { cal: 2000, p: 140, c: 210, f: 60 }
+    }, today));
+    assert.equal(rCustom.status, 'ready');
+    assert.equal(rCustom.needsAdjustment, false);
+  });
+
+  test('Adaptive TDEE check-in UI, apply/dismiss 7-day snooze, reset-to-formula, weekendFlex UI, and legacy backup import', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderWeightChart = () => {}; renderAll = () => {}; renderCalc = () => {}; modal.close = () => {}; modal.open = () => {};');
+    a.run('toast = (msg, type = "success") => { globalThis.__p2Toasts.push({ msg, type }); }; globalThis.__p2Toasts = [];');
+
+    const today = a.get('todayStr')(), shift = a.get('shiftDate');
+    const prof = { ...a.get('DEFAULT_CALC'), gender: 'male', weight: 75, height: 175, age: 30, activity: 1.55, deficit: 15 };
+    a.get('db').saveCalcProfile(prof);
+    a.get('db').resetGoals(a.get('goalsFromMacros')(a.get('computeMacros')(prof)), shift(today, -30));
+    a.get('db').saveMeals(Array.from({ length: 21 }, (_, i) => ({
+      id: `m${i}`, date: shift(today, -20 + i), time: '12:00', name: '餐盒', cal: 2000, p: 140, c: 210, f: 60, items: []
+    })));
+    a.get('db').saveWeights(Array.from({ length: 21 }, (_, i) => ({
+      date: shift(today, -20 + i), weight: 75.0
+    })));
+
+    // Render History & Weight tabs -> adaptive check-in card and weekly summary appear
+    const histAdaptive = mkEl('div', { id: 'historyAdaptiveCard' });
+    const weeklySum = mkEl('div', { id: 'weeklySummary' });
+    const histBody = mkEl('div', { id: 'historyBody' });
+    const weightAdaptive = mkEl('div', { id: 'weightAdaptiveBox' });
+    const weightStats = mkEl('div', { id: 'weightStats' });
+    body.append(
+      histAdaptive, weeklySum, histBody, weightAdaptive, weightStats,
+      mkEl('input', { id: 'selectedDate', value: today }),
+      mkEl('span', { id: 'weightDateLabel' }),
+      mkEl('button', { id: 'weightDeleteBtn' }),
+      mkEl('input', { id: 'dailyWeightInput' })
+    );
+    a.get('renderHistory')(a.get('db').meals());
+    a.get('renderWeight')();
+    assert.equal(histAdaptive.classList.contains('hidden'), false);
+    assert.match(histAdaptive.innerHTML, /data-action="adaptive-apply"/);
+    assert.equal(weeklySum.classList.contains('hidden'), false);
+    assert.match(weeklySum.innerHTML, /近 7 日已記錄 7 \/ 7 天/);
+    assert.match(weightStats.innerHTML, /趨勢體重/);
+    assert.match(weightStats.innerHTML, /每週速率/);
+    assert.equal(weightAdaptive.classList.contains('hidden'), false);
+
+    // Paused state on Weight tab shows subtle 1-line progress note when real data exists
+    a.get('renderAdaptiveBox')(weightAdaptive, {
+      status: 'paused', validFoodDays: 5, minFoodDays: 12, weighIns: 3, minWeighIns: 5
+    }, { showProgress: true, hasRealData: true });
+    assert.equal(weightAdaptive.classList.contains('hidden'), false);
+    assert.match(weightAdaptive.innerHTML, /5\/12/);
+    assert.match(weightAdaptive.innerHTML, /3\/5/);
+
+    // Dismiss snoozes for 7 days
+    a.get('ACTIONS')['adaptive-dismiss']();
+    assert.equal(a.get('store').get(a.get('STORAGE_KEYS').reminders, {}).adaptiveCheckinAt, today);
+    assert.equal(a.get('adaptiveCheckinDue')(a.get('estimateAdaptiveTdee')(a.get('db').meals(), a.get('db').weights(), prof, today), today), false);
+
+    // Simulate 7 days later -> due again; applyAdaptiveTdee updates calcProfile.adaptiveTdee & goals
+    a.get('store').set(a.get('STORAGE_KEYS').reminders, { adaptiveCheckinAt: shift(today, -7), recalcSnoozedAt: today });
+    const applied = a.get('ACTIONS')['adaptive-apply']();
+    assert.equal(applied, true);
+    const updatedProf = plain(a.get('db').calcProfile());
+    assert.ok(updatedProf.adaptiveTdee && updatedProf.adaptiveTdee < a.get('computeMacros')({ ...prof, adaptiveTdee: null }).tdee);
+    assert.equal(a.get('store').get(a.get('STORAGE_KEYS').reminders, {}).recalcSnoozedAt, undefined);
+    assert.equal(a.get('store').get(a.get('STORAGE_KEYS').reminders, {}).adaptiveCheckinAt, today);
+
+    // Reset adaptive TDEE inside goal modal restores formula TDEE and marks modal dirty
+    a.get('openGoalModal')();
+    a.get('ACTIONS')['calc-reset-adaptive']();
+    assert.equal(a.get('state').calcDraft.adaptiveTdee, null);
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
+
+    // Weekend flexibility toggle + boost + applyGoals clears onboarding.form.autoFatApplied
+    a.get('onboarding').form.autoFatApplied = true;
+    a.get('CHANGE_HANDLERS').calcWeekendFlex({ checked: true });
+    a.get('ACTIONS')['calc-weekend-boost']({ dataset: { boost: '15' } });
+    assert.equal(a.get('state').calcDraft.weekendFlex, true);
+    assert.equal(a.get('state').calcDraft.weekendBoostPct, 15);
+    assert.equal(a.get('applyGoals')(), true);
+    assert.equal(a.get('onboarding').form.autoFatApplied, false);
+    const monGoals = plain(a.get('db').goalsFor('2026-12-07'));
+    const satGoals = plain(a.get('db').goalsFor('2026-12-12'));
+    assert.equal(monGoals.flexTag, 'weekday');
+    assert.equal(satGoals.flexTag, 'weekend');
+    assert.ok(satGoals.cal > monGoals.cal);
+
+    // Legacy profile without Phase 2 fields sanitizes cleanly to defaults
+    const legacy = plain(a.get('sanitizeCalcProfile')({ gender: 'female', weight: 58, height: 162, age: 28, activity: 1.375, deficit: 15 }));
+    assert.equal(legacy.weekendFlex, false);
+    assert.equal(legacy.weekendBoostPct, 12);
+    assert.equal(legacy.adaptiveTdee, null);
+  });
+
+  test('Suggest v7: recentIntakeGap, byte-identical static system prefix, <goal_context>, and one-tap suggest-log (standard + Claude)', () => {
+    const gapFn = fn('recentIntakeGap'), shift = fn('shiftDate');
+    const today = '2026-12-10';
+    const goals = () => ({ cal: 2000, p: 140, c: 210, f: 60 });
+    const meals = [
+      { date: shift(today, -3), cal: 1800, p: 110 },
+      { date: shift(today, -2), cal: 1900, p: 120 },
+      { date: shift(today, -1), cal: 1700, p: 115 },
+      { date: today, cal: 500, p: 30 },                 // today is ignored (incomplete)
+      { date: shift(today, -1), cal: 900, p: 50, demo: true } // demo is ignored
+    ];
+    const gap = plain(gapFn(meals, goals, today, 3));
+    assert.deepEqual(gap, { loggedDays: 3, avgCalGap: -200, avgProteinGap: -25 });
+
+    // Prompt v7: system prefix byte-identical (up to replyLangLine), <goal_context> only in user prompt
+    const baseArgs = {
+      now: '12:00', left: { cal: 800, p: 60, c: 80, f: 25 },
+      plan: { mode: 'normal', meals: [{ slot: 'lunch', cal: 800, p: 60, c: 80, f: 25 }] },
+      places: ['7-11'], eaten: [], favorites: [], diet: '', note: '', avoid: []
+    };
+    const pZh = fn('buildSuggestPrompt')({
+      ...baseArgs, lang: 'zh',
+      goalContext: { goalMode: 'lose', deficit: 15, weekendFlex: true, flexTag: 'weekday', recentGap: gap }
+    });
+    const pEn = fn('buildSuggestPrompt')({
+      ...baseArgs, lang: 'en',
+      goalContext: { goalMode: 'lose', deficit: 15, weekendFlex: true, flexTag: 'weekday', recentGap: gap }
+    });
+    const pPlain = fn('buildSuggestPrompt')({ ...baseArgs, lang: 'zh' });
+    const stripLang = s => s.split('\n').slice(0, -1).join('\n');
+    assert.equal(stripLang(pZh.system), stripLang(pEn.system), 'zh/en static system prefix must stay byte-identical');
+    assert.equal(pZh.system, pPlain.system, 'goalContext must never mutate static system prefix');
+    assert.match(pZh.user, /<goal_context>Goal: lose fat \(15% deficit\)\./);
+    assert.match(pZh.user, /Recent 3-day avg protein was 25 g\/day below target/);
+    assert.doesNotMatch(pPlain.user, /<goal_context>/);
+
+    // parseSuggestions attaches verified items; suggest-log works identically on both standard and --claude builds
+    for (const isClaude of [false, true]) {
+      const { app: a, body, mkEl } = makePhase1Dom({
+        storage: { nutrilens_lang_v1: 'zh' },
+        globals: isClaude ? { NUTRILENS_PROVIDER: 'claude', claude: { use: async () => '{}' } } : {}
+      });
+      assert.equal(a.get('IS_CLAUDE'), isClaude);
+      a.run('modal.close = () => {}; switchTab = t => { state.tab = t; }; setSelectedDate = d => { state.date = d; };');
+      a.run('renderAnalysis = () => { globalThis.__renderedAnalysis = true; }; toast = () => {}; renderAll = () => {};');
+      const box = mkEl('div', { id: 'analysisResultBox' });
+      const timeInp = mkEl('input', { id: 'mealTimeInput', value: '08:00' });
+      const nameInp = mkEl('input', { id: 'resMealName', value: '' });
+      body.append(box, timeInp, nameInp);
+
+      const parsed = plain(a.get('parseSuggestions')({
+        meals: [{
+          slot: 'lunch',
+          options: [{
+            title: '超商高蛋白午餐', place: '7-11', why: '補足近三日蛋白質缺口',
+            foods: [
+              { name: '舒肥雞胸肉', portion: '1 包', grams: 110, foodKey: '舒肥雞胸肉', method: 'plain' },
+              { name: '白飯', portion: '半碗', grams: 100, foodKey: '白飯', method: 'plain' }
+            ]
+          }]
+        }],
+        tip: ''
+      }, { meals: [{ slot: 'lunch', cal: 500, p: 40, c: 50, f: 12 }] }));
+      assert.ok(Array.isArray(parsed.meals[0].options[0].items) && parsed.meals[0].options[0].items.length === 2);
+
+      a.get('state').tab = 'history';
+      a.get('state').suggest = { result: parsed };
+      const ok = a.get('ACTIONS')['suggest-log']({ dataset: { slot: 'lunch', opt: '0' } });
+      assert.equal(ok, true, `suggest-log failed for isClaude=${isClaude}`);
+      assert.equal(a.get('state').tab, 'today');
+      assert.equal(a.get('state').analysis.name, '超商高蛋白午餐');
+      assert.equal(a.get('state').analysis.fromSuggest, true);
+      assert.equal(a.get('state').analysis.precise, true);
+      assert.equal(a.get('state').analysis.items.length, 2);
+      assert.equal(a.get('globalThis.__renderedAnalysis'), true);
+
+      // Saving loaded suggestion persists a real meal cleanly
+      nameInp.value = a.get('state').analysis.name;
+      a.get('saveAnalysisAsMeal')();
+      const saved = plain(a.get('db').meals()).find(m => m.name === '超商高蛋白午餐');
+      assert.ok(saved && saved.cal > 200 && saved.p > 25 && saved.items.length === 2);
+    }
+  });
+});
+
 
 
 

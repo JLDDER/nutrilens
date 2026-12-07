@@ -317,7 +317,12 @@
     <section class="card" aria-labelledby="dashboardTitle">
       <div class="flex items-center justify-between gap-2 mb-4">
         <h2 class="font-bold text-xl leading-snug text-balance" id="dashboardTitle"></h2>
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center justify-end gap-1.5">
+          <span
+            id="flexDayBadge"
+            class="hidden text-xs font-bold px-2.5 py-1 rounded-full border border-emerald-200/70
+                   dark:border-emerald-800/50 bg-emerald-50 dark:bg-emerald-950/60
+                   text-emerald-700 dark:text-emerald-300"></span>
           <span id="calorieStatusBadge" class="text-xs font-bold px-2.5 py-1 rounded-full border"></span>
           <button
             type="button"
@@ -589,6 +594,8 @@
         <div id="timeline" class="divide-y divide-slate-100 dark:divide-night-border"></div>
       </div>
       <div id="historyWrap" class="hidden" role="tabpanel" aria-labelledby="tab-history">
+        <div id="historyAdaptiveCard" class="hidden mb-4"></div>
+        <div id="weeklySummary" class="hidden mb-4"></div>
         <div id="historyBody" class="divide-y divide-slate-100 dark:divide-night-border"></div>
       </div>
     </section>
@@ -627,17 +634,12 @@
       </div>
       <p id="weightError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300 -mt-2 mb-3" role="alert"></p>
       <div
-        class="grid grid-cols-2 divide-x divide-slate-200/80 dark:divide-night-border
-               border-y border-slate-100 dark:border-night-border py-3 mb-4"
+        class="grid grid-cols-2 sm:grid-cols-4 gap-3 border-y border-slate-100
+               dark:border-night-border py-3 mb-4"
         id="weightStats"></div>
+      <div id="weightAdaptiveBox" class="hidden mb-4"></div>
       <div class="pt-1">
         <div class="flex flex-wrap items-center justify-end gap-1 mb-2" role="group" data-i18n-aria-label="weightRangeLabel">
-          <button
-            type="button"
-            class="range-btn"
-            data-action="weight-range"
-            data-range="7"
-            data-i18n="range7"></button>
           <button
             type="button"
             class="range-btn"
@@ -648,7 +650,19 @@
             type="button"
             class="range-btn"
             data-action="weight-range"
-            data-range="0"
+            data-range="30"
+            data-i18n="range30"></button>
+          <button
+            type="button"
+            class="range-btn"
+            data-action="weight-range"
+            data-range="90"
+            data-i18n="range90"></button>
+          <button
+            type="button"
+            class="range-btn"
+            data-action="weight-range"
+            data-range="all"
             data-i18n="rangeAll"></button>
         </div>
         <div id="weightHistoryChart" class="w-full h-56 relative"></div>
@@ -798,6 +812,18 @@
             </label>
           </div>
         </div>
+        <div
+          id="calcAdaptiveRow"
+          class="hidden flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl
+                 bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200/80
+                 dark:border-emerald-800/60 text-xs">
+          <span id="calcAdaptiveText" class="text-emerald-900 dark:text-emerald-200 font-bold mono"></span>
+          <button
+            type="button"
+            data-action="calc-reset-adaptive"
+            class="btn btn-soft text-xs px-2.5 py-1 shrink-0"
+            data-i18n="calcAdaptiveReset"></button>
+        </div>
         <p id="calcPaceLine" class="text-sm text-emerald-700 dark:text-emerald-400 font-bold text-pretty" aria-live="polite"></p>
         <p id="calcUnderweightWarn" class="hidden text-sm font-bold text-amber-700 dark:text-amber-400" role="alert"></p>
         <p id="calcBmrWarn" class="hidden text-sm font-bold text-amber-700 dark:text-amber-400" role="alert"></p>
@@ -812,6 +838,45 @@
           class="hidden text-sm font-bold text-amber-700 dark:text-amber-400"
           data-i18n="calcLowCarbWarn"></p>
       </div>
+
+      <!-- Optional Weekend Flexibility (Mon–Thu lighter, Fri–Sun higher, exact weekly calorie invariance) -->
+      <div class="panel p-4 space-y-2.5">
+        <label for="calcWeekendFlex" class="flex items-center justify-between gap-3 min-h-[36px] cursor-pointer select-none">
+          <span class="text-sm font-bold" data-i18n="calcWeekendFlexTitle"></span>
+          <input type="checkbox" id="calcWeekendFlex" class="accent-emerald-600 w-4 h-4 shrink-0" />
+        </label>
+        <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcWeekendFlexDesc"></p>
+        <div id="calcWeekendBoostWrap" class="hidden space-y-2 pt-1">
+          <div class="flex flex-wrap items-center gap-1.5" role="group" data-i18n-aria-label="calcWeekendBoostLabel">
+            <button
+              type="button"
+              data-action="calc-weekend-boost"
+              data-boost="5"
+              aria-pressed="false"
+              class="range-btn border border-slate-200 dark:border-night-border mono">+5%</button>
+            <button
+              type="button"
+              data-action="calc-weekend-boost"
+              data-boost="10"
+              aria-pressed="false"
+              class="range-btn border border-slate-200 dark:border-night-border mono">+10%</button>
+            <button
+              type="button"
+              data-action="calc-weekend-boost"
+              data-boost="12"
+              aria-pressed="false"
+              class="range-btn border border-slate-200 dark:border-night-border mono">+12%</button>
+            <button
+              type="button"
+              data-action="calc-weekend-boost"
+              data-boost="15"
+              aria-pressed="false"
+              class="range-btn border border-slate-200 dark:border-night-border mono">+15%</button>
+          </div>
+          <p id="calcWeekendPreview" class="text-xs font-bold text-emerald-700 dark:text-emerald-400 mono text-pretty" aria-live="polite"></p>
+        </div>
+      </div>
+
       <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="calcDisclaimer"></p>
 
       <!-- Explanations stay one tap away instead of filling the screen -->
@@ -843,6 +908,7 @@
             <div class="bg-white dark:bg-night-card rounded-lg p-2">
               <div class="text-xs text-slate-500" data-i18n="calcTdeeLabel"></div>
               <div class="font-bold mono"><span id="calc-tdee">0</span> kcal</div>
+              <div id="calc-tdee-source" class="text-xs text-slate-500 dark:text-night-muted mt-0.5"></div>
             </div>
           </div>
           <!-- Step-by-step: how the target calories become grams of protein, fat and carbs -->

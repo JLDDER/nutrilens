@@ -529,6 +529,10 @@ function sanitizeCalcProfile(p) {
   out.customGoals = sanitizeCustomGoals(src.customGoals);
   const mode = GOAL_MODES.includes(src.goalMode) ? src.goalMode : deriveGoalMode(out);
   out.goalMode = mode === 'custom' && !out.customGoals ? deriveGoalMode(out) : mode;
+  out.weekendFlex = src.weekendFlex === true;
+  out.weekendBoostPct = clamp(Math.round(num(src.weekendBoostPct, WEEKEND_BOOST_BOUNDS.def)),
+    WEEKEND_BOOST_BOUNDS.min, WEEKEND_BOOST_BOUNDS.max);
+  out.adaptiveTdee = validAdaptiveTdee(src.adaptiveTdee);
   return out;
 }
 /** A reference needs a name and a size containing a number; anything else is dropped. */
@@ -608,8 +612,8 @@ const db = {
     const v = store.get(STORAGE_KEYS.goalHistory, []);
     return Array.isArray(v) ? v.map(sanitizeGoalEntry).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)) : [];
   },
-  /** The goals that applied on `date`, so a later change never rewrites how past days look. */
-  goalsFor: date => goalsOn(db.goalHistory(), date) || db.goals(),
+  /** The goals that applied on `date` (with optional weekend flexibility), so a later change never rewrites past days. */
+  goalsFor: date => goalsForWeekday(goalsOn(db.goalHistory(), date) || db.goals(), date, db.calcProfile()),
   /** Sets new goals, in force from `from` (default today) until the next change. */
   saveGoals(goals, from = todayStr()) {
     db.saveGoalHistory(withGoalChange(db.goalHistory(), goals, from));
@@ -723,7 +727,8 @@ const DEMO_FAV_IDS = new Set(DEFAULT_FAVORITES.map(f => f.id));
 const hasDemoData = () => db.meals().some(m => m.demo) || db.weights().some(w => w.demo);
 const isSameGoals = (a, b) => !!a && !!b && ['cal', 'p', 'c', 'f'].every(k => a[k] === b[k]);
 const isDemoProfile = p => ['gender', 'weight', 'height', 'age', 'activity', 'deficit', 'protein_g_kg', 'fat_pct']
-  .every(k => p[k] === DEMO_CALC[k]) && p.bodyFatPct === null && p.targetWeight === null && p.goalMode !== 'custom';
+  .every(k => p[k] === DEMO_CALC[k]) && p.bodyFatPct === null && p.targetWeight === null
+  && p.goalMode !== 'custom' && !p.weekendFlex && p.adaptiveTdee === null;
 function clearDemoData() {
   const hadDemo = hasDemoData();
   db.saveMeals(db.meals().filter(m => !m.demo).map(m => DEMO_FAV_IDS.has(m.favId) ? { ...m, favId: undefined } : m));

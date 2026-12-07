@@ -866,7 +866,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     const CONFIG = app.get('CONFIG');
     assert.equal(CONFIG.gemini.promptVersion, 8);
     assert.equal(CONFIG.precise.promptVersion, 15);
-    assert.equal(CONFIG.suggest.promptVersion, 6);
+    assert.equal(CONFIG.suggest.promptVersion, 7);
     assert.equal(CONFIG.image.labelMediaResolution, 'MEDIA_RESOLUTION_ULTRA_HIGH');
 
     const sentConfigs = new Map();

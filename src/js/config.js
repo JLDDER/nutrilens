@@ -37,7 +37,7 @@ const STORAGE_KEYS = {
   photoRetention: 'nutrilens_photo_retention_v1', // 'days' (delete after CONFIG.photos.retentionDays) | 'forever'
   photoCloud: 'nutrilens_photo_cloud_v1',     // Claude build: ids of meal photos kept in the cloud (one small top view each)
   lastBackup: 'nutrilens_last_backup_v1',    // YYYY-MM-DD of the last JSON backup (or restore)
-  reminders: 'nutrilens_reminders_v1',       // { backupSnoozedUntil, recalcSnoozedAt }: "Later" on the reminder banners
+  reminders: 'nutrilens_reminders_v1',       // { backupSnoozedUntil, recalcSnoozedAt, adaptiveCheckinAt }: reminder snooze & check-in dates
   scaleRefs: 'nutrilens_scale_refs_v1',      // [{ id, name, size }]: objects the user measured, ticked in photos for scale
   scaleRefsOn: 'nutrilens_scale_refs_on_v1', // ids ticked in the photo area; kept between meals (same table, same chopsticks)
   suggestPrefs: 'nutrilens_suggest_prefs_v1', // { places: [SUGGEST_PLACES id], diet: 'restrictions' } for meal suggestions
@@ -129,7 +129,7 @@ const CONFIG = {
   /** Measured scale references (see PORTION_GUIDE): list size and text lengths. */
   scaleRefs: { max: 12, nameMax: 30, sizeMax: 30 },
   /** Meal suggestions: options per meal, text limits, favorites offered to the model, titles kept for "換一批". */
-  suggest: { optionsPerMeal: 3, noteMax: 100, dietMax: 200, maxFavorites: 10, maxAvoid: 30, promptVersion: 6,
+  suggest: { optionsPerMeal: 3, noteMax: 100, dietMax: 200, maxFavorites: 10, maxAvoid: 30, promptVersion: 7,
     /** "Close to target" within nearWithin; flagged when protein is short or fat over by these shares; sent back for a fix
      *  when calories are off by more than correctAbove or protein is short by more than proteinShortAbove. */
     nearWithin: 0.1, fatOverAbove: 0.3, correctAbove: 0.15, proteinShortAbove: 0.2 },
@@ -149,6 +149,9 @@ const MEAL_SLOTS = [
   { id: 'dinner', from: 900, to: 1260, share: 30, minKcal: 350 },
   { id: 'night', from: 1260, to: 1680, share: 10, minKcal: 150 }
 ];
+const SLOT_DEFAULT_TIME = { breakfast: '08:30', lunch: '12:30', dinner: '18:30', night: '22:00' };
+const ADAPTIVE_TDEE_BOUNDS = { min: 800, max: 6000 };
+const WEEKEND_BOOST_BOUNDS = { min: 5, max: 20, def: 12 };
 /** Protein / carbohydrate / fat share of kcal for a light meal when the day's budget is (almost) used. */
 const LIGHT_MEAL_SPLIT = [0.3, 0.45, 0.25];
 /** Places offered for suggestions (multi-select); the value is what the model reads. */
@@ -159,11 +162,13 @@ const SUGGEST_PLACES = {
 
 const DEFAULT_CALC = {
   gender: 'male', weight: 70, height: 170, age: 30, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22,
-  bodyFatPct: null, targetWeight: null, goalMode: 'lose', customGoals: null
+  bodyFatPct: null, targetWeight: null, goalMode: 'lose', customGoals: null,
+  weekendFlex: false, weekendBoostPct: WEEKEND_BOOST_BOUNDS.def, adaptiveTdee: null
 };
 const DEMO_CALC = {
   gender: 'male', weight: 72, height: 172, age: 28, activity: 1.55, deficit: 20, protein_g_kg: 1.8, fat_pct: 22,
-  bodyFatPct: null, targetWeight: null, goalMode: 'lose', customGoals: null
+  bodyFatPct: null, targetWeight: null, goalMode: 'lose', customGoals: null,
+  weekendFlex: false, weekendBoostPct: WEEKEND_BOOST_BOUNDS.def, adaptiveTdee: null
 };
 /** Built-in favorites have fixed ids so meals quick-logged from them stay linked. */
 const DEFAULT_FAVORITES = [

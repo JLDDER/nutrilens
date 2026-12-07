@@ -44,6 +44,13 @@ function computeBodyBasis(s) {
   return { bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(s.weight), proteinBasis: 'bw' };
 }
 
+/** Validates optional adaptive TDEE (800–6000 kcal); returns rounded integer or null. Pure. */
+function validAdaptiveTdee(v) {
+  if (v === null || v === undefined || String(v).trim() === '') return null;
+  const n = num(v, NaN);
+  return Number.isFinite(n) && n >= ADAPTIVE_TDEE_BOUNDS.min && n <= ADAPTIVE_TDEE_BOUNDS.max ? Math.round(n) : null;
+}
+
 /**
  * Katch-McArdle (when body fat % is provided) or Mifflin-St Jeor BMR → TDEE → deficit target,
  * then protein by reference weight (body weight, LBM-scaled, or high-BMI adjusted body weight),
@@ -52,8 +59,13 @@ function computeBodyBasis(s) {
  */
 function computeMacros(s) {
   const basis = computeBodyBasis(s);
-  const tdeeRaw = basis.bmr * s.activity;
-  const bmr = Math.round(basis.bmr), tdee = Math.round(tdeeRaw);
+  const formulaTdeeRaw = basis.bmr * s.activity;
+  const bmr = Math.round(basis.bmr), formulaTdee = Math.round(formulaTdeeRaw);
+  const adaptive = validAdaptiveTdee(s.adaptiveTdee);
+  const useAdaptive = adaptive !== null && s.goalMode !== 'custom';
+  const tdeeRaw = useAdaptive ? adaptive : formulaTdeeRaw;
+  const tdee = useAdaptive ? adaptive : formulaTdee;
+  const tdeeSource = useAdaptive ? 'adaptive' : 'formula';
   const fatFloorG = Math.max(FAT_FLOOR_MIN_G, Math.round((basis.proteinRefWeight || s.weight) * FAT_FLOOR_G_KG));
   const custom = s.goalMode === 'custom' && s.customGoals && typeof s.customGoals === 'object' ? s.customGoals : null;
   if (custom) {
@@ -63,7 +75,7 @@ function computeMacros(s) {
     const pShare = target > 0 ? Math.round((pKcal / target) * 100) : 0;
     const fShare = target > 0 ? Math.round((fKcal / target) * 100) : 0;
     return {
-      bmr, tdee, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
+      bmr, tdee, formulaTdee, tdeeSource, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
       proteinRefWeight: basis.proteinRefWeight, proteinBasis: basis.proteinBasis,
       fatFloorG, lowFat: fG < fatFloorG, overflow: pKcal + fKcal > target,
       underweightCut: basis.bmi > 0 && basis.bmi < BMI_UNDERWEIGHT && target < tdee,
@@ -79,7 +91,7 @@ function computeMacros(s) {
   const pShare = target > 0 ? Math.round((pKcal / target) * 100) : 0;
   const fShare = target > 0 ? Math.round((fKcal / target) * 100) : 0;
   return {
-    bmr, tdee, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
+    bmr, tdee, formulaTdee, tdeeSource, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
     proteinRefWeight: basis.proteinRefWeight, proteinBasis: basis.proteinBasis,
     fatFloorG, lowFat: fG < fatFloorG, overflow: pKcal + fKcal > target,
     underweightCut: basis.bmi > 0 && basis.bmi < BMI_UNDERWEIGHT && s.deficit > 0,
@@ -133,6 +145,29 @@ function withGoalChange(history, goals, from) {
   if (same) return others;
   return [...others, { from, cal: goals.cal, p: goals.p, c: goals.c, f: goals.f }].sort((a, b) => a.from.localeCompare(b.from));
 }
+/** Applies optional Fri–Sun weekend calorie flexibility while preserving exact 7-day calories and constant daily protein. Pure. */
+function goalsForWeekday(baseGoals, dateStr, calcProfile) {
+  if (!baseGoals || !calcProfile?.weekendFlex || !DATE_RE.test(dateStr)) return baseGoals;
+  const dow = parseDate(dateStr).getDay();
+  const isWeekend = dow === 0 || dow === 5 || dow === 6;
+  const boost = clamp(Math.round(num(calcProfile.weekendBoostPct, WEEKEND_BOOST_BOUNDS.def)),
+    WEEKEND_BOOST_BOUNDS.min, WEEKEND_BOOST_BOUNDS.max);
+  const step = Math.round((baseGoals.cal * boost) / 400);
+  const dayCal = isWeekend ? baseGoals.cal + 4 * step : Math.max(0, baseGoals.cal - 3 * step);
+  const p = baseGoals.p, deltaCal = dayCal - baseGoals.cal;
+  const fatFloor = Math.min(baseGoals.f, FAT_FLOOR_MIN_G);
+  let f = Math.max(fatFloor, Math.round(baseGoals.f + (deltaCal * 0.25) / KCAL_PER_G.f));
+  if (deltaCal < 0 && p * KCAL_PER_G.p + f * KCAL_PER_G.f > dayCal) {
+    const maxFitF = Math.floor((dayCal - p * KCAL_PER_G.p) / KCAL_PER_G.f);
+    f = maxFitF >= fatFloor ? Math.min(f, maxFitF) : fatFloor;
+  }
+  const c = Math.max(0, Math.round((dayCal - p * KCAL_PER_G.p - f * KCAL_PER_G.f) / KCAL_PER_G.c));
+  return {
+    ...baseGoals, cal: dayCal, p, c, f,
+    flexTag: isWeekend ? 'weekend' : 'weekday',
+    flexDeltaPct: isWeekend ? boost : -Math.round((3 * boost) / 4)
+  };
+}
 /** Demo goals come from the demo profile, so the dashboard and the calculator always agree. */
 const DEMO_GOALS = goalsFromMacros(computeMacros(DEMO_CALC));
 /** True when protein + fat alone exceed the target, i.e. carbs had to be clamped to 0. */
@@ -160,6 +195,40 @@ function movingAverage(list, days = 7) {
   });
 }
 
+/** Calendar-aware continuous-time EWMA weight trend (half-life default 7 days). Pure. */
+function ewmaWeightTrend(weights, halfLifeDays = 7) {
+  const hl = halfLifeDays > 0 ? halfLifeDays : 7;
+  const sorted = (Array.isArray(weights) ? weights : [])
+    .filter(w => w && typeof w.date === 'string' && DATE_RE.test(w.date) && Number.isFinite(num(w.weight, NaN)))
+    .map(w => ({ date: w.date, weight: num(w.weight) }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (!sorted.length) return [];
+  let trend = sorted[0].weight;
+  return sorted.map((cur, i) => {
+    if (i > 0) {
+      const dt = Math.max(1, daysBetween(sorted[i - 1].date, cur.date));
+      const alpha = clamp(1 - Math.pow(0.5, dt / hl), 0.05, 0.85);
+      trend = alpha * cur.weight + (1 - alpha) * trend;
+    }
+    return { date: cur.date, weight: cur.weight, trend: round1(trend) };
+  });
+}
+
+/** Weekly weight trend rate (kg/wk and % BW/wk) from EWMA trend over ~windowDays (min 5 calendar days). Pure. */
+function weightTrendRate(weights, windowDays = 14) {
+  const series = ewmaWeightTrend(weights);
+  if (series.length < 2) return null;
+  const end = series.at(-1), maxSpan = Math.max(28, windowDays);
+  const candidates = series.slice(0, -1).map(pt => ({ pt, span: daysBetween(pt.date, end.date) }));
+  const inWin = candidates.filter(x => x.span >= 5 && x.span <= windowDays);
+  const pick = inWin[0] || candidates.filter(x => x.span >= 5 && x.span <= maxSpan).at(-1);
+  if (!pick) return null;
+  const start = pick.pt, spanDays = pick.span;
+  const kgPerWeek = round1(((end.trend - start.trend) / spanDays) * 7) || 0;
+  const pctPerWeek = start.trend > 0 ? (round1((kgPerWeek / start.trend) * 100) || 0) : 0;
+  return { kgPerWeek, pctPerWeek, spanDays, startTrend: start.trend, endTrend: end.trend, latestTrend: end.trend };
+}
+
 /** Compares the latest weigh-in to the best ~`days`-old entry (preferring days..maxAgeDays, then 4..days-1,
  *  else the most recent earlier entry) and returns { delta, days, baseDate, nearWeek } or null. Pure. */
 function weightChangeDetail(list, days = 7, maxAgeDays = 14) {
@@ -185,6 +254,159 @@ function weightChangeDetail(list, days = 7, maxAgeDays = 14) {
 function weightChange(list, days = 7, maxAgeDays = Math.max(days * 2, 14)) {
   const d = weightChangeDetail(list, days, maxAgeDays);
   return d && d.days >= days && d.days <= maxAgeDays ? d.delta : null;
+}
+
+/** 7-day rolling intake averages (across logged days) + current calendar week (Mon–Sun) calorie budget. Pure. */
+function weeklySummary(meals, goalsForDate, endDate = todayStr()) {
+  const goalAt = typeof goalsForDate === 'function' ? goalsForDate : () => goalsForDate;
+  const byDate = new Map();
+  for (const m of Array.isArray(meals) ? meals : []) {
+    if (!m || !DATE_RE.test(m.date)) continue;
+    const cur = byDate.get(m.date) || { cal: 0, p: 0, c: 0, f: 0 };
+    cur.cal += num(m.cal); cur.p += num(m.p); cur.c += num(m.c); cur.f += num(m.f);
+    byDate.set(m.date, cur);
+  }
+  const rollingDates = Array.from({ length: 7 }, (_, i) => shiftDate(endDate, i - 6));
+  const loggedRolling = rollingDates.filter(d => byDate.has(d));
+  const daysLogged = loggedRolling.length;
+  const avgOf = (list, fn) => (list.length ? Math.round(list.reduce((s, x) => s + fn(x), 0) / list.length) : 0);
+  const avgCal = avgOf(loggedRolling, d => byDate.get(d).cal);
+  const avgP = avgOf(loggedRolling, d => byDate.get(d).p);
+  const avgC = avgOf(loggedRolling, d => byDate.get(d).c);
+  const avgF = avgOf(loggedRolling, d => byDate.get(d).f);
+  const avgGoalCal = avgOf(daysLogged ? loggedRolling : rollingDates, d => num(goalAt(d)?.cal));
+
+  const dow = parseDate(endDate).getDay();
+  const weekStart = shiftDate(endDate, dow === 0 ? -6 : 1 - dow);
+  const weekEnd = shiftDate(weekStart, 6);
+  const weekDates = Array.from({ length: 7 }, (_, i) => shiftDate(weekStart, i));
+  const weekLoggedDates = weekDates.filter(d => byDate.has(d));
+  const weekEatenCal = Math.round(weekLoggedDates.reduce((s, d) => s + byDate.get(d).cal, 0));
+  const weekTotalBudget = weekDates.reduce((s, d) => s + Math.round(num(goalAt(d)?.cal)), 0);
+  const weekTargetSoFar = weekDates.filter(d => d <= endDate).reduce((s, d) => s + Math.round(num(goalAt(d)?.cal)), 0);
+  const weekLoggedTarget = weekLoggedDates.reduce((s, d) => s + Math.round(num(goalAt(d)?.cal)), 0);
+  return {
+    daysLogged, avgCal, avgP, avgC, avgF, avgGoalCal,
+    weekStart, weekEnd, weekLoggedDays: weekLoggedDates.length, weekEatenCal,
+    weekTargetSoFar, weekLoggedTarget, weekTotalBudget,
+    weekRemainingBudget: weekTotalBudget - weekEatenCal,
+    weekBalanceSoFar: weekLoggedTarget - weekEatenCal
+  };
+}
+
+/** Average daily calorie and protein gap (eaten − target) over the prior `days` completed days (non-demo). Pure. */
+function recentIntakeGap(meals, goalsForDate, today = todayStr(), days = 3) {
+  const goalAt = typeof goalsForDate === 'function' ? goalsForDate : () => goalsForDate;
+  const from = shiftDate(today, -days), to = shiftDate(today, -1);
+  const byDate = new Map();
+  for (const m of Array.isArray(meals) ? meals : []) {
+    if (!m || m.demo || !DATE_RE.test(m.date) || m.date < from || m.date > to) continue;
+    const cur = byDate.get(m.date) || { cal: 0, p: 0 };
+    cur.cal += num(m.cal); cur.p += num(m.p);
+    byDate.set(m.date, cur);
+  }
+  const dates = [...byDate.keys()].sort();
+  if (!dates.length) return { loggedDays: 0, avgCalGap: 0, avgProteinGap: 0 };
+  let calGap = 0, pGap = 0;
+  for (const d of dates) {
+    const g = goalAt(d), eaten = byDate.get(d);
+    calGap += eaten.cal - num(g?.cal);
+    pGap += eaten.p - num(g?.p);
+  }
+  return {
+    loggedDays: dates.length,
+    avgCalGap: Math.round(calGap / dates.length) || 0,
+    avgProteinGap: Math.round(pGap / dates.length) || 0
+  };
+}
+
+const ADAPTIVE_MIN_FOOD_DAYS = 12;
+const ADAPTIVE_MIN_ALIGNED_DAYS = 10;
+const ADAPTIVE_MIN_WEIGH_INS = 5;
+const ADAPTIVE_MIN_SPAN_DAYS = 12;
+const ADAPTIVE_MAX_STEP = 100;
+
+/** Aggregates daily non-demo calorie totals inside [fromDate .. toDate]. Pure. */
+function aggregateDailyCals(meals, fromDate, toDate) {
+  const map = new Map();
+  for (const m of Array.isArray(meals) ? meals : []) {
+    if (!m || m.demo || !DATE_RE.test(m.date) || m.date < fromDate || m.date > toDate) continue;
+    map.set(m.date, (map.get(m.date) || 0) + num(m.cal));
+  }
+  return map;
+}
+
+/** Selects the best [startPt .. endPt] EWMA weigh-in span (preferring 12–20d, else nearest 21–27d). Pure. */
+function pickAdaptiveWeightWindow(ewmaInWin) {
+  if (ewmaInWin.length < ADAPTIVE_MIN_WEIGH_INS) return null;
+  const endPt = ewmaInWin.at(-1);
+  const cands = ewmaInWin.slice(0, -1).map(pt => ({ pt, span: daysBetween(pt.date, endPt.date) }));
+  const in20 = cands.filter(x => x.span >= ADAPTIVE_MIN_SPAN_DAYS && x.span <= 20);
+  const pick = in20[0] || cands.filter(x => x.span >= ADAPTIVE_MIN_SPAN_DAYS && x.span <= 27).at(-1);
+  return pick ? { startPt: pick.pt, endPt, spanDays: pick.span } : null;
+}
+
+/** Applies 50/50 damping, ±100 kcal weekly step cap, and safety-floor clamping for Adaptive TDEE. Pure. */
+function dampAdaptiveRecommendation(prof, currentTdee, impliedTdee) {
+  const blended = Math.round(0.5 * currentTdee + 0.5 * impliedTdee);
+  const step = clamp(blended - currentTdee, -ADAPTIVE_MAX_STEP, ADAPTIVE_MAX_STEP);
+  let recommendedTdee = Math.max(ADAPTIVE_TDEE_BOUNDS.min, currentTdee + step);
+  let recommendedMacros = computeMacros({ ...prof, adaptiveTdee: recommendedTdee });
+  const floor = lowTargetFloor(prof, recommendedMacros);
+  let hitFloor = false;
+  if (prof.goalMode !== 'custom' && recommendedMacros.target < floor && recommendedTdee < currentTdee) {
+    const factor = 1 - prof.deficit / 100;
+    if (factor > 0) {
+      const floorTdee = Math.ceil(floor / factor);
+      recommendedTdee = Math.min(currentTdee, Math.max(recommendedTdee, floorTdee));
+      recommendedMacros = computeMacros({ ...prof, adaptiveTdee: recommendedTdee });
+      hitFloor = true;
+    }
+  }
+  return { recommendedTdee, recommendedMacros, hitFloor };
+}
+
+/** Pure-frontend Adaptive TDEE engine (21-day intake vs EWMA weight trend, damped ±100 kcal/check-in). Pure. */
+function estimateAdaptiveTdee(meals, weights, calcProfile, today = todayStr()) {
+  const prof = calcProfile && typeof calcProfile === 'object' ? calcProfile : DEFAULT_CALC;
+  const formulaTdee = computeMacros({ ...prof, adaptiveTdee: null }).tdee;
+  const curMacros = computeMacros(prof);
+  const currentTdee = curMacros.tdeeSource === 'adaptive' ? curMacros.tdee : formulaTdee;
+  const currentTarget = curMacros.target;
+  const minDayCal = (currentTarget > 0 ? currentTarget : formulaTdee) * 0.50;
+  const foodFrom = shiftDate(today, -20), weightFrom = shiftDate(today, -27);
+  const dayCals = aggregateDailyCals(meals, weightFrom, today);
+  const valid21 = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= today && cal >= minDayCal);
+  const realWeights = (Array.isArray(weights) ? weights : [])
+    .filter(w => w && !w.demo && DATE_RE.test(w.date) && Number.isFinite(num(w.weight, NaN)));
+  const ewmaInWin = ewmaWeightTrend(realWeights).filter(w => w.date >= weightFrom && w.date <= today);
+  const weighIns = ewmaInWin.length;
+  const rawSpan = weighIns >= 2 ? daysBetween(ewmaInWin[0].date, ewmaInWin.at(-1).date) : 0;
+  const win = pickAdaptiveWeightWindow(ewmaInWin);
+  const paused = (vf, sp) => ({
+    status: 'paused', currentTdee, formulaTdee, validFoodDays: vf, weighIns, spanDays: sp,
+    minFoodDays: ADAPTIVE_MIN_FOOD_DAYS, minWeighIns: ADAPTIVE_MIN_WEIGH_INS, minSpanDays: ADAPTIVE_MIN_SPAN_DAYS
+  });
+  if (valid21.length < ADAPTIVE_MIN_FOOD_DAYS || !win || win.spanDays < ADAPTIVE_MIN_SPAN_DAYS) {
+    return paused(valid21.length, win ? win.spanDays : rawSpan);
+  }
+  const aligned = [...dayCals.entries()].filter(([d, cal]) => d >= win.startPt.date && d <= win.endPt.date && cal >= minDayCal);
+  if (aligned.length < ADAPTIVE_MIN_ALIGNED_DAYS) return paused(aligned.length, win.spanDays);
+  const avgIntake = aligned.reduce((s, [, cal]) => s + cal, 0) / aligned.length;
+  const deltaKg = win.endPt.trend - win.startPt.trend;
+  const rawImplied = avgIntake - (deltaKg * KCAL_PER_KG) / win.spanDays;
+  const impliedTdee = Math.round(clamp(rawImplied, Math.max(ADAPTIVE_TDEE_BOUNDS.min, formulaTdee * 0.65), formulaTdee * 1.45));
+  const { recommendedTdee, recommendedMacros, hitFloor } = dampAdaptiveRecommendation(prof, currentTdee, impliedTdee);
+  const deltaTdee = recommendedTdee - currentTdee;
+  const deltaTarget = recommendedMacros.target - currentTarget;
+  const needsAdjustment = prof.goalMode !== 'custom'
+    && (Math.abs(deltaTdee) >= 60 || Math.abs(deltaTarget) >= 50) && !recommendedMacros.overflow;
+  return {
+    status: 'ready', currentTdee, formulaTdee, impliedTdee, recommendedTdee,
+    recommendedTarget: recommendedMacros.target, currentTarget, deltaTdee, deltaTarget,
+    avgIntake: Math.round(avgIntake), deltaKg: round1(deltaKg) || 0, spanDays: win.spanDays,
+    validFoodDays: aligned.length, weighIns, needsAdjustment, hitFloor
+  };
 }
 
 /** 'weightOnly' | 'onTarget' | 'over' | 'under' for one day in the history table. */

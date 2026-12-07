@@ -753,6 +753,7 @@ function applyGoals() {
   db.saveGoals(goals);
   db.saveCalcProfile(sanitizeCalcProfile(draft));
   db.clearRecalcSnooze();
+  if (typeof onboarding !== 'undefined' && onboarding?.form) onboarding.form.autoFatApplied = false;
   // Record weight to today (matching goal effective date) only when it changed from the latest real weigh-in.
   if ($('#syncWeightOnSaveGoal')?.checked && draft.weight !== latestReal?.weight) saveWeight(draft.weight, todayStr());
   modal.close(); toast(t('goalApplied', { ...goals, cal: fmtNum(goals.cal) })); renderAll();
@@ -763,6 +764,45 @@ function resetCalc() {
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
   renderCalc(); toast(t('calcResetOk'));
 }
+function resetCalcAdaptive() {
+  state.calcDraft.adaptiveTdee = null;
+  dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
+  renderCalc(); toast(t('calcAdaptiveResetOk'));
+}
+function setCalcWeekendFlex(on) {
+  state.calcDraft.weekendFlex = !!on;
+  dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
+  renderCalc();
+}
+function setCalcWeekendBoost(pct) {
+  state.calcDraft.weekendBoostPct = clamp(Math.round(num(pct, WEEKEND_BOOST_BOUNDS.def)),
+    WEEKEND_BOOST_BOUNDS.min, WEEKEND_BOOST_BOUNDS.max);
+  dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
+  renderCalc();
+}
+function applyAdaptiveTdee() {
+  const today = todayStr(), prof = db.calcProfile();
+  const res = estimateAdaptiveTdee(db.meals(), db.weights(), prof, today);
+  if (res.status !== 'ready' || !res.needsAdjustment) return false;
+  const nextProf = sanitizeCalcProfile({ ...prof, adaptiveTdee: res.recommendedTdee });
+  const nextMacros = computeMacros(nextProf);
+  if (nextMacros.overflow || nextMacros.target <= 0) return false;
+  const nextGoals = goalsFromMacros(nextMacros);
+  db.saveCalcProfile(nextProf);
+  db.saveGoals(nextGoals, today);
+  db.clearRecalcSnooze();
+  const rem = store.get(STORAGE_KEYS.reminders, {});
+  store.set(STORAGE_KEYS.reminders, { ...rem, adaptiveCheckinAt: today });
+  toast(t('adaptiveApplied', { tdee: fmtNum(res.recommendedTdee), cal: fmtNum(nextGoals.cal) }));
+  renderAll();
+  return true;
+}
+function dismissAdaptiveTdee() {
+  const rem = store.get(STORAGE_KEYS.reminders, {});
+  store.set(STORAGE_KEYS.reminders, { ...rem, adaptiveCheckinAt: todayStr() });
+  toast(t('adaptiveDismissed'));
+  renderAll();
+}
 
 /* 10.8 Data management */
 function clearAll() {
@@ -770,6 +810,7 @@ function clearAll() {
   db.saveMeals([]); db.saveWeights([]); db.saveFavs([]);
   db.saveScaleRefs([]); db.saveScaleRefsOn([]);
   store.del(STORAGE_KEYS.suggestPrefs); store.del(STORAGE_KEYS.suggestCache); store.del(STORAGE_KEYS.validation);
+  store.del(STORAGE_KEYS.reminders);
   db.saveCalcProfile({ ...DEFAULT_CALC });
   db.resetGoals(goalsFromMacros(computeMacros(DEFAULT_CALC)));
   liveJobs.forEach(ctrl => ctrl.abort('USER'));
@@ -1040,7 +1081,7 @@ const ACTIONS = {
   'switch-tab': el => switchTab(el.dataset.tab),
   'switch-data-tab': el => switchDataTab(el.dataset.dataTab),
   'jump-date': el => jumpToDate(el.dataset.date),
-  'weight-range': el => { state.weightRange = Number(el.dataset.range); renderWeight(); },
+  'weight-range': el => { state.weightRange = normalizeWeightRange(el.dataset.range); renderWeight(); },
   'open-modal': el => (MODAL_OPENERS[el.dataset.modal] || modal.open)(el.dataset.modal),
   'open-suggest': () => openSuggest(),
   'shoot-meal': () => {                                    // the empty plate in the day strip
@@ -1053,6 +1094,7 @@ const ACTIONS = {
   'suggest-more': () => runSuggest({ more: true }),
   'suggest-cancel': () => state.suggest?.ctrl?.abort('USER'),
   'suggest-set-key': () => { modal.close(); MODAL_OPENERS.apiModal(); },
+  'suggest-log': el => logSuggestedOption(el.dataset.slot, Number(el.dataset.opt), el),
   'close-modal': el => modal.requestClose(el?.closest?.('.modal')?.id),
   'toggle-theme': () => applyTheme(state.theme === 'dark' ? 'light' : 'dark', true),
   'toggle-lang': () => applyLanguage(lang === 'zh' ? 'en' : 'zh'),
@@ -1088,12 +1130,16 @@ const ACTIONS = {
   'remove-ref': el => removeScaleRef(el.dataset.id),
   'add-ref-preset': el => addRefPreset(Number(el.dataset.idx)),
   'manage-refs': () => openRefManager(),
-  // goals calculator
+  // goals calculator & adaptive TDEE
   'calc-reset': resetCalc,
+  'calc-reset-adaptive': resetCalcAdaptive,
+  'calc-weekend-boost': el => setCalcWeekendBoost(Number(el.dataset.boost)),
   'calc-mode': el => applyCalcMode(el.dataset.mode),
   'calc-gender': el => { state.calcDraft.gender = el.dataset.gender; dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft)); renderCalc(); },
   'calc-step': el => stepCalc(el.dataset.key, Number(el.dataset.dir)),
   'save-goals': applyGoals,
+  'adaptive-apply': applyAdaptiveTdee,
+  'adaptive-dismiss': dismissAdaptiveTdee,
   // data management
   'clear-all': el => confirmTwice(el, 'confirmClearBtn', clearAll),
   'restore-demo': restoreDemo,
@@ -1164,6 +1210,7 @@ const CHANGE_HANDLERS = {
   mealTimeInput: () => { mealTime.auto = false; },
   apiModelSelect: onModelSelectInput,
   analysisModeSelect: syncApiDirty,
+  calcWeekendFlex: el => setCalcWeekendFlex(el.checked),
   editMealDate: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
   editMealTime: () => { if (state.editing) dirtyGuard.mark('mealModal'); },
   resMealName: el => { if (state.analysis) { state.analysis.name = el.value; state.analysis.dirty = true; } },

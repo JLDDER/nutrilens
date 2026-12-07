@@ -1074,6 +1074,7 @@ function parseSuggestions(parsed, plan) {
           title: cleanText(o?.title, 60), place: cleanText(o?.place, 20), why: cleanText(o?.why, 120),
           foods: items.map((it, k) => ({ name: it.name, portion: cleanText(raw[k].portion, 20), grams: it.weight, source: it.src.kind,
             cal: Math.round(it.cal), p: Math.round(it.p), c: Math.round(it.c), f: Math.round(it.f), oilG: it.src.oilIncluded ? 0 : it.src.oilG })),
+          items: items.map(({ name, weight, cal, p, c, f, src, range }) => ({ name, weight, cal, p, c, f, src, range })),
           cal: Math.round(total.cal), p: Math.round(total.p), c: Math.round(total.c), f: Math.round(total.f)
         };
       }).filter(o => o.title && o.cal > 0);
@@ -1129,19 +1130,41 @@ function buildOilRateNote() {
     + 'Each gram of oil is 9 kcal: count it when sizing portions to the calorie and fat targets.';
 }
 
+/** Formats concise goal direction + recent 3-day intake gap into <goal_context> for Suggest v7 user prompt. Pure. */
+function formatGoalContext(goalContext) {
+  if (!goalContext || typeof goalContext !== 'object') return '';
+  const parts = [];
+  const mode = String(goalContext.goalMode || ''), def = Math.round(num(goalContext.deficit, 0));
+  if (mode === 'lose') parts.push(`Goal: lose fat (${Math.abs(def)}% deficit).`);
+  else if (mode === 'maintain' || mode === 'keep') parts.push('Goal: maintain weight (0% deficit).');
+  else if (mode === 'gain') parts.push(`Goal: gain muscle (${Math.abs(def)}% surplus).`);
+  else if (mode === 'recomp') parts.push(`Goal: body recomposition (${Math.abs(def)}% mild deficit, high protein).`);
+  else if (mode === 'custom') parts.push('Goal: custom macro target.');
+  if (goalContext.weekendFlex) {
+    parts.push(`Weekend flexibility active (${goalContext.flexTag === 'weekend' ? 'higher weekend budget' : 'lighter weekday budget'}).`);
+  }
+  const gap = goalContext.recentGap;
+  if (gap && gap.loggedDays >= 2) {
+    const d = Math.round(num(gap.loggedDays));
+    if (gap.avgProteinGap <= -15) {
+      parts.push(`Recent ${d}-day avg protein was ${Math.abs(Math.round(gap.avgProteinGap))} g/day below target — prioritize higher-protein options.`);
+    }
+    if (gap.avgCalGap >= 200) {
+      parts.push(`Recent ${d}-day avg intake was ${Math.round(gap.avgCalGap)} kcal/day above target — favor filling, moderate-calorie choices.`);
+    } else if (gap.avgCalGap <= -200) {
+      parts.push(`Recent ${d}-day avg intake was ${Math.abs(Math.round(gap.avgCalGap))} kcal/day below target — ensure complete, nourishing portions.`);
+    }
+  }
+  const text = promptData(parts.join(' '));
+  return text ? `<goal_context>${text}</goal_context>` : '';
+}
+
 /**
- * Suggestion prompt v6 (v5: oil rates read from the measured fat ledger, js/fat.js; v6: grouped FOOD_TABLE catalog,
- * USDA FoodData Central alongside Taiwan TFND / Japan MEXT, p+c+f <= 100 physical ceiling, DRINK_GUIDE, proactive
- * PUBLISHED_GUIDE, 滷排骨 → deepfry_light alignment with fat.js, and trailing replyLang for cache stability).
- * The app has already divided what is left over the meals (mealTargets); the model picks foods
- * and portions, and the app computes their nutrients like a precise analysis (parseSuggestions). v2: foods with grams,
- * table keys and methods instead of the model's own totals. Sent as text only: numbers, today's food names,
- * favorites, places and the user's restrictions. v3: PUBLISHED_GUIDE, meals sized to their target, honest tip, and one
- * correction round for options that miss the target (suggestCorrection). v4: method guide for text (no photo), the oil
- * the app adds (buildOilRateNote), chain and packaged items in whole units, rules numbered in order, the user's
- * restrictions and note inside <restrictions> / <user_note>.
+ * Suggestion prompt v7 (v6: grouped FOOD_TABLE, USDA/TFND/MEXT, p+c+f<=100, DRINK_GUIDE, trailing replyLang;
+ * v7: keeps the static system prefix byte-identical for Implicit Context Caching while injecting concise
+ * <goal_context> (goal direction + recent 3-day intake gap) into the user prompt).
  */
-function buildSuggestPrompt({ lang: replyLang, now, left, plan, places, eaten, favorites, diet, note, avoid }) {
+function buildSuggestPrompt({ lang: replyLang, now, left, plan, places, eaten, favorites, diet, note, avoid, goalContext = null }) {
   const g = x => `${x.cal} kcal, protein ${x.p} g, carbohydrate ${x.c} g, fat ${x.f} g`;
   const system = `You suggest what to eat next in Taiwan for someone tracking calories and macros.
 Apply these rules every time:
@@ -1161,9 +1184,11 @@ ${groupedFoodKeys()}
 ${replyLangLine(replyLang)}`;
   const eatenList = eaten.map(promptData).filter(Boolean);
   const avoidList = avoid.map(promptData).filter(Boolean);
+  const goalCtxLine = formatGoalContext(goalContext);
   const lines = [
     `Time now: ${now}. Mode: ${plan.mode}.`,
     `Left for today: ${g(left)}.`,
+    goalCtxLine,
     'Meals to plan:', ...plan.meals.map(m => `- ${m.slot}: ${g(m)}`),
     `Allowed places: ${places.length ? places.join(', ') : 'any'}.`,
     `Already eaten today: ${eatenList.length ? eatenList.join(', ') : 'nothing logged yet'}.`,

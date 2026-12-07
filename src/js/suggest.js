@@ -33,13 +33,24 @@ function leftForSuggest(nowMin = minutesOf(nowTime()), slots = null) {
   }
   return left;
 }
-/** Full signature of suggestion inputs: date, day phase, language, goals, per-meal macros and suggestion preferences. */
+/** Builds goal direction + recent 3-day intake gap context for Suggest v7 prompts and cache signatures. */
+function suggestGoalContext(ctxDate = suggestContextDate()) {
+  const prof = db.calcProfile(), goals = db.goalsFor(ctxDate);
+  const recentGap = recentIntakeGap(db.meals(), d => db.goalsFor(d), ctxDate, 3);
+  return {
+    goalMode: prof.goalMode, deficit: prof.deficit,
+    weekendFlex: !!prof.weekendFlex, flexTag: goals.flexTag || '', recentGap
+  };
+}
+/** Full signature of suggestion inputs: date, day phase, language, goals, goal context, meals and preferences. */
 function suggestCacheSig(nowMin = minutesOf(nowTime())) {
   const date = suggestContextDate(nowMin), g = db.goalsFor(date);
+  const ctx = suggestGoalContext(date), rg = ctx.recentGap;
   const meals = mealsOn(date).map(m => `${m.id}:${m.cal}:${m.p}:${m.c}:${m.f}`).join(',');
   const prefs = suggestPrefs(), places = [...prefs.places].sort().join(',');
   const phase = nowMin < 240 ? 'late' : 'day';
-  return [todayStr(), date, phase, lang, `${g.cal}:${g.p}:${g.c}:${g.f}`, meals, `${places}|${prefs.diet}`].join('|');
+  const ctxSig = `${ctx.goalMode}:${ctx.deficit}:${ctx.flexTag}:${rg.loggedDays}:${rg.avgCalGap}:${rg.avgProteinGap}`;
+  return [todayStr(), date, phase, lang, `${g.cal}:${g.p}:${g.c}:${g.f}`, ctxSig, meals, `${places}|${prefs.diet}`].join('|');
 }
 /** Today's last result, kept until meals, goals, language or suggestion preferences change. */
 const cachedSuggestion = () => {
@@ -128,7 +139,7 @@ function suggestMealHtml(meal, target) {
   return `<section class="space-y-2">
     <h4 class="text-sm font-bold flex flex-wrap items-baseline gap-x-2">${t('slot_' + meal.slot)}
       ${target ? `<span class="text-xs font-normal text-slate-500 dark:text-slate-400">${t('suggestTarget', { ...target, cal: fmtNum(target.cal) })}</span>` : ''}</h4>
-    ${meal.options.map(o => suggestOptionHtml(o, target)).join('')}
+    ${meal.options.map((o, idx) => suggestOptionHtml(o, target, meal.slot, idx)).join('')}
   </section>`;
 }
 /** "白飯 大半碗（約 120 g）"; measured table values and published product values are marked, so the user sees where
@@ -137,8 +148,8 @@ const SUGGEST_SOURCE_LABEL = { table: 'suggestMeasured', published: 'suggestPubl
 const suggestFoodLine = x => `<li>${esc(x.name)} ${esc(x.portion)}<span class="text-slate-500 dark:text-slate-400">${t('suggestGrams', { g: x.grams })}</span>${
   SUGGEST_SOURCE_LABEL[x.source] ? `<span class="ml-1 text-xs text-emerald-700 dark:text-emerald-400">${t(SUGGEST_SOURCE_LABEL[x.source])}</span>` : ''}</li>`;
 const PLACE_TAG_CLASS = 'shrink-0 text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-night-hover text-slate-600 dark:text-slate-300';
-/** One option: foods with portions, its macros and how far it is from the meal's target. */
-function suggestOptionHtml(o, target) {
+/** One option: foods with portions, its macros, target fit, and one-tap log into #analysisResultBox. */
+function suggestOptionHtml(o, target, slot = '', optIdx = 0) {
   const diff = target ? o.cal - target.cal : 0, near = !target || Math.abs(diff) <= target.cal * CONFIG.suggest.nearWithin;
   const diffText = near ? t('suggestNear') : t(diff > 0 ? 'suggestMoreKcal' : 'suggestLessKcal', { n: fmtNum(Math.abs(diff)) });
   // Calories can fit while the meal still misses on protein or is heavy in fat: say so too.
@@ -156,8 +167,48 @@ function suggestOptionHtml(o, target) {
       <span class="${near ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}">${diffText}</span>
       ${warnings.map(w => `<span class="text-amber-700 dark:text-amber-400">${w}</span>`).join('')}
     </div>
-    ${o.why ? `<p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${esc(o.why)}</p>` : ''}
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+      ${o.why ? `<p class="text-xs text-slate-500 dark:text-slate-400 text-pretty flex-1 min-w-0">${esc(o.why)}</p>` : '<span></span>'}
+      <button type="button" data-action="suggest-log" data-slot="${esc(slot)}" data-opt="${optIdx}"
+        class="btn btn-soft text-xs px-3 py-1.5 shrink-0">${icon('plus')}<span>${t('suggestLogBtn')}</span></button>
+    </div>
   </article>`;
+}
+
+/** One-tap loads a suggested option's verified items into #analysisResultBox on Today view for quick portion tweaks & Save. */
+function logSuggestedOption(slot, optIdx, el = null) {
+  const meal = state.suggest?.result?.meals?.find(m => m.slot === slot);
+  const opt = meal?.options?.[optIdx];
+  if (!opt) return false;
+  if (state.analysis?.dirty && el) return confirmTwice(el, 'discardEdits', () => logSuggestedOption(slot, optIdx));
+  const rawItems = Array.isArray(opt.items) && opt.items.length
+    ? opt.items
+    : (Array.isArray(opt.foods) ? opt.foods.map(f => ({
+      name: f.name, weight: f.grams, cal: f.cal, p: f.p, c: f.c, f: f.f
+    })) : []);
+  if (!rawItems.length) return false;
+  const now = nowTime(), ctxDate = suggestContextDate(minutesOf(now));
+  const time = slotOf(now) === slot ? now : (SLOT_DEFAULT_TIME[slot] || now);
+  state.analysis = {
+    name: String(opt.title || '').slice(0, 120),
+    reasoning: opt.why || t('suggestLogReasoning', { slot: t('slot_' + slot) }),
+    angleCount: 0, refCount: 0, modelUsed: '', meta: null, totalMs: 0,
+    isDemo: false, precise: Array.isArray(opt.items) && opt.items.length > 0, fromSuggest: true,
+    jobId: null, date: ctxDate, time, dirty: false,
+    items: rawItems.map(toEditableItem),
+    source: 'text'
+  };
+  modal.close();
+  if (state.tab !== 'today') switchTab('today');
+  if (typeof setSelectedDate === 'function' && selectedDate() !== ctxDate) setSelectedDate(ctxDate);
+  const timeInp = $('#mealTimeInput');
+  if (timeInp) { timeInp.value = time; mealTime.auto = false; }
+  setPortion(100);
+  confirmTwice.reset();
+  renderAnalysis();
+  toast(t('suggestLoaded', { name: opt.title }));
+  $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' });
+  return true;
 }
 
 /** `more`: "換一批" — the same inputs, excluding everything suggested so far today. */
@@ -171,7 +222,7 @@ async function runSuggest({ more = false } = {}) {
   const note = cleanText($('#suggestNote')?.value || '', CONFIG.suggest.noteMax), avoid = more ? s.avoid : [];
   const prompt = buildSuggestPrompt({ lang, now, left, plan, note, avoid, diet: prefs.diet,
     places: prefs.places.map(id => SUGGEST_PLACES[id]), eaten: [...new Set(mealsOn(ctxDate).map(m => m.name))].slice(0, 12),
-    favorites: db.favs().slice(0, CONFIG.suggest.maxFavorites) });
+    favorites: db.favs().slice(0, CONFIG.suggest.maxFavorites), goalContext: suggestGoalContext(ctxDate) });
   const ctrl = new AbortController();
   let timer = null, outerTimeoutMs = CONFIG.gemini.timeoutMs;
   Object.assign(s, { busy: true, correcting: false, error: '', ctrl }); renderSuggest();

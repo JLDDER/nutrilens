@@ -175,6 +175,16 @@ function renderDashboard(dayMeals, goals, date) {
       ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200/60 dark:border-amber-800/50'
       : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/60 dark:border-emerald-800/50';
   badge.className = `text-xs font-bold px-2.5 py-1 rounded-full border ${badgeTone}`;
+  const flexEl = $('#flexDayBadge');
+  if (flexEl) {
+    const showFlex = !!goals.flexTag;
+    flexEl.classList.toggle('hidden', !showFlex);
+    if (showFlex) {
+      flexEl.textContent = goals.flexTag === 'weekend'
+        ? t('flexBadgeWeekend', { n: goals.flexDeltaPct })
+        : t('flexBadgeWeekday', { n: Math.abs(goals.flexDeltaPct) });
+    }
+  }
 
   const ratio = goals.cal > 0 ? Math.min(1, Math.max(0, total.cal / goals.cal)) : 0;
   const bar = $('#calBar');
@@ -372,19 +382,108 @@ function renderTimeline(dayMeals) {
   $$('#timeline article').forEach(a => { if (expanded.has(a.dataset.mealId)) $('details', a).open = true; });
 }
 
+/** True when Adaptive TDEE has an actionable suggestion and at least 7 days passed since the last check-in. */
+function adaptiveCheckinDue(res, today = todayStr()) {
+  if (!res || res.status !== 'ready' || !res.needsAdjustment) return false;
+  const last = store.get(STORAGE_KEYS.reminders, {}).adaptiveCheckinAt || '';
+  return !DATE_RE.test(last) || daysBetween(last, today) >= 7;
+}
+
+function adaptiveCheckinCardHtml(res) {
+  const insight = t('adaptiveInsight', {
+    implied: fmtNum(res.impliedTdee), cur: fmtNum(res.currentTdee), next: fmtNum(res.recommendedTarget)
+  });
+  return `<div class="panel bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-200/80 dark:border-emerald-800/60 p-4 space-y-2.5">
+    <div class="text-sm font-bold text-emerald-900 dark:text-emerald-200">${esc(t('adaptiveCardTitle'))}</div>
+    <p class="text-sm text-slate-700 dark:text-slate-200 text-pretty">${esc(insight)}</p>
+    <p class="text-xs text-slate-500 dark:text-slate-400 mono">${esc(t('adaptiveMetaLine', {
+    d: res.spanDays, f: res.validFoodDays, avg: fmtNum(res.avgIntake)
+  }))}</p>
+    <div class="flex flex-wrap gap-2 pt-0.5">
+      <button type="button" data-action="adaptive-apply" class="btn btn-primary text-xs px-3.5 py-2">${esc(t('adaptiveApplyBtn'))}</button>
+      <button type="button" data-action="adaptive-dismiss" class="btn btn-soft text-xs px-3.5 py-2">${esc(t('adaptiveDismissBtn'))}</button>
+    </div>
+  </div>`;
+}
+
+function renderAdaptiveBox(el, res, { showProgress = false, hasRealData = false } = {}) {
+  if (!el) return;
+  if (adaptiveCheckinDue(res)) {
+    el.innerHTML = adaptiveCheckinCardHtml(res);
+    el.classList.remove('hidden');
+  } else if (showProgress && res?.status === 'paused' && hasRealData) {
+    el.innerHTML = `<p class="text-xs text-slate-500 dark:text-slate-400 mono text-pretty">${esc(t('adaptivePausedNote', {
+      f: res.validFoodDays, mf: res.minFoodDays, w: res.weighIns, mw: res.minWeighIns
+    }))}</p>`;
+    el.classList.remove('hidden');
+  } else {
+    el.innerHTML = '';
+    el.classList.add('hidden');
+  }
+}
+
+function weeklySummaryCardHtml(sum) {
+  const shortD = d => d.slice(5).replace('-', '/');
+  const range = `${shortD(sum.weekStart)}–${shortD(sum.weekEnd)}`;
+  const remText = sum.weekRemainingBudget >= 0
+    ? t('weeklyRemain', { n: fmtNum(sum.weekRemainingBudget) })
+    : t('weeklyOver', { n: fmtNum(-sum.weekRemainingBudget) });
+  const balText = sum.weekLoggedDays > 0
+    ? (Math.abs(sum.weekBalanceSoFar) <= CONFIG.ui.onTargetToleranceKcal
+      ? t('weeklyBalOnTrack', { d: sum.weekLoggedDays })
+      : sum.weekBalanceSoFar > 0
+        ? t('weeklyBalUnder', { d: sum.weekLoggedDays, n: fmtNum(sum.weekBalanceSoFar) })
+        : t('weeklyBalOver', { d: sum.weekLoggedDays, n: fmtNum(-sum.weekBalanceSoFar) }))
+    : '';
+  const overCls = sum.weekRemainingBudget < 0 ? 'text-amber-700 dark:text-amber-400' : 'text-emerald-700 dark:text-emerald-400';
+  return `<div class="panel bg-emerald-50/50 dark:bg-night-panel border-emerald-200/70 dark:border-night-border p-4 space-y-2.5">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="text-sm font-bold text-slate-900 dark:text-slate-100">${esc(t('weeklySummaryTitle'))}</div>
+      <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100/80 dark:bg-emerald-950/70
+                   text-emerald-800 dark:text-emerald-300 mono">${esc(t('weeklyConsistency', { n: sum.daysLogged }))}</span>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+      <div class="space-y-0.5">
+        <div class="text-xs text-slate-500 dark:text-slate-400">${esc(t('weeklyAvgHeading'))}</div>
+        ${sum.daysLogged > 0
+    ? `<div class="font-bold mono">${esc(t('weeklyAvgCal', { cal: fmtNum(sum.avgCal), goal: fmtNum(sum.avgGoalCal) }))}</div>
+       <div class="text-xs text-slate-500 dark:text-slate-400 mono">P ${sum.avgP} g · C ${sum.avgC} g · F ${sum.avgF} g</div>`
+    : `<div class="text-xs text-slate-500 dark:text-slate-400">${esc(t('weeklyNoRecent'))}</div>`}
+      </div>
+      <div class="space-y-0.5">
+        <div class="text-xs text-slate-500 dark:text-slate-400">${esc(t('weeklyBudgetHeading', { range }))}</div>
+        <div class="font-bold mono">${fmtNum(sum.weekEatenCal)} <span class="text-xs font-normal text-slate-500">/ ${fmtNum(sum.weekTotalBudget)} kcal</span></div>
+        <div class="text-xs mono ${overCls}">${esc(remText)}${balText ? ` · ${esc(balText)}` : ''}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
 /** One row per day, each measured against the goals in force that day. */
 function renderHistory(meals) {
-  const history = db.goalHistory(), current = db.goals();
+  const history = db.goalHistory(), current = db.goals(), prof = db.calcProfile(), weights = db.weights();
+  const goalForDay = date => goalsForWeekday(goalsOn(history, date) || current, date, prof);
+  renderAdaptiveBox($('#historyAdaptiveCard'), estimateAdaptiveTdee(meals, weights, prof, todayStr()));
+  const sumEl = $('#weeklySummary');
+  if (sumEl) {
+    if (meals.length) {
+      sumEl.innerHTML = weeklySummaryCardHtml(weeklySummary(meals, goalForDay, todayStr()));
+      sumEl.classList.remove('hidden');
+    } else {
+      sumEl.innerHTML = '';
+      sumEl.classList.add('hidden');
+    }
+  }
   const days = {}, weightByDate = {};
   const blank = () => ({ n: 0, cal: 0, p: 0, c: 0, f: 0 });
-  db.weights().forEach(w => { weightByDate[w.date] = w.weight; days[w.date] ??= blank(); });
+  weights.forEach(w => { weightByDate[w.date] = w.weight; days[w.date] ??= blank(); });
   meals.forEach(m => { const d = (days[m.date] ??= blank()); d.n++; d.cal += m.cal; d.p += m.p; d.c += m.c; d.f += m.f; });
 
   const dates = Object.keys(days).sort().reverse(), body = $('#historyBody');
   if (!body) return;
   if (!dates.length) { body.innerHTML = `<div class="py-6 text-center text-slate-500 text-sm">${t('noHistory')}</div>`; return; }
   body.innerHTML = dates.map(date => {
-    const goals = goalsOn(history, date) || current;
+    const goals = goalForDay(date);
     const d = days[date], diff = d.cal - goals.cal, status = dayStatus(d.cal, goals.cal, d.n);
     const label = { weightOnly: t('weightOnly'), onTarget: t('onTarget'),
       over: `+${fmtNum(diff)} kcal`, under: `−${fmtNum(Math.abs(diff))} kcal` }[status];
@@ -442,8 +541,8 @@ function renderFavManage() {
     </div>`).join('') : `<div class="text-xs text-slate-500 text-center py-2">${t('noFav')}</div>`;
 }
 
-const statTile = (label, val, sub, cls = '') => `<div class="first:pr-4 last:pl-4"><div class="text-sm text-slate-500 dark:text-night-muted">${label}</div>
-  <div class="text-2xl font-bold mono mt-0.5 ${cls}">${val}</div>${sub ? `<div class="text-xs text-slate-500 dark:text-night-muted mt-0.5 mono">${sub}</div>` : ''}</div>`;
+const statTile = (label, val, sub, cls = '') => `<div class="px-1"><div class="text-xs text-slate-500 dark:text-night-muted">${label}</div>
+  <div class="text-xl sm:text-2xl font-bold mono mt-0.5 ${cls}">${val}</div>${sub ? `<div class="text-xs text-slate-500 dark:text-night-muted mt-0.5 mono">${sub}</div>` : ''}</div>`;
 const kgHtml = v => `${v} <span class="text-sm font-normal text-slate-500">kg</span>`;
 
 function renderWeight() {
@@ -463,18 +562,38 @@ function renderWeight() {
   }
   if (list.length) {
     const latest = list.at(-1), detail = weightChangeDetail(list, 7, 14);
+    const ewma = ewmaWeightTrend(list, 7), trendVal = ewma.at(-1)?.trend ?? latest.weight;
+    const rate = weightTrendRate(list, 14);
     const changeLabel = detail && !detail.nearWeek ? t('statChangeAlt') : t('statChangeW');
     const changeVal = detail === null ? '--' : kgHtml((detail.delta > 0 ? '+' : '') + detail.delta.toFixed(1));
     const changeSub = detail === null
       ? t('statChangeNone')
       : t('statChangeVsDays', { n: detail.days, d: detail.baseDate.slice(5).replace('-', '/') });
+    const rateVal = rate
+      ? `${rate.kgPerWeek > 0 ? '+' : ''}${rate.kgPerWeek.toFixed(1)} <span class="text-xs font-normal text-slate-500">${esc(t('unitKgWk'))}</span>`
+      : '--';
+    const rateSub = rate
+      ? `${rate.pctPerWeek > 0 ? '+' : ''}${rate.pctPerWeek.toFixed(1)}% ${t('unitBwWk')}`
+      : t('statRateNeedSpan');
     $('#weightStats').innerHTML =
       statTile(t('statLatestW'), kgHtml(latest.weight.toFixed(1)), latest.date.slice(5).replace('-', '/')) +
-      statTile(changeLabel, changeVal, changeSub, 'text-slate-900 dark:text-white');
+      statTile(t('statTrendW'), kgHtml(trendVal.toFixed(1)), t('statTrendSub'), 'text-emerald-700 dark:text-emerald-400') +
+      statTile(changeLabel, changeVal, changeSub, 'text-slate-900 dark:text-white') +
+      statTile(t('statWeeklyRate'), rateVal, rateSub, 'text-slate-900 dark:text-white');
   } else {
-    $('#weightStats').innerHTML = statTile(t('statLatestW'), '--', t('noData')) + statTile(t('statChangeW'), '--');
+    $('#weightStats').innerHTML =
+      statTile(t('statLatestW'), '--', t('noData')) +
+      statTile(t('statTrendW'), '--', t('statTrendSub')) +
+      statTile(t('statChangeW'), '--') +
+      statTile(t('statWeeklyRate'), '--', t('statRateNeedSpan'));
   }
-  $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.range) === state.weightRange)));
+  const adaptiveBox = $('#weightAdaptiveBox');
+  if (adaptiveBox) {
+    const meals = db.meals(), hasReal = list.some(w => !w.demo) || meals.some(m => !m.demo);
+    renderAdaptiveBox(adaptiveBox, estimateAdaptiveTdee(meals, list, db.calcProfile(), todayStr()), { showProgress: true, hasRealData: hasReal });
+  }
+  const activeRange = normalizeWeightRange(state.weightRange);
+  $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(normalizeWeightRange(b.dataset.range) === activeRange)));
   renderWeightChart(list);
 }
 
@@ -561,7 +680,7 @@ function itemSourceText(src) {
   if (src.estimates?.length > 1) parts.push(t('srcWeights', { list: src.estimates.join(' / ') }));
   return parts.join(' · ');
 }
-const analysisBadgeText = a => (a.isDemo ? t('badgeDemo') : t('badgeAi'));
+const analysisBadgeText = a => (a.fromSuggest ? t('badgeSuggest') : a.isDemo ? t('badgeDemo') : t('badgeAi'));
 const analysisModelText = a => {
   if (!a || a.isDemo || !a.modelUsed) return '';
   return a.meta?.thinkingLevel ? `${a.modelUsed} · ${a.meta.thinkingLevel}` : a.modelUsed;
@@ -746,6 +865,34 @@ function renderCalcWarnings(cs, r) {
   }
 }
 
+function renderCalcAdaptive(cs, r) {
+  const isAdaptive = r.tdeeSource === 'adaptive';
+  const row = $('#calcAdaptiveRow');
+  if (row) row.classList.toggle('hidden', !isAdaptive);
+  const txt = $('#calcAdaptiveText');
+  if (txt) txt.textContent = isAdaptive ? t('calcAdaptiveInfo', { tdee: fmtNum(r.tdee), formula: fmtNum(r.formulaTdee) }) : '';
+  const srcEl = $('#calc-tdee-source');
+  if (srcEl) {
+    srcEl.textContent = isAdaptive ? t('calcTdeeAdaptiveShort', { f: fmtNum(r.formulaTdee) }) : t('calcTdeeFormulaShort');
+  }
+}
+
+function renderCalcWeekendFlex(cs, r) {
+  const cb = $('#calcWeekendFlex'), wrap = $('#calcWeekendBoostWrap'), prev = $('#calcWeekendPreview');
+  const on = !!cs.weekendFlex;
+  if (cb) cb.checked = on;
+  if (wrap) wrap.classList.toggle('hidden', !on);
+  const boost = clamp(Math.round(num(cs.weekendBoostPct, WEEKEND_BOOST_BOUNDS.def)),
+    WEEKEND_BOOST_BOUNDS.min, WEEKEND_BOOST_BOUNDS.max);
+  $$('[data-action="calc-weekend-boost"]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.boost) === boost)));
+  if (prev) {
+    const base = goalsFromMacros(r);
+    const wk = goalsForWeekday(base, '2026-12-07', { ...cs, weekendFlex: true, weekendBoostPct: boost });
+    const we = goalsForWeekday(base, '2026-12-11', { ...cs, weekendFlex: true, weekendBoostPct: boost });
+    prev.textContent = t('calcWeekendPreview', { wk: fmtNum(wk.cal), we: fmtNum(we.cal) });
+  }
+}
+
 function renderCalc() {
   const cs = state.calcDraft, r = computeMacros(cs);
   ALL_CALC_SLIDERS.forEach(s => {
@@ -770,6 +917,8 @@ function renderCalc() {
   const liveDef = $('#calc-live-deficit'); if (liveDef) liveDef.textContent = deficitText(cs.deficit);
   renderCalcModes(cs, r);
   renderCalcOptionalFields(cs, r);
+  renderCalcAdaptive(cs, r);
+  renderCalcWeekendFlex(cs, r);
   renderCalcPace(cs, r);
   renderCalcWarnings(cs, r);
   renderCalcExplain(cs, r);

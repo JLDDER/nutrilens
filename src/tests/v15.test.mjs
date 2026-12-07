@@ -494,11 +494,11 @@ describe('Wave B — Prompt v15, implicit context caching & schema contracts', (
     }
   });
 
-  test('19. PUBLISHED_GUIDE proactively instructs Google Search; Standard v8 / Precise v15 / Suggest v6 aligned', () => {
+  test('19. PUBLISHED_GUIDE proactively instructs Google Search; Standard v8 / Precise v15 / Suggest v7 aligned', () => {
     assert.match(fn('PUBLISHED_GUIDE'), /proactively use Google Search/i);
     assert.equal(fn('CONFIG').precise.promptVersion, 15);
     assert.equal(fn('CONFIG').gemini.promptVersion, 8);
-    assert.equal(fn('CONFIG').suggest.promptVersion, 6);
+    assert.equal(fn('CONFIG').suggest.promptVersion, 7);
     assert.match(fn('SUGGEST_METHOD_GUIDE'), /deepfry_light\s*\([^)]*滷排骨/);
     const suggestSys = fn('buildSuggestPrompt')({
       lang: 'zh', now: '12:00', left: { cal: 800, p: 50, c: 80, f: 25 },
