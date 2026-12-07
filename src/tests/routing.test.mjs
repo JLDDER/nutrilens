@@ -704,3 +704,144 @@ describe('8. Claude Artifact build (IS_CLAUDE = true) isolation', () => {
     assert.equal(res.items[0].name, '無糖豆漿');
   });
 });
+
+describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainWeight)', () => {
+  const sampleNonLabelMealReply = JSON.stringify({
+    reasoning: '以紙盒估算份量',
+    name: '炒青菜便當',
+    packageKcal: 0,
+    items: [{
+      name: '蒜炒空心菜', fromLabel: false, inPackage: false, published: false, foodKey: '',
+      method: 'stirfry', foodType: 'veg', fatSource: 'ingredient', portionText: '一格菜',
+      count: 0, weightLow: 120, weight: 135, weightHigh: 150,
+      proteinPer100g: 2.2, carbsPer100g: 3.1, fatPer100g: 0.3,
+      oilSheen: 'light', separatedOil: false, soupOil: 'none', bowlDiameterCm: 0,
+      storePackaging: true, diningSetting: 'store'
+    }]
+  });
+  const hydrogenWeightReply = JSON.stringify({
+    estimates: [{ index: 1, geo: '12x8x2.5cm x0.6', weight: 150, method: 'plain', oilSheen: 'none', separatedOil: false, soupOil: 'none' }]
+  });
+  const flashLiteWeightReply = w => JSON.stringify({
+    estimates: [{ index: 1, geo: '10x8x2cm x0.6', weight: w, method: 'plain', oilSheen: 'none', separatedOil: false, soupOil: 'none' }]
+  });
+
+  test('CONFIG.precise defines paidWeightModels and paidWeightTimeoutMs while keeping free weightModels', () => {
+    const app = loadApp();
+    const precise = plain(app.get('CONFIG').precise);
+    assert.deepEqual(precise.weightModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    assert.deepEqual(precise.paidWeightModels, ['gemini-4-hydrogen']);
+    assert.equal(precise.paidWeightTimeoutMs, 45_000);
+    assert.equal(precise.weightTimeoutMs, 30_000);
+  });
+
+  test('Paid gemini-4-neon Stage 2 calls gemini-4-hydrogen once with thinkingLevel low and applies 2:1 weighting', async () => {
+    const key = 'PAID-STAGE2-NEON';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
+      }
+    });
+    const calls = [];
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      const body = JSON.parse(init.body);
+      calls.push({ model: m, thinking: body.generationConfig?.thinkingConfig });
+      if (m === 'gemini-4-neon') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-4-hydrogen') return response(200, okBody(hydrogenWeightReply));
+      throw new Error(`Unexpected model called: ${m}`);
+    });
+
+    const rec = { runs: [] };
+    const job = { id: 'j-p4', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    const res = plain(await app.get('analyzeJob')(job, {
+      apiKey: key, signal: new AbortController().signal, rec, mode: 'precise'
+    }));
+
+    assert.equal(res.modelUsed, 'gemini-4-neon');
+    assert.deepEqual(calls.map(c => c.model), ['gemini-4-neon', 'gemini-4-hydrogen']);
+    assert.deepEqual(calls[0].thinking, { thinkingLevel: 'medium' });
+    assert.deepEqual(calls[1].thinking, { thinkingLevel: 'low' });
+    assert.equal(res.items[0].weight, 140);
+    assert.deepEqual(res.items[0].src.estimates, [135, 150]);
+    assert.equal(res.items[0].src.method, 'stirfry');
+    assert.equal(rec.precise.weightStrategy, 'paid-hydrogen');
+    assert.equal(rec.precise.mainWeight, 2);
+    assert.equal(rec.precise.weightSets, 1);
+  });
+
+  test('Paid gemini-4-neon hitting 429 limit:0 auto-downgrades Stage 1 to gemini-3.8-flash and Stage 2 to free Flash-Lite (1:1)', async () => {
+    const key = 'DOWNGRADE-STAGE2';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
+      }
+    });
+    const calls = [];
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      const body = JSON.parse(init.body);
+      calls.push({ model: m, thinking: body.generationConfig?.thinkingConfig });
+      if (m === 'gemini-4-neon') return response(429, { error: { message: 'Quota exceeded, free_tier limit: 0' } });
+      if (m === 'gemini-3.8-flash') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-3.5-flash-lite') return response(200, okBody(flashLiteWeightReply(105)));
+      if (m === 'gemini-3.1-flash-lite') return response(200, okBody(flashLiteWeightReply(105)));
+      throw new Error(`Unexpected model called: ${m}`);
+    });
+
+    const rec = { runs: [] };
+    const job = { id: 'j-dg-s2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    const res = plain(await app.get('analyzeJob')(job, {
+      apiKey: key, signal: new AbortController().signal, rec, mode: 'precise'
+    }));
+
+    assert.equal(res.modelUsed, 'gemini-3.8-flash');
+    assert.deepEqual(calls.map(c => c.model), ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    assert.equal(res.items[0].weight, 105); // median(135, 105, 105)
+    assert.deepEqual(res.items[0].src.estimates, [135, 105, 105]);
+    assert.equal(res.items[0].src.method, 'plain'); // 2 flash-lite plain votes outvote 1 flash stirfry
+    assert.equal(rec.precise.weightStrategy, 'flash-lite');
+    assert.equal(rec.precise.mainWeight, 1);
+    assert.equal(rec.precise.weightSets, 2);
+  });
+
+  test('Free gemini-3.8-flash continues to use dual Flash-Lite Stage 2 with mainWeight 1', async () => {
+    const key = 'FREE-STAGE2';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
+      }
+    });
+    const calls = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls.push(m);
+      if (m === 'gemini-3.8-flash') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-3.5-flash-lite') return response(200, okBody(flashLiteWeightReply(110)));
+      if (m === 'gemini-3.1-flash-lite') return response(200, okBody(flashLiteWeightReply(120)));
+      throw new Error(`Unexpected model called: ${m}`);
+    });
+
+    const rec = { runs: [] };
+    const job = { id: 'j-free-s2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    const res = plain(await app.get('analyzeJob')(job, {
+      apiKey: key, signal: new AbortController().signal, rec, mode: 'precise'
+    }));
+
+    assert.equal(res.modelUsed, 'gemini-3.8-flash');
+    assert.deepEqual(calls, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    assert.equal(res.items[0].weight, 120); // median(135, 110, 120)
+    assert.equal(rec.precise.weightStrategy, 'flash-lite');
+    assert.equal(rec.precise.mainWeight, 1);
+    assert.equal(rec.precise.weightSets, 2);
+  });
+});

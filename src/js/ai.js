@@ -562,7 +562,8 @@ const SUGGEST_TASK = {
   summarize: r => ({ meals: Array.isArray(r.parsed?.meals) ? r.parsed.meals.length : 0 })
 };
 
-/** Precise pipeline: main analysis (with fallback), then two light weight re-estimates in parallel. */
+/** Precise pipeline: main analysis (with fallback), then parallel weight cross-check(s)
+ *  (single Hydrogen low with 2:1 weighting for paid Gemini 4; two Flash-Lite models for free Flash). */
 async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, thinkingLevel = null, timeoutMs = null,
   autoMode = false, freeModel = null }) {
   const prompt = buildPrecisePrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
@@ -575,7 +576,12 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
 
   // Skip Stage 2 if there are no photos OR every item already came straight from a visible nutrition label.
   const needsWeightCheck = images.length > 0 && main.rawItems.some(it => it.fromLabel !== true);
-  const weightModels = needsWeightCheck ? (IS_CLAUDE ? CONFIG.claude.weightModels : CONFIG.precise.weightModels) : [];
+  const usePaidWeights = !IS_CLAUDE && isPaidOnlyModel(main.modelUsed);
+  const weightModels = needsWeightCheck
+    ? (IS_CLAUDE ? CONFIG.claude.weightModels : usePaidWeights ? CONFIG.precise.paidWeightModels : CONFIG.precise.weightModels)
+    : [];
+  const weightTimeout = usePaidWeights ? CONFIG.precise.paidWeightTimeoutMs : CONFIG.precise.weightTimeoutMs;
+  const mainWeight = usePaidWeights ? 2 : 1;
   let opinions = [];
   if (weightModels.length) {
     onStage?.(2);                                     // the portions are checked next
@@ -585,12 +591,12 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
       const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
       if (signal.aborted) forward();
       else signal.addEventListener('abort', forward, { once: true });
-      const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), CONFIG.precise.weightTimeoutMs);
+      const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), weightTimeout);
       const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
       rec?.runs.push(run);
       try {
         const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...images], system: wp.system, signal: ctrl.signal,
-          run, task: WEIGHT_TASK });
+          run, task: WEIGHT_TASK, thinkingLevel: usePaidWeights ? 'low' : null });
         Object.assign(run, { result: 'ok', endMs: Date.now() - started });
         const aligned = alignEstimates(r.parsed, main.rawItems.length);
         return aligned.weights.some(Number.isFinite) ? aligned : null;
@@ -607,9 +613,12 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
   }
   const weightSets = opinions.map(o => o.weights), methodSets = opinions.map(o => o.methods);
   const items = scaleToPackage(combinePrecise(main.rawItems, { weightSets, methodSets, note: job.note,
-    sheenSets: opinions.map(o => o.sheens), sepSets: opinions.map(o => o.seps), soupSets: opinions.map(o => o.soups) }), main.packageKcal);
+    sheenSets: opinions.map(o => o.sheens), sepSets: opinions.map(o => o.seps), soupSets: opinions.map(o => o.soups),
+    mainWeight }), main.packageKcal);
   if (rec) {
-    rec.precise = { weightSets: weightSets.length, packageKcal: main.packageKcal,
+    rec.precise = { weightSets: weightSets.length,
+      weightStrategy: usePaidWeights ? 'paid-hydrogen' : (IS_CLAUDE ? 'claude' : 'flash-lite'),
+      mainWeight, packageKcal: main.packageKcal,
       items: items.map(it => ({ n: it.name, w: it.src.estimates, med: it.weight, src: it.src.kind, m: it.src.methodVotes, sub: it.src.sub,
         ctx: it.src.context, oil: it.src.oilG, coatC: it.src.coatingCarbG || 0, led: it.src.ledger, fr: it.src.fatRange, cut: it.src.cut,
         unc: it.src.uncertain })) };

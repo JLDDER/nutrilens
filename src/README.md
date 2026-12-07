@@ -89,9 +89,11 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
 - **Precise (default)** — prompt **v14**, up to 3 requests. The model identifies foods, cooking method and portion
   (from container, area and thickness); composition comes from `js/foods.js` (**309** as-served foods and toppings:
   衛福部 TFND, 日本食品標準成分表 八訂, and USDA) when food and method match, otherwise from the model;
-  oil is added from measured absorption rates only when the value excludes it; weights take the outlier-filtered median
-  of the main estimate and two Flash-Lite re-estimates (Stage 2 is skipped when there are no photos or every item already
-  comes from a visible nutrition label). A printed package total (`packageKcal`) rescales that package's non-table items
+  oil is added from measured absorption rates only when the value excludes it; Stage 2 weight cross-checks use a 2:1
+  weighted average with `gemini-4-hydrogen` (`low` thinking, `paidWeightModels`) when Stage 1 runs on a paid Gemini 4
+  model, or the outlier-filtered median of the main estimate and two Flash-Lite re-estimates for free Flash (Stage 2 is
+  skipped when there are no photos or every item already comes from a visible nutrition label). A printed package total
+  (`packageKcal`) rescales that package's non-table items
   (`inPackage` with `model` / `label` / `published` / `convention` sources) within a 0.5–1.8 factor guard, keeping
   `FOOD_TABLE` rows locked and leaving all-label packages untouched when they already agree within ±5%.
 - **Fat ledger (precise v14, `js/fat.js`, spec 《NutriLens_脂肪帳本規格》 v9.2)** — every gram of fat is filed as food (A),
@@ -110,9 +112,9 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
   guidance to the prompt, and guides Paid-tier routing. When the model setting (`STORAGE_KEYS.model`) is empty or `'auto'`:
   - The app probes the user's Gemini API key once against `gemini-4-neon` (cached in `nutrilens_key_tier_v1` keyed by a
     12-char SHA-256 hash of the key, never included in JSON backups; users can also trigger manual re-detection in API settings).
-  - **Paid tier + label checked**: routes to **`gemini-4-hydrogen`** with `thinkingLevel: 'high'` (90 s timeout), falling
+  - **Paid tier + label checked**: routes to **`gemini-4-hydrogen`** with `thinkingLevel: 'high'` (120 s timeout), falling
     back to `gemini-4-neon` then free Flash backups.
-  - **Paid tier + no label**: routes to **`gemini-4-neon`** with `thinkingLevel: 'medium'` (60 s timeout), falling back
+  - **Paid tier + no label**: routes to **`gemini-4-neon`** with `thinkingLevel: 'medium'` (120 s timeout), falling back
     to free Flash backups.
   - **Free tier (or unknown)**: dynamically selects the highest-version stable non-lite `>= 3.x` Flash model from the
     key's model catalog (`pickLatestFreeFlash`, defaulting to `gemini-3.8-flash`) with standard fallback models.

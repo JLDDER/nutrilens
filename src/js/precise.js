@@ -385,16 +385,20 @@ const PLAUSIBLE_EXEMPT = /堅果|花生|酪梨|椰|毛豆|黃豆|酥|蔥抓餅|�
 
 /**
  * Stage 1 of combinePrecise: resolves final edible weight, plausible [low, high] bounds and estimates list.
- * A visible nutrition label's net weight is locked; otherwise takes the median of valid weight estimates
- * (with countable whole eggs anchored by piece count). Pure.
+ * A visible nutrition label's net weight is locked; otherwise takes a mainWeight-weighted average when mainWeight > 1
+ * (e.g. 2:1 for paid Neon + Hydrogen) or the median of valid weight estimates (with countable whole eggs anchored by
+ * piece count). Pure.
  */
 function resolveItemWeight(raw, { index = 0, name = String(raw.name || '').slice(0, 80), weightSets = [],
-  maxRatio = CONFIG.precise.maxWeightRatio } = {}) {
+  maxRatio = CONFIG.precise.maxWeightRatio, mainWeight = 1 } = {}) {
   const fromLabel = raw.fromLabel === true;
   const main = Math.max(1, num(raw.weight, 100));
   const others = fromLabel ? [] : weightSets.map(ws => num(ws?.[index], NaN))
     .filter(w => Number.isFinite(w) && w >= main / maxRatio && w <= main * maxRatio);
-  let weight = Math.round(fromLabel ? main : median([main, ...others]));
+  const mw = Math.max(1, Math.round(num(mainWeight, 1)));
+  let weight = Math.round(fromLabel ? main
+    : mw > 1 && others.length > 0 ? (main * mw + others.reduce((a, b) => a + b, 0)) / (mw + others.length)
+      : median([main, ...others]));
   const scale = weight / main;
   // Hold the model's own low/high to main ÷ maxRatio … main × maxRatio so one wild high bound cannot skew a meal range.
   const band = w => Math.min(main * maxRatio, Math.max(main / maxRatio, w));
@@ -409,10 +413,11 @@ function resolveItemWeight(raw, { index = 0, name = String(raw.name || '').slice
 }
 
 /** Merges photo cooking-method votes with note cooking words and dish rules (spec 3.1-2, 3.3.2, 3.3.5). Pure. */
-function resolveMethodVotes(raw, { index, name, context, seg, rule, ruleApplies, methodSets }) {
+function resolveMethodVotes(raw, { index, name, context, seg, rule, ruleApplies, methodSets, mainWeight = 1 }) {
   const mainMethod = COOK_METHODS[raw.method] ? raw.method : 'plain';
   const otherMethods = methodSets.map(ms => ms?.[index]).filter(m => COOK_METHODS[m]);
-  let votes = [mainMethod, ...otherMethods];
+  const mw = Math.max(1, Math.round(num(mainWeight, 1)));
+  let votes = [...Array(mw).fill(mainMethod), ...otherMethods];
   let methodFromNote = false, forcedSub = '';
   if (seg && !(rule && !seg.notFried)) {
     if (seg.oil) { votes = [seg.oil]; methodFromNote = true; }
@@ -459,7 +464,7 @@ function reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, v
  * base per-100 g composition and cut-fat range. Pure.
  */
 function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').slice(0, 80), context = 'unknown',
-  seg = null, parsedNote = parseNote(''), methodSets = [] } = {}) {
+  seg = null, parsedNote = parseNote(''), methodSets = [], mainWeight = 1 } = {}) {
   const label = raw.fromLabel === true || raw.published === true;
   const rule = label ? null : dishRuleFor(name);
   const ruleApplies = !!(rule && !seg?.notFried);
@@ -469,7 +474,7 @@ function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').sl
   if (ruleApplies && rule.row) initialFood = findFood(rule.row) || initialFood;
   const noOil = !!(seg?.noOil || parsedNote.noOilAll);
   const { votes, method, methodFromNote, forcedSub } = resolveMethodVotes(raw, {
-    index, name, context, seg, rule, ruleApplies, methodSets
+    index, name, context, seg, rule, ruleApplies, methodSets, mainWeight
   });
   const { food, rowOil, addOil } = reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, votes });
   const clampedModel = clampMacrosPer100({ p: raw.proteinPer100g, c: raw.carbsPer100g, f: raw.fatPer100g });
@@ -516,7 +521,7 @@ function isDrizzleCandidate({ conventions, label, method, raw, name, food, seg, 
 
 /** Computes drizzled oil (B), sauce/red oil (D) and floating soup oil (D, spec 3.6). Pure. */
 function resolveExtraFat({ raw, index, name, names, context, seg, parsedNote, label, food, method, noOil,
-  rule, ruleApplies, sheen, weightInfo, soupSets, conventions }) {
+  rule, ruleApplies, sheen, weightInfo, soupSets, conventions, mainWeight = 1 }) {
   const { low, weight, high } = weightInfo;
   const extra = { B: [0, 0, 0], D: [0, 0, 0] };
   const addPer100 = (cat, r, onlyHigh = false) => {
@@ -532,7 +537,9 @@ function resolveExtraFat({ raw, index, name, names, context, seg, parsedNote, la
   if (ruleApplies && rule.redOil && !soup) addPer100('D', rule.redOil);
   let soupOilG = 0;
   if (!label && soup) {
-    const level = voteLevel([raw.soupOil, ...soupSets.map(s => s?.[index])].filter(Boolean), SOUP_ORDER) || 'none';
+    const mw = Math.max(1, Math.round(num(mainWeight, 1)));
+    const mainSoups = raw.soupOil ? Array(mw).fill(raw.soupOil) : [];
+    const level = voteLevel([...mainSoups, ...soupSets.map(s => s?.[index])].filter(Boolean), SOUP_ORDER) || 'none';
     const drink = (rule?.drink0 || DISH_RULES.find(r => r.drink0 && names.some(n => r.re.test(n)))) ? 0 : parsedNote.drink;
     const g = soupOilGrams(level, num(raw.bowlDiameterCm, 0), drink);
     g.forEach((v, k) => { extra.D[k] += v; });
@@ -564,11 +571,14 @@ function computeCookingOil({ raw, name, foodInfo, ctx }) {
  */
 function resolveOilAndCoating(raw, foodInfo, { index = 0, name = String(raw.name || '').slice(0, 80), names = [],
   context = 'unknown', seg = null, parsedNote = parseNote(''), weightInfo = { low: 100, weight: 100, high: 100 },
-  sheenSets = [], sepSets = [], soupSets = [], conventions = true } = {}) {
+  sheenSets = [], sepSets = [], soupSets = [], conventions = true, mainWeight = 1 } = {}) {
   const { label, rule, ruleApplies, food, method, forcedSub, noOil, addOil, per100,
     fatPer100Range, cut, uncertain, info } = foodInfo;
-  const sheen = sheenVote([raw.oilSheen, ...sheenSets.map(s => s?.[index])].filter(Boolean));
-  const sepVotes = [raw.separatedOil, ...sepSets.map(s => s?.[index])].filter(v => typeof v === 'boolean');
+  const mw = Math.max(1, Math.round(num(mainWeight, 1)));
+  const mainSheens = raw.oilSheen ? Array(mw).fill(raw.oilSheen) : [];
+  const sheen = sheenVote([...mainSheens, ...sheenSets.map(s => s?.[index])].filter(Boolean));
+  const mainSeps = typeof raw.separatedOil === 'boolean' ? Array(mw).fill(raw.separatedOil) : [];
+  const sepVotes = [...mainSeps, ...sepSets.map(s => s?.[index])].filter(v => typeof v === 'boolean');
   const separatedOil = sepVotes.length > 0 && sepVotes.filter(Boolean).length * 2 > sepVotes.length;
   const ctx = { name, context, sheen, separatedOil,
     lessOil: !!(seg?.lessOil || parsedNote.lessOilAll), dryFry: !!seg?.dryFry && context !== 'store' };
@@ -579,7 +589,7 @@ function resolveOilAndCoating(raw, foodInfo, { index = 0, name = String(raw.name
   const plaus = checkFatPlausibility({ raw, name, food, label, cut, oilInModel, per100, fatPer100Range, uncertain });
   const extraInfo = resolveExtraFat({
     raw, index, name, names, context, seg, parsedNote, label, food, method, noOil,
-    rule, ruleApplies, sheen, weightInfo, soupSets, conventions
+    rule, ruleApplies, sheen, weightInfo, soupSets, conventions, mainWeight: mw
   });
   return { sheen, separatedOil, oil, oilInModel, finalSub, coatCPer100,
     uncertain: plaus.uncertain, fatPer100Range: plaus.fatPer100Range, ...extraInfo };
@@ -675,7 +685,7 @@ function applyConventionsAndLedger(raw, { index = 0, name = String(raw.name || '
  * them, e.g. for suggestions, whose foods are matched to the answer by position).
  */
 function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets = [], sepSets = [], soupSets = [], note = '',
-  maxRatio = CONFIG.precise.maxWeightRatio, conventions = true } = {}) {
+  maxRatio = CONFIG.precise.maxWeightRatio, conventions = true, mainWeight = 1 } = {}) {
   const parsedNote = parseNote(note);
   const contexts = contextsFor(rawItems.map(raw => ({ name: String(raw.name || ''), foodType: raw.foodType,
     storePackaging: raw.storePackaging, diningSetting: raw.diningSetting,
@@ -686,10 +696,10 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
     const name = names[index].slice(0, 80);
     const context = contexts[index];
     const seg = noteSegmentFor(name, parsedNote, raw.foodType);
-    const weightInfo = resolveItemWeight(raw, { index, name, weightSets, maxRatio });
-    const foodInfo = resolveFoodAndMethod(raw, { index, name, context, seg, parsedNote, methodSets });
+    const weightInfo = resolveItemWeight(raw, { index, name, weightSets, maxRatio, mainWeight });
+    const foodInfo = resolveFoodAndMethod(raw, { index, name, context, seg, parsedNote, methodSets, mainWeight });
     const oilInfo = resolveOilAndCoating(raw, foodInfo, {
-      index, name, names, context, seg, parsedNote, weightInfo, sheenSets, sepSets, soupSets, conventions
+      index, name, names, context, seg, parsedNote, weightInfo, sheenSets, sepSets, soupSets, conventions, mainWeight
     });
     out.push(...applyConventionsAndLedger(raw, {
       index, name, names, context, parsedNote, weightInfo, foodInfo, oilInfo, conventions

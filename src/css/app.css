@@ -39,11 +39,6 @@ html.dark {
   --chart-tip-accent: #76AE98;
   --chart-tip-border: rgba(225, 232, 227, .18);
 }
-html:not(.dark) input,
-html:not(.dark) select,
-html:not(.dark) textarea {
-  color-scheme: only light;
-}
 
 body {
   font-family: 'LXGW WenKai TC', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
@@ -116,6 +111,7 @@ html.dark .field.invalid { border-color: #CC6E54; box-shadow: 0 0 0 2px rgba(204
   font-size: 1rem;
   width: 100%;
   cursor: pointer;
+  color: #26322E;
   /* chevron-down icon, celadon slate-500 */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235B6C65' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
@@ -126,6 +122,7 @@ html.dark .field.invalid { border-color: #CC6E54; box-shadow: 0 0 0 2px rgba(204
   .select-themed { font-size: 0.875rem; }
 }
 html.dark .select-themed {
+  color: #E1E8E3;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239AABA3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
 }
 html.dark .select-themed option,

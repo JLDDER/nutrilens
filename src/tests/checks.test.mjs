@@ -356,8 +356,10 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   assert.match(darkCss, /color-scheme:\s*dark\s*;/, 'html.dark must declare color-scheme: dark');
   assert.match(darkCss, /background-color:\s*#121A17/i, 'html.dark must set explicit dark background-color');
   assert.match(darkCss, /color:\s*#E1E8E3/i, 'html.dark must set explicit dark text color');
-  assert.match(css, /html:not\(\.dark\)\s+input,\s*html:not\(\.dark\)\s+select,\s*html:not\(\.dark\)\s+textarea\s*\{[^}]*color-scheme:\s*only light/s,
-    'light-mode form controls must declare color-scheme: only light');
+  assert.doesNotMatch(css, /\bonly\s+light\b|\blight\s+only\b/i,
+    'app.css must not declare only light (triggers Safari 27.3 Adaptive Dark Mode inversion on form controls)');
+  assert.doesNotMatch(html + allJs, /color-?scheme[^;\n"']*(?:\bonly\s+light\b|\blight\s+only\b)/i,
+    'HTML and JS must not set color-scheme to only light');
   assert.match(html, /<meta\s+name="color-scheme"\s+content="light dark"\s*\/?>/, 'index.html must declare static color-scheme light dark meta');
   const bootScript = html.match(/<!-- Apply the saved theme[\s\S]*?<\/script>/)?.[0] || '';
   assert.match(bootScript, /style\.colorScheme\s*=\s*scheme/, 'inline theme boot script must sync documentElement.style.colorScheme');

@@ -96,10 +96,12 @@ const CONFIG = {
     /** A running analysis past this many seconds gets a note that it is taking longer than usual. */
     slowSeconds: 90
   },
-  /** Precise mode: main analysis, then the weights re-estimated by two light models. */
+  /** Precise mode: main analysis, then weight re-estimates (dual Flash-Lite for free Flash; Hydrogen low 2:1 for paid Gemini 4). */
   precise: {
     weightModels: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
     weightTimeoutMs: 30_000,
+    paidWeightModels: ['gemini-4-hydrogen'],
+    paidWeightTimeoutMs: 45_000,
     promptVersion: 14,
     /** A re-estimate outside main ÷ 3 … main × 3 is treated as a misread and ignored. */
     maxWeightRatio: 3,

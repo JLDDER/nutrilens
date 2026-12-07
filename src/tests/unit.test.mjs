@@ -160,6 +160,47 @@ describe('combinePrecise', () => {
     near(a.cal, fn('kcalFromMacros')(a.p, a.c, a.f), 1e-9);
     assert.ok(a.range.lowCal <= a.cal && a.cal <= a.range.highCal);
   });
+  test('mainWeight: 2 uses 2:1 weighted average, keeps clean estimates list, filters wild outliers, and wins 1v1 method/cue ties', () => {
+    // Weight 2:1: Neon 135g + Hydrogen 150g -> (135*2 + 150)/3 = 140g, estimates [135, 150] (no duplicate main)
+    const wInfo = plain(fn('resolveItemWeight')(rawItem({ weight: 135, weightLow: 120, weightHigh: 150 }), { weightSets: [[150]], mainWeight: 2 }));
+    assert.equal(wInfo.weight, 140);
+    assert.deepEqual(wInfo.estimates, [135, 150]);
+
+    // Wild Hydrogen outlier (> 135 * 3 = 405) filtered out -> stays 135g
+    const wOutlier = plain(fn('resolveItemWeight')(rawItem({ weight: 135 }), { weightSets: [[500]], mainWeight: 2 }));
+    assert.equal(wOutlier.weight, 135);
+    assert.deepEqual(wOutlier.estimates, [135]);
+
+    // Method 2:1: Neon stirfry + Hydrogen plain -> stays stirfry with 2/3 stirfry oil
+    const [a] = combine([rawItem({ name: '蒜炒青菜', foodType: 'veg', method: 'stirfry', weight: 135, fatPer100g: 0.2 })],
+      { weightSets: [[150]], methodSets: [['plain']], mainWeight: 2 });
+    assert.equal(a.weight, 140);
+    assert.deepEqual(plain(a.src.estimates), [135, 150]);
+    assert.equal(a.src.method, 'stirfry');
+    assert.equal(a.src.methodSplit, true);
+    assert.deepEqual(plain(a.src.methodVotes), ['stirfry', 'stirfry', 'plain']);
+    const fullVegOil = fn('cookOil')('stirfry', 'veg')[1];
+    near(a.src.oilG, Math.round((140 * Math.round((fullVegOil * 2 / 3) * 10) / 10 / 100) * 10) / 10, 0.15);
+
+    // Method 2:1: Neon plain + Hydrogen stirfry -> stays plain with 1/3 oil
+    const [b] = combine([rawItem({ name: '青菜', foodType: 'veg', method: 'plain', weight: 100, fatPer100g: 0.2 })],
+      { weightSets: [[100]], methodSets: [['stirfry']], mainWeight: 2 });
+    assert.equal(b.src.method, 'plain');
+    assert.equal(b.src.methodSplit, true);
+    assert.deepEqual(plain(b.src.methodVotes), ['plain', 'plain', 'stirfry']);
+
+    // Visual oil cues (sheen / separatedOil / soupOil): Neon wins 1v1 tie under mainWeight: 2
+    const oilRes = fn('resolveOilAndCoating')(
+      rawItem({ name: '牛肉湯', foodType: 'other', method: 'plain', oilSheen: 'none', separatedOil: true, soupOil: 'film', bowlDiameterCm: 16 }),
+      { label: false, rule: null, ruleApplies: false, food: null, method: 'plain', forcedSub: '', noOil: false, addOil: false,
+        per100: { p: 2, c: 1, f: 1 }, fatPer100Range: [1, 1], cut: '', uncertain: false, info: { name: '牛肉湯', foodType: 'other', fatPer100: 1 } },
+      { index: 0, name: '牛肉湯', names: ['牛肉湯'], context: 'store', weightInfo: { low: 300, weight: 300, high: 300 },
+        sheenSets: [['heavy']], sepSets: [[false]], soupSets: [['thick']], mainWeight: 2 }
+    );
+    assert.equal(oilRes.sheen, 'none');
+    assert.equal(oilRes.separatedOil, true);
+    assert.equal(oilRes.soupOilG, fn('soupOilGrams')('film', 16, null)[1]);
+  });
 });
 
 describe('scaleToPackage', () => {
