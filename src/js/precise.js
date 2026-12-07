@@ -386,8 +386,9 @@ const FOOD_INDEX = new Map(FOOD_TABLE.flatMap(f => [f.key, ...(f.aliases || [])]
 const findFood = key => (key ? FOOD_INDEX.get(foodNorm(key)) || null : null);
 
 const COUNT_UNIT_RE = '(?:片|顆|個|塊|份|杯|碗|條|根|支|隻|粒|段|瓶|盒|包|罐|串|大杯|中杯|小杯)';
-const MEASURE_UNIT_RE = '(?:公克|毫升|mL|ml|ML|cc|CC|kg|g)';
+const MEASURE_UNIT_RE = '(?:公克|克|毫升|mL|ml|ML|cc|CC|kg|KG|Kg|g|G)';
 const MODIFIER_TOKEN_RE = '(?:少油|去油|去冰|微冰|少冰|正常冰|半熟|去皮|半碗|熱飲|冰飲|溫熱|常溫|溫|冰|熱|大杯|中杯|小杯|微辣|小辣|中辣|大辣|不辣)';
+const LIQUID_WHEY_RE = /(?:ml|cc|毫升|大杯|中杯|小杯|杯|瓶|罐|飲|奶昔|沖泡)/i;
 const TRAILING_PAREN_RE = new RegExp(
   `\\s*[（(]\\s*(?:約\\s*)?(?:[\\d.]+\\s*(?:${MEASURE_UNIT_RE}|${COUNT_UNIT_RE})`
   + `|[一二兩三四五半]\\s*${COUNT_UNIT_RE}`
@@ -405,7 +406,7 @@ const COOK_PREFIX_RULES = [
   { re: /^(?:碳烤|炭烤|炙烤|氣炸|烤)(.+)$/, suffixes: ['（烤）', '（烤／煎）', '（煎／烤）', '（蒸／烤）', '（烤，去皮）'] },
   { re: /^(?:香煎|乾煎|嫩煎|煎)(.+)$/, suffixes: ['（煎）', '（煎／烤）', '（烤／煎）'] },
   { re: /^(?:酥炸|油炸|炸)(.+)$/, suffixes: ['（炸）', '（炸，裹粉）', '（炸，裹麵包粉）'] },
-  { re: /^舒肥(.+)$/, suffixes: ['（去皮，水煮）', '（水煮）'] }
+  { re: /^舒肥(.+)$/, suffixes: ['（水煮）'] }
 ];
 
 /** Strips trailing quantity, unit, cup-size and non-essential modifier suffixes while preserving defining qualifiers
@@ -445,15 +446,20 @@ function matchCookPrefix(clean) {
   return null;
 }
 /** Deterministic FOOD_TABLE lookup: exact foodKey first, then exact/normalized name, drink sweetness normalization,
- *  and unambiguous cooking-prefix match without matching composite dishes onto raw bases. Pure. */
+ *  and unambiguous cooking-prefix match with guards against dry-powder liquid shakes and skinless fatty-meat hits. Pure. */
 function findFoodFor(foodKey, name) {
   const direct = findFood(foodKey);
   if (direct) return direct;
-  const exact = findFood(name);
-  if (exact) return exact;
-  const clean = stripTrailingCount(name);
-  if (!clean) return null;
-  return findFood(clean) || matchDrinkSweetness(clean) || matchCookPrefix(clean);
+  const rawName = String(name || '');
+  let hit = findFood(rawName);
+  if (!hit) {
+    const clean = stripTrailingCount(rawName);
+    if (clean) hit = findFood(clean) || matchDrinkSweetness(clean) || matchCookPrefix(clean);
+  }
+  if (!hit) return null;
+  if (hit.key === '乳清蛋白粉（原味）' && LIQUID_WHEY_RE.test(rawName) && !/粉/.test(rawName)) return null;
+  if (/去皮/.test(rawName) && hit.group === 'meat_fat' && !/去皮/.test(hit.key)) return null;
+  return hit;
 }
 
 /** The most frequent method; a tie goes to the earliest vote (the main answer). Pure. */
@@ -552,7 +558,7 @@ function resolveMethodVotes(raw, { index, name, context, seg, rule, ruleApplies,
   const mw = Math.max(1, Math.round(num(mainWeight, 1)));
   let votes = [...Array(mw).fill(mainMethod), ...otherMethods];
   let methodFromNote = false, forcedSub = '';
-  if (seg && !(rule && !seg.notFried)) {
+  if (seg && !ruleApplies) {
     if (seg.oil) { votes = [seg.oil]; methodFromNote = true; }
     else if (seg.zero || COUNT_EGG.test(name)) {
       if (context === 'home') { votes = ['plain']; methodFromNote = true; } else votes = [...votes, 'plain'];   // #31
@@ -597,16 +603,19 @@ function reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, v
  * base per-100 g composition and cut-fat range. Pure.
  */
 function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').slice(0, 80), context = 'unknown',
-  seg = null, parsedNote = parseNote(''), methodSets = [], mainWeight = 1 } = {}) {
+  seg = null, parsedNote = parseNote(''), methodSets = [], mainWeight = 1, weightInfo = null } = {}) {
   const label = raw.fromLabel === true || raw.published === true;
   const rule = label ? null : dishRuleFor(name);
-  const ruleApplies = !!(rule && !seg?.notFried);
   let initialFood = label ? null : findFoodFor(raw.foodKey, name);
+  const effWeight = Math.max(num(raw.weight, 0), num(weightInfo?.weight, 0));
+  if (!findFood(raw.foodKey) && initialFood?.key === '乳清蛋白粉（原味）' && effWeight >= 150 && !/粉/.test(String(raw.name || ''))) {
+    initialFood = null;
+  }
+  const skipRule = rule?.row === '炸豆皮' && initialFood?.key === '豆腐皮';
+  const ruleApplies = !!(rule && !seg?.notFried && !skipRule);
   const proxy = !label && !initialFood ? SAUCE_PROXY.find(r => r.re.test(name)) : null;
   if (proxy) initialFood = findFood(proxy.row);
-  if (ruleApplies && rule.row && !(initialFood?.key === '豆腐皮' && rule.row === '炸豆皮')) {
-    initialFood = findFood(rule.row) || initialFood;
-  }
+  if (ruleApplies && rule.row) initialFood = findFood(rule.row) || initialFood;
   const noOil = !!(seg?.noOil || parsedNote.noOilAll);
   const { votes, method, methodFromNote, forcedSub } = resolveMethodVotes(raw, {
     index, name, context, seg, rule, ruleApplies, methodSets, mainWeight
@@ -620,8 +629,8 @@ function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').sl
   const uncertain = !food && !label && clampedModel.clamped;
   const cutRule = !food && !label ? cutRuleFor(name, raw.foodType) : null;
   if (cutRule) { cut = cutRule.cut; per100 = { ...per100, f: cutRule.fat[1] }; fatPer100Range = [cutRule.fat[0], cutRule.fat[2]]; }
-  // Use resolved per100.f (from FOOD_TABLE / cutRule when available) so subMethod classifies lean vs fatty accurately.
-  const info = { name, foodType: raw.foodType, fatPer100: per100.f };
+  // Use resolved per100.f and canonical key (from FOOD_TABLE / cutRule) so subMethod classifies tofu/lean/fatty accurately.
+  const info = { name: food ? `${name} ${food.key}` : name, foodType: raw.foodType, fatPer100: per100.f };
   return { label, rule, ruleApplies, food, votes, method, methodFromNote, forcedSub, noOil, rowOil, addOil,
     per100, fatPer100Range, cut, uncertain, info };
 }
@@ -832,7 +841,7 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
     const context = contexts[index];
     const seg = noteSegmentFor(name, parsedNote, raw.foodType);
     const weightInfo = resolveItemWeight(raw, { index, name, weightSets, maxRatio, mainWeight });
-    const foodInfo = resolveFoodAndMethod(raw, { index, name, context, seg, parsedNote, methodSets, mainWeight });
+    const foodInfo = resolveFoodAndMethod(raw, { index, name, context, seg, parsedNote, methodSets, mainWeight, weightInfo });
     const oilInfo = resolveOilAndCoating(raw, foodInfo, {
       index, name, names, context, seg, parsedNote, weightInfo, sheenSets, sepSets, soupSets, conventions, mainWeight
     });

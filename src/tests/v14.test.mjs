@@ -238,12 +238,23 @@ describe('11. Wave C — FOOD_TABLE metadata fixes, Taiwanese foods & findFoodFo
       ['義大利麵', '義大利麵（煮）'], ['鱈魚', '真鱈（烤）'], ['清蒸鱈魚', '真鱈（烤）'],
       ['米血糕', '豬血糕'], ['溏心蛋', '溫泉蛋'], ['海帶', '海帶（滷）'], ['滷海帶', '海帶（滷）'],
       ['海帶結', '海帶（滷）'], ['海帶芽', '海帶芽（燙）'],
-      ['滷豆皮', '豆腐皮'], ['濕豆皮', '豆腐皮'], ['生豆皮', '豆腐皮'], ['滷豆包', '豆腐皮'], ['濕豆包', '豆腐皮']
+      ['滷豆皮', '豆腐皮'], ['濕豆皮', '豆腐皮'], ['生豆皮', '豆腐皮'], ['滷豆包', '豆腐皮'], ['濕豆包', '豆腐皮'],
+      ['生豆包', '豆腐皮'], ['無糖原味優格', '優格（原味，無糖）']
     ];
     for (const [name, expected] of cases) assert.equal(find('', name), expected, name);
-    // Non-fried 濕豆包 / 滷豆包 keep 豆腐皮 end-to-end inside combinePrecise (not overridden to 炸豆皮)
-    const wet = one({ name: '濕豆包', method: 'plain', foodType: 'other' });
-    assert.equal(wet.src.key, '豆腐皮');
+    // R323 虱目魚肚（煎／烤） uses cooked dry-heat yield conversion (yield 0.79, 80% fat retention) from TFND J0401201
+    const milkfish = fn('findFood')('虱目魚肚（煎／烤）');
+    assert.deepEqual([milkfish.p, milkfish.c, milkfish.f], [22.0, 0.0, 30.0]);
+    assert.match(milkfish.srcName, /熟化換算.*J0401201$/);
+    // Non-fried 濕豆包 / 滷豆包 keep 豆腐皮 end-to-end AND retain pan-fry / stir-fry cooking oil (not forced to plain)
+    const wetPlain = one({ name: '濕豆包', method: 'plain', foodType: 'other' });
+    assert.equal(wetPlain.src.key, '豆腐皮');
+    assert.equal(wetPlain.src.oilG, 0);
+    const wetPan = one({ name: '濕豆包', method: 'panfry', foodType: 'other' });
+    assert.equal(wetPan.src.key, '豆腐皮');
+    assert.equal(wetPan.src.method, 'panfry');
+    assert.equal(wetPan.src.sub, 'panfry_tofu');
+    assert.ok(wetPan.src.oilG > 3, `expected pan-fry oil on 濕豆包, got ${wetPan.src.oilG}`);
     // 原味蛋餅 is panfry asCooked so combinePrecise does not double-add panfry oil
     const crepe = one({ name: '原味蛋餅', method: 'panfry', foodType: 'starch' });
     assert.equal(crepe.src.key, '原味蛋餅');
@@ -254,6 +265,8 @@ describe('11. Wave C — FOOD_TABLE metadata fixes, Taiwanese foods & findFoodFo
     const strip = fn('stripTrailingCount');
     assert.equal(strip('無糖豆漿 375ml'), '無糖豆漿');
     assert.equal(strip('煎鮭魚 150g'), '煎鮭魚');
+    assert.equal(strip('煎鮭魚 150克'), '煎鮭魚');
+    assert.equal(strip('水煮雞胸 150G'), '水煮雞胸');
     assert.equal(strip('無糖黑豆漿 1 瓶'), '無糖黑豆漿');
     assert.equal(strip('烤白吐司 兩片（少油）'), '烤白吐司');
     assert.equal(strip('無糖拿鐵 大杯（去冰）'), '無糖拿鐵');
@@ -261,6 +274,13 @@ describe('11. Wave C — FOOD_TABLE metadata fixes, Taiwanese foods & findFoodFo
     assert.equal(strip('雞胸（去皮，水煮）'), '雞胸（去皮，水煮）');
     assert.equal(strip('紅茶（無糖）'), '紅茶（無糖）');
     assert.equal(strip('地瓜（烤，去皮）'), '地瓜（烤，去皮）');
+
+    // Measure units 克 / G / KG & skinless non-meat_fat rows still match cleanly
+    assert.equal(find('', '煎鮭魚 150克'), '大西洋鮭魚（烤／煎）');
+    assert.equal(find('', '煎鮭魚 150G'), '大西洋鮭魚（烤／煎）');
+    assert.equal(find('', '水煮雞胸 150G'), '雞胸（去皮，水煮）');
+    assert.equal(find('', '烤地瓜（去皮）'), '地瓜（烤，去皮）');
+    assert.equal(find('', '蘋果（去皮）'), '蘋果');
 
     // Drink sweetness & stacked suffixes
     assert.equal(find('', '無糖拿鐵大杯'), '拿鐵（無糖）');
@@ -289,8 +309,27 @@ describe('11. Wave C — FOOD_TABLE metadata fixes, Taiwanese foods & findFoodFo
     assert.equal(stirVeg.src.key, '空心菜（燙）');
     assert.ok(stirVeg.src.oilG > 3, `expected stirfry oil on plain veg fallback, got ${stirVeg.src.oilG}`);
 
-    // CRITICAL NEGATIVE GUARDS: composite dishes must NOT match raw/single ingredients
-    for (const neg of ['香雞蛋吐司', '滷雞腿', '烤鴨飯', '煎餃', '炸雞排', '咖哩雞飯', '滷排骨', '炒米粉', '炒烏龍麵', '烤雞腿']) {
+    // Liquid whey shake guards (never match 78.1% dry powder onto liquid shakes)
+    for (const shake of ['乳清蛋白 350ml', '乳清蛋白 1 杯', '乳清 1 瓶', '乳清蛋白飲', '乳清蛋白奶昔']) {
+      assert.equal(find('', shake), null, `liquid whey guard failed for ${shake}`);
+    }
+    assert.equal(find('', '乳清蛋白粉 30g'), '乳清蛋白粉（原味）');
+    assert.equal(find('乳清蛋白粉（原味）', '乳清蛋白 350ml'), '乳清蛋白粉（原味）');
+    const liquidShake = one({
+      name: '乳清蛋白', weight: 350, weightLow: 350, weightHigh: 350,
+      proteinPer100g: 7, carbsPer100g: 2, fatPer100g: 1, foodType: 'drink', method: 'plain'
+    });
+    assert.equal(liquidShake.src.kind, 'model');
+    assert.equal(liquidShake.src.key, '');
+    assert.ok(liquidShake.p < 30, `liquid whey shake should use model macros (~24.5g P), got ${liquidShake.p}g`);
+    const dryScoop = one({ name: '乳清蛋白', weight: 30, weightLow: 30, weightHigh: 30, foodType: 'other', method: 'plain' });
+    assert.equal(dryScoop.src.key, '乳清蛋白粉（原味）');
+
+    // Skinless meat_fat & sous-vide thigh guards + composite dish negative guards
+    for (const neg of [
+      '烤雞翅（去皮）', '茶鵝（去皮）', '滷豬腳（去皮）', '舒肥雞腿',
+      '香雞蛋吐司', '滷雞腿', '烤鴨飯', '煎餃', '炸雞排', '咖哩雞飯', '滷排骨', '炒米粉', '炒烏龍麵', '烤雞腿'
+    ]) {
       assert.equal(find('', neg), null, `negative guard failed for ${neg}`);
     }
   });
