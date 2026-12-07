@@ -26,20 +26,20 @@ Non-photos modules never reference `photos.*` or `photoStore.*` directly; they c
 | # | File | Responsibility |
 |---|---|---|
 | 1 | `js/i18n.js` | Bilingual UI strings (`zh` / `en`), one key per line |
-| 2 | `js/foods.js` | **309** as-served cooked-food & topping composition rows (generated; every row cites 衛福部 TFND, 日本食品標準成分表 八訂, or USDA) |
-| 3 | `js/fat.js` | Pure fat ledger (《NutriLens_脂肪帳本規格》 v9.2): cooking oil absorption (八訂 表 13 / 14), note parsing, context, dish & topping rules, soup oil |
+| 2 | `js/foods.js` | **332** as-served cooked-food & topping composition rows (generated; every row cites 衛福部 TFND, 日本食品標準成分表 八訂, or USDA; organized into 8 semantic buckets via `groupedFoodKeys()`) |
+| 3 | `js/fat.js` | Pure fat ledger (《NutriLens_脂肪帳本規格》 v9.2): cooking oil absorption (八訂 表 13 / 14), note parsing (`湯沒喝完`, `在家煮沒放油`, `去皮`, 1-char core & `REMOVE` oil guards), context, dish & topping rules, soup oil |
 | 4 | `js/config.js` | App constants, `STORAGE_KEYS`, `CONFIG`, `AUTO_MODEL`, pure utilities (`sha256Hex`, `keyHash`, `csvCell`, `fmtNum`), `t()`, and `photoHooks` / `registerPhotoHooks` |
 | 5 | `js/storage.js` | `localStorage` wrapper, Claude cloud sync, sanitizers, `db` repository, `keyTierCache`, ordered data migrations (`nutrilens_schema_version` = 3), demo seeding, and JSON/CSV backup I/O |
-| 6 | `js/domain.js` | Pure nutrition math (BMR/TDEE/macros, `goalsOn`, `sumNutrients`, `movingAverage`, `mealTargets`, `dayStatus`) |
-| 7 | `js/precise.js` | Prompt builders (Standard v7, Precise **v14**, Suggestions v5), JSON schemas, `FOOD_TABLE` matching, and decomposed `combinePrecise` helpers (`resolveItemWeight`, `resolveFoodAndMethod`, `resolveOilAndCoating`, `applyConventionsAndLedger`) |
-| 8 | `js/ai.js` | Gemini & Claude clients, Paid/Free tier auto-detection (`probePaidTier`, `pickLatestFreeFlash`, `resolveAnalysisRoute`), thinking-level fallback, Google Search quota backoff, image compression (`downscaleImage`), and 3-stage analysis / suggestion pipelines |
+| 6 | `js/domain.js` | Pure nutrition math (BMR/TDEE/macros, `clampMacrosPer100` non-negative & `<= 100.0` ceiling, `goalsOn`, `sumNutrients`, `movingAverage`, `mealTargets`, `dayStatus`) |
+| 7 | `js/precise.js` | Prompt builders (Standard **v8**, Precise **v15**, Suggestions **v6**) with byte-identical `zh`/`en` Implicit Context Caching prefixes, JSON schemas (incl. per-item `labelKcal`), `FOOD_TABLE` matching (`findFoodFor`), and decomposed `combinePrecise` helpers (`resolveItemWeight`, `resolveFoodAndMethod`, `resolveOilAndCoating`, `applyConventionsAndLedger`) |
+| 8 | `js/ai.js` | Gemini & Claude clients, Paid/Free tier auto-detection (`probePaidTier`, `pickLatestFreeFlash`, `resolveAnalysisRoute`), Gemini 4 `temperature` omission, interleaved per-slot `buildImageParts` + `MEDIA_RESOLUTION_ULTRA_HIGH` (with HTTP 400 strip fallback), thinking-level fallback, per-key Google Search backoff, `parseJsonText` thought-part filtering, image compression (`downscaleImage`), and 3-stage analysis / suggestion pipelines |
 | 9 | `js/chart.js` | Zero-dependency inline SVG weight trend chart (Fritsch-Carlson monotone cubic spline, 7-day moving average, CSS-variable light/dark theming, mouse/touch/keyboard crosshair & tooltip) |
 | 10 | `js/ui.js` | Shared `state`, accessible swipe-to-dismiss toasts (touch & mouse drag, timer pause, preserved Undo action), focus-trapping `dialogA11y` / `modal`, `dirtyGuard`, and `confirmTwice` |
 | 11 | `js/views.js` | View renderers: dashboard calorie & macro bars, celadon plate rims, meal timeline, favorites bar, scale reference chips, history table, reminder banners, and job queue cards |
 | 12 | `js/onboarding.js` | First-run 3-step onboarding flow and illustrated API key setup guide |
-| 13 | `js/validation.js` | Multi-mode accuracy validation (`資料管理 → 準確度驗證`) and CSV export |
-| 14 | `js/suggest.js` | Meal suggestion dialog (`「建議吃什麼」`), place/diet preferences, and signature-keyed daily cache |
-| 15 | `js/app.js` | Orchestration, photo upload & label resolution upgrade, CRUD, API & tier settings UI, URL `?date=&tab=` sync, `ACTIONS` table, event delegation, and boot |
+| 13 | `js/validation.js` | Multi-mode accuracy validation (`資料管理 → 準確度驗證`) with slot preservation, `#valHasLabel` 1280 px upgrade, re-entrancy guard, and CSV export |
+| 14 | `js/suggest.js` | Meal suggestion dialog (`「建議吃什麼」`), place/diet preferences, `resolveJobRoute` routing with round-2 model reuse, and signature-keyed daily cache |
+| 15 | `js/app.js` | Orchestration, photo upload & label resolution upgrade (retaining 1280 px label copies in IDB for Retry), CRUD, API & tier settings UI, URL `?date=&tab=` sync, `ACTIONS` table, event delegation, and boot |
 | 16 | `js/photos.js` | IndexedDB meal photo store (`nutrilens_photos`), full-screen swipe/zoom photo viewer, 1080 px Canvas share image renderer; registers into `photoHooks` and `ACTIONS` |
 
 ## Develop
@@ -75,7 +75,7 @@ All tests live in `src/tests/` and are not part of the built site.
 
 | Command | What it checks |
 |---|---|
-| `node --test "src/tests/*.test.mjs"` | Full Node.js 18+ test suite (no install required): pure domain & fat ledger (`unit.test.mjs`, `fat.test.mjs`), v14 prompt & table rules (`v14.test.mjs`), inline SVG weight chart (`chart.test.mjs`), nutrition-label & Gemini tier auto-routing (`routing.test.mjs`), IndexedDB photos & sharing (`photos.test.mjs`), Claude artifact runtime (`claude.test.mjs`), module decoupling & hardened `build.mjs` assertions (`arch.test.mjs`), and static + root-bundle sync checks (`checks.test.mjs`). |
+| `node --test "src/tests/*.test.mjs"` | Full Node.js 18+ test suite (no install required): pure domain & fat ledger (`unit.test.mjs`, `fat.test.mjs`), v14 & v15 accuracy regressions (`v14.test.mjs`, `v15.test.mjs`), inline SVG weight chart (`chart.test.mjs`), nutrition-label & Gemini tier auto-routing (`routing.test.mjs`), IndexedDB photos & sharing (`photos.test.mjs`), Claude artifact runtime (`claude.test.mjs`), module decoupling & hardened `build.mjs` assertions (`arch.test.mjs`), and static + root-bundle sync checks (`checks.test.mjs`). |
 | `cd src && node tests/lint.mjs` | ESLint over all 16 scripts from `scripts.json` concatenated in shared global scope. Needs `npm i eslint globals` and `NODE_PATH` pointing at that `node_modules`. |
 | `cd src && node build.mjs && node tests/e2e/smoke.mjs` | End-to-end tests on the built standard page (`dist/index.html`) in Chromium with mocked Gemini responses (requires Playwright). |
 | `cd src && node build.mjs --claude && node tests/e2e/claude-smoke.mjs` | End-to-end tests on the built Claude artifact page (`dist-claude/index.html`). |
@@ -86,27 +86,41 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
 
 ## Analysis modes & smart model routing
 
-- **Precise (default)** — prompt **v14**, up to 3 requests. The model identifies foods, cooking method and portion
-  (from container, area and thickness); composition comes from `js/foods.js` (**309** as-served foods and toppings:
-  衛福部 TFND, 日本食品標準成分表 八訂, and USDA) when food and method match, otherwise from the model;
-  oil is added from measured absorption rates only when the value excludes it; Stage 2 weight cross-checks use a 2:1
-  weighted average with `gemini-4-hydrogen` (`low` thinking, `paidWeightModels`) when Stage 1 runs on a paid Gemini 4
-  model, or the outlier-filtered median of the main estimate and two Flash-Lite re-estimates for free Flash (Stage 2 is
-  skipped when there are no photos or every item already comes from a visible nutrition label). A printed package total
-  (`packageKcal`) rescales that package's non-table items
-  (`inPackage` with `model` / `label` / `published` / `convention` sources) within a 0.5–1.8 factor guard, keeping
-  `FOOD_TABLE` rows locked and leaving all-label packages untouched when they already agree within ±5%.
-- **Fat ledger (precise v14, `js/fat.js`, spec 《NutriLens_脂肪帳本規格》 v9.2)** — every gram of fat is filed as food (A),
-  topping (B), cooking oil (C) or soup / sauce (D) and displayed beneath the total with a plausible fat range.
+- **Precise (default)** — prompt **v15**, up to 3 requests. The model identifies foods, cooking method and portion
+  (from container, area and thickness); composition comes from `js/foods.js` (**332** as-served foods and toppings in
+  8 semantic buckets via `groupedFoodKeys()`, citing 衛福部 TFND, 日本食品標準成分表 八訂, and USDA) when food and
+  method match (`findFoodFor` handles units, Chinese numerals, drink sweetness, cooking prefixes, plain-veg stir-fry
+  fallback, and liquid-whey / skinless `meat_fat` negative guards), otherwise from the model;
+  oil is added from measured absorption rates only when the value excludes it (`#29` guard without an upper cliff,
+  flagging `oilAnomaly` on huge excess). All three prompts place `replyLangLine` at the tail so the static rules +
+  catalog prefix stays byte-identical across `zh` and `en` for Gemini Implicit Context Caching.
+  - **Stage 2 weight cross-checks & `<locked_scale_anchors>`**: uses a 2:1 weighted average with `gemini-4-hydrogen`
+    (`low` thinking, `paidWeightModels`) when Stage 1 runs on a paid Gemini 4 model, or the outlier-filtered median of
+    the main estimate and two Flash-Lite re-estimates for free Flash. Stage 2 skips when there are no photos or every
+    item is `fromLabel: true`; on mixed meals it evaluates ONLY unlabeled items while passing `fromLabel` items in
+    `<locked_scale_anchors>` as real-world scale references and remapping votes back to original indices. Single items
+    cap at 3000 g (`weightCapped`), and large Stage 2 peer disagreements (`>= 2.0×`, including `> 3×` rejected outliers)
+    flag `weightDisagreed` + `uncertain` with localized UI warnings.
+  - **Multi-package `labelKcal`, high-fiber preservation & `scaleToPackage`**: visible nutrition labels set
+    `fromLabel: true` and per-item `labelKcal` (direct `每 100 公克 / 每 100 毫升` read, `4P+4C+9F` self-check, `kJ / 4.184`).
+    `resolveLabelKcal` preserves printed calories within `0.70–1.08×` Atwater without distorting net weight or protein
+    (linearly scaled on portion edits) and flags mismatches outside that band. `scaleToPackage` skips `fromLabel` items
+    entirely (isolating multi-package photos via `packageKcal = 0`) and scales only composite packaged `model`/`published`/
+    `convention` items (preserving proportional `fatRange`, coatings, and toppings) within a 0.5–1.8 factor guard.
+- **Fat ledger (precise v15, `js/fat.js` + `js/precise.js`, spec 《NutriLens_脂肪帳本規格》 v9.2)** — every gram of fat is
+  filed as food (A), topping (B), cooking oil (C) or soup / sauce (D) and displayed beneath the total with a plausible fat range.
   Cooking oil uses measured uptake per 100 g AS SERVED from 日本食品標準成分表 八訂 表 13 (C column) / 表 14 (`OIL_STATS`).
-  User notes (`沒放油` / `少油` / `乾煎`), dining context (home / store / unknown), pre-fried braised dishes (`DISH_RULES`),
-  hidden toppings (`TOPPING_RULES`), and floating soup oil (`soupOil`) are applied deterministically in code.
-- **Standard** — prompt v7, 1 request; the model estimates everything directly.
-- **Photo compression (`CONFIG.image`)** — general meal photos are sent and kept on-device at **1024 px** (JPEG 0.85)
-  to preserve watch/ruler edges, oil sheen, and marbling. Slot 3 (scale reference / nutrition label), **and every uploaded
-  photo whenever the 「圖中有營養成分標示」 checkbox (`#hasNutritionLabel`) is checked**, are sent at **1280 px**
-  (re-downscaled from the original `File` if the checkbox is ticked after upload) so fine nutrition-label print stays
-  legible, while the copy stored on the device remains 1024 px.
+  User notes (`沒放油` / `在家煮沒放油` / `少油` / `乾煎` / `去皮` / `湯沒喝完` vs `湯沒喝` / `半糖`), dining context,
+  `DISH_RULES`, `TOPPING_RULES`, `COUNT_EGG` (overridden by explicit note grams), and floating soup oil (`soupOil`,
+  capped at 35% of served weight with 85%/95% mass-balance ceilings in `nutrientsAt`) are applied deterministically in code.
+- **Standard** — prompt **v8**, 1 request (`NUTRITION_TASK` enables Google Search and enforces the non-minimal thinking floor).
+- **Gemini 4 API modernization, slots & photo compression (`CONFIG.image`)** — Gemini 4 and 3.6+ omit deprecated `temperature`
+  while 2.5–3.5 retain `0.2`. `buildImageParts` interleaves accurate per-slot labels (preserving original slot indices when
+  slot 1 is deleted) and attaches per-part `MEDIA_RESOLUTION_ULTRA_HIGH` on Gemini 3/4 label/slot-2 images (with automatic
+  HTTP 400 strip-and-retry fallback; never sent to Gemini 2.5 or Claude). `parseJsonText` skips `thought: true` parts and
+  diagnoses `MAX_TOKENS`/`SAFETY`. General meal photos are sent at **1024 px** (JPEG 0.85); slot 3 and photos with
+  「圖中有營養成分標示」 (`#hasNutritionLabel`) are sent at **1280 px** and retained at 1280 px in job snapshots so Retry
+  across reload keeps full label legibility.
 - **Nutrition Facts Label Checkbox & Gemini Tier Auto-Routing** — once a photo is uploaded, `#hasNutritionLabel` appears
   under the photo strip. Checking it upgrades all uploaded photos to 1280 px, appends explicit nutrition-label reading
   guidance to the prompt, and guides Paid-tier routing. When the model setting (`STORAGE_KEYS.model`) is empty or `'auto'`:
@@ -123,9 +137,9 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
   - **Claude Artifact build**: uses the Claude runtime (`window.NUTRILENS_PROVIDER = 'claude'`) and skips Gemini tier
     probing and API key setup entirely.
 - **Shared guides & tools** — `DRINK_GUIDE` (measured 700 ml drink sugars), `METHOD_GUIDE`, `PORTION_GUIDE`,
-  `PUBLISHED_GUIDE`, and Google Search tool grounding (with 12-hour backoff `nutrilens_search_off_until_v1` when a key
-  cannot use search). User references and notes are wrapped in `<scale_references>` / `<user_note>` with angle brackets
-  neutralized to full-width (`promptData`).
+  proactive Google Search `PUBLISHED_GUIDE`, and per-key Google Search backoff (`nutrilens_search_off_until_v1` storing
+  `{ hash, until }`, resilient against routine RPM 429 bursts and preserving paid tier on search-only 403/429). User
+  references and notes are wrapped in `<scale_references>` / `<user_note>` with angle brackets neutralized (`promptData`).
 - **Accuracy test** (`資料管理 → 準確度驗證`) compares modes against known values (labels or weighed meals).
 
 ## Weight trend chart
@@ -154,10 +168,11 @@ compare cross-realm objects with `plain(...)` (`JSON.parse(JSON.stringify(...))`
   changes by ≥ 2 kg; snoozes live in `nutrilens_reminders_v1`.
 - **Scale references** (`nutrilens_scale_refs_v1` / `nutrilens_scale_refs_on_v1`): user-measured objects (chopsticks,
   bowl, table pattern) ticked under photos and backed up in JSON.
-- **Meal suggestions (`「建議吃什麼」`)**: prompt **v5** (`js/suggest.js` + `js/precise.js`). Picks remaining meal slots
-  (`defaultSlots`), splits remaining daily macros (`mealTargets`), computes returned food macros through `combinePrecise`,
-  runs one self-correction pass when off by > 15% kcal or > 20% protein short, and caches today's result in
-  `nutrilens_suggest_cache_v1` until meals change.
+- **Meal suggestions (`「建議吃什麼」`)**: prompt **v6** (`js/suggest.js` + `js/precise.js`, aligned with grouped
+  `FOOD_TABLE`, `DRINK_GUIDE`, USDA, and `滷排骨` → `deepfry_light`). Routes via `resolveJobRoute` (with 2-call outer
+  timeout and round-2 winning-model reuse), picks remaining meal slots (`defaultSlots`), splits remaining daily macros
+  (`mealTargets`), computes returned food macros through `combinePrecise`, runs one self-correction pass when off by
+  > 15% kcal or > 20% protein short, and caches today's result in `nutrilens_suggest_cache_v1` until meals change.
 
 ## Meal photos and sharing
 

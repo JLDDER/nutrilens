@@ -325,6 +325,37 @@ const SKIP_CONTEXT = /優格|優酪|豆漿|牛奶|鮮奶|鮮乳|奶茶|咖啡|�
 /** Home cooking word + whole food, for the structural check (#24a). */
 const HOME_METHOD = /水煮|燙|蒸|烤|煎|乾煎|氣炸/;
 
+/** Finds the nearest preceding meal-level home/store cue when a note contains both. Pure. */
+function nearestMealContext(segs, idx) {
+  for (let i = idx; i >= 0; i--) {
+    if (HOME_WORDS.test(segs[i].text)) return 'home';
+    if (SCENE_WORDS.test(segs[i].text)) return 'store';
+  }
+  return '';
+}
+/** Resolves explicit per-item context ('home' | 'store' | '' | null for skipped items). Pure. */
+function itemContext(it, parsed, { homeAny, sceneAny, leadSingle }) {
+  if (it.skip) return null;
+  const segs = parsed.segments;
+  const seg = noteSegmentFor(it.name, parsed, it.foodType);
+  if (seg && SINGLE_WORDS.test(seg.text)) return 'store';
+  if (seg && HOME_WORDS.test(seg.text)) return 'home';
+  if (seg && SCENE_WORDS.test(seg.text)) return 'store';
+  if (leadSingle) return 'store';
+  if (homeAny !== sceneAny) return homeAny ? 'home' : 'store';
+  const near = homeAny && sceneAny && seg ? nearestMealContext(segs, segs.indexOf(seg)) : '';
+  if (near) return near;
+  return (it.storePackaging === true || it.diningSetting === 'store') ? 'store' : '';
+}
+/** Structural rule (#24a): every unresolved item is "home cooking word + whole food" and no listed dish → home. Pure. */
+function allHomeCooked(items, rest, parsed) {
+  if (!rest.length || !parsed.segments.length) return false;
+  return rest.every(i => {
+    const seg = noteSegmentFor(items[i].name, parsed, items[i].foodType);
+    return seg && HOME_METHOD.test(seg.text) && !dishRuleFor(items[i].name) && !TOPPING_RULES.some(r => r.re.test(items[i].name));
+  });
+}
+
 /**
  * Context per item: 'home' | 'store' | 'unknown' (spec 3.1-4). items: [{ name, storePackaging, diningSetting, skip }].
  * Pure.
@@ -334,27 +365,9 @@ function contextsFor(items, parsed) {
   const homeAny = segs.some(s => HOME_WORDS.test(s.text)), sceneAny = segs.some(s => SCENE_WORDS.test(s.text));
   // A single-item word at the start followed by a colon describes the whole meal (外帶：…).
   const leadSingle = /^[^、，,；;\n]*?(買的|外帶)\s*[:：]/.test(parsed.text);
-  const out = items.map(it => {
-    if (it.skip) return null;
-    const seg = noteSegmentFor(it.name, parsed, it.foodType), idx = seg ? segs.indexOf(seg) : -1;
-    if (seg && SINGLE_WORDS.test(seg.text)) return 'store';
-    if (seg && HOME_WORDS.test(seg.text)) return 'home';
-    if (seg && SCENE_WORDS.test(seg.text)) return 'store';
-    if (leadSingle) return 'store';
-    if (homeAny && !sceneAny) return 'home';
-    if (sceneAny && !homeAny) return 'store';
-    if (homeAny && sceneAny && idx >= 0) {
-      for (let i = idx; i >= 0; i--) { if (HOME_WORDS.test(segs[i].text)) return 'home'; if (SCENE_WORDS.test(segs[i].text)) return 'store'; }
-    }
-    if (it.storePackaging === true || it.diningSetting === 'store') return 'store';
-    return '';
-  });
-  // Structural rule: every remaining item is "home cooking word + whole food" and no listed dish → home.
-  const rest = items.map((it, i) => (out[i] === '' ? i : -1)).filter(i => i >= 0);
-  const homey = rest.length > 0 && parsed.segments.length > 0 && rest.every(i => {
-    const seg = noteSegmentFor(items[i].name, parsed, items[i].foodType);
-    return seg && HOME_METHOD.test(seg.text) && !dishRuleFor(items[i].name) && !TOPPING_RULES.some(r => r.re.test(items[i].name));
-  });
+  const out = items.map(it => itemContext(it, parsed, { homeAny, sceneAny, leadSingle }));
+  const rest = items.map((_, i) => (out[i] === '' ? i : -1)).filter(i => i >= 0);
+  const homey = allHomeCooked(items, rest, parsed);
   const meal = sceneAny && !homeAny ? 'store' : homeAny && !sceneAny ? 'home' : 'unknown';
   return out.map((c, i) => (c === null ? meal : c === '' ? (homey && rest.includes(i) ? 'home' : 'unknown') : c));
 }
@@ -375,6 +388,39 @@ function subMethod(method, { name = '', foodType = 'mixed', fatPer100 = 0, skinl
 }
 const isFry = m => m.startsWith('deepfry');
 
+/** Applies a matched OIL_INDIVIDUAL measured row to the method's default oil range (#36). Pure. */
+function applyIndividualOil(sub, s, ind, base) {
+  const { lo: baseLo, mid: methodMid, hi: baseHi } = base;
+  if (ind.lo !== undefined) return { lo: ind.lo, mid: ind.mid, hi: ind.hi, src: ind.src };
+  if (sub.startsWith('stirfry') && methodMid > 0) {
+    return {
+      lo: Math.max(s.lo, fr1(ind.mid * s.lo / methodMid)),
+      mid: ind.mid,
+      hi: Math.min(s.hi, fr1(ind.mid * s.hi / methodMid)),
+      src: ind.src
+    };
+  }
+  return { lo: Math.min(baseLo, ind.mid), mid: ind.mid, hi: Math.max(baseHi, ind.mid), src: ind.src };
+}
+/** 少油 / 噴油 / home 乾煎: lower half of measured values (median of lower half), never above normal centre (#16, #25). Pure. */
+function applyLessOil(sub, s, r, context) {
+  const m = [...s.measured].sort((a, b) => a - b);
+  const lower = m.slice(0, Math.ceil(m.length / 2));
+  const less = sub === 'panfry_skin_fatty' ? 0 : lower.length ? fmedian(lower) : r.lo;
+  const mid = fr1(Math.min(r.mid, less));
+  const lo = context === 'store' ? Math.min(r.lo, mid) : 0;
+  return { ...r, lo, mid };
+}
+/** Upper bounds beyond the experiment: meat stir-fries anywhere, fatty pan-fries in shops, or pooled oil (#15, #15b). Pure. */
+function applyOilUpperBounds(sub, r, context, separatedOil) {
+  let hi = r.hi;
+  if (sub === 'stirfry_cut' || (sub === 'panfry_skin_fatty' && context === 'store')) hi = Math.max(hi, OIL_UPPER_MEAT);
+  if (separatedOil && ['stirfry_veg', 'stirfry_cut', 'panfry_starch'].includes(sub)) {
+    hi = Math.max(hi, sub === 'stirfry_cut' ? OIL_UPPER_MEAT : OIL_STATS[sub].hi);
+  }
+  return { ...r, hi };
+}
+
 /**
  * Cooking oil per 100 g served for one sub-method: { lo, mid, hi, src } (spec 3.3.1–3.3.3). Pure.
  * ctx: { name, context, sheen ('none'|'light'|'heavy'|'unclear'|''), separatedOil, lessOil, dryFry }.
@@ -382,40 +428,21 @@ const isFry = m => m.startsWith('deepfry');
 function oilFor(sub, { name = '', context = 'unknown', sheen = '', separatedOil = false, lessOil = false, dryFry = false } = {}) {
   const s = OIL_STATS[sub] || OIL_STATS.plain;
   if (sub === 'plain') return { lo: 0, mid: 0, hi: 0, src: '' };
-  let { lo, mid, hi } = s, src = s.assumed ? `#${s.assumed}` : '八訂';
-  const ind = OIL_INDIVIDUAL.find(r => r.method === sub && r.re.test(name));
-  const methodMid = mid;
-  if (ind) {
-    mid = ind.mid; src = ind.src;
-    if (ind.lo !== undefined) { lo = ind.lo; hi = ind.hi; }
-    else if (sub.startsWith('stirfry') && methodMid > 0) {     // #36: the method's range scaled to the row, inside the method's bounds
-      lo = Math.max(s.lo, fr1(ind.mid * s.lo / methodMid)); hi = Math.min(s.hi, fr1(ind.mid * s.hi / methodMid));
-    }
-    else { lo = Math.min(lo, mid); hi = Math.max(hi, mid); }
-  }
+  let r = { lo: s.lo, mid: s.mid, hi: s.hi, src: s.assumed ? `#${s.assumed}` : '八訂' };
+  const ind = OIL_INDIVIDUAL.find(row => row.method === sub && row.re.test(name));
+  if (ind) r = applyIndividualOil(sub, s, ind, r);
   // Taiwanese starch-coated fries: centre as 唐揚, range up to the breaded maximum (#21).
-  if (sub === 'deepfry_light' && TW_STARCH_FRY.test(name) && !/唐揚/.test(name)) { mid = s.mid; lo = 0; hi = OIL_STATS.deepfry_breaded.hi; src = '#21'; }
+  if (sub === 'deepfry_light' && TW_STARCH_FRY.test(name) && !/唐揚/.test(name)) {
+    r = { lo: 0, mid: s.mid, hi: OIL_STATS.deepfry_breaded.hi, src: '#21' };
+  }
   // Oil sheen: symmetric half-steps towards the measured low / high (#3); not for fried or fatty-skin items, nor rows.
   if (!ind && ['stirfry_veg', 'stirfry_cut', 'panfry_starch'].includes(sub)) {
-    if (sheen === 'none') mid = fr1((mid + lo) / 2);
-    else if (sheen === 'heavy') mid = fr1((mid + hi) / 2);
+    if (sheen === 'none') r.mid = fr1((r.mid + r.lo) / 2);
+    else if (sheen === 'heavy') r.mid = fr1((r.mid + r.hi) / 2);
   }
-  // 少油 / 噴油 / home 乾煎: lower half of the measured values (median of the lower half, n odd → incl. the median), never above
-  // the normal centre; no measurement → the range's low (#16, #25).
-  if (lessOil || dryFry) {
-    const m = [...s.measured].sort((a, b) => a - b);
-    const lower = m.slice(0, Math.ceil(m.length / 2));
-    const less = sub === 'panfry_skin_fatty' ? 0 : lower.length ? fmedian(lower) : lo;
-    mid = fr1(Math.min(mid, less));
-    lo = context === 'store' ? Math.min(lo, mid) : 0;
-  }
-  // Upper bounds beyond the experiment: meat stir-fries anywhere, fatty pan-fries in shops (#15, #15b).
-  if (sub === 'stirfry_cut') hi = Math.max(hi, OIL_UPPER_MEAT);
-  if (sub === 'panfry_skin_fatty' && context === 'store') hi = Math.max(hi, OIL_UPPER_MEAT);
-  if (separatedOil && ['stirfry_veg', 'stirfry_cut', 'panfry_starch'].includes(sub)) {
-    hi = Math.max(hi, sub === 'stirfry_cut' ? OIL_UPPER_MEAT : OIL_STATS[sub].hi);
-  }
-  return { lo: fr1(Math.min(lo, mid)), mid: fr1(mid), hi: fr1(Math.max(hi, mid)), src };
+  if (lessOil || dryFry) r = applyLessOil(sub, s, r, context);
+  r = applyOilUpperBounds(sub, r, context, separatedOil);
+  return { lo: fr1(Math.min(r.lo, r.mid)), mid: fr1(r.mid), hi: fr1(Math.max(r.hi, r.mid)), src: r.src };
 }
 
 /** Majority of categorical votes; three different → the middle level of `order` (#27). Pure. */
