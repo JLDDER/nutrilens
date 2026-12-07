@@ -41,16 +41,39 @@ const onboarding = {
   /** In-memory form state for the current visit (activity aligned with DEFAULT_CALC.activity). */
   form: {
     keyStatus: null, gender: null, age: '', height: '', weight: '',
-    activity: DEFAULT_CALC.activity, goal: 'lose', loseDeficit: null, paceManual: false
+    activity: DEFAULT_CALC.activity, goal: 'lose',
+    loseDeficit: null, savedDeficit: null, paceManual: false, autoFatApplied: false
   },
   replay: false
 };
 const onboardingOpen = () => !!$('#onboarding') && !$('#onboarding').classList.contains('hidden');
 
-/** Smart default fat-loss deficit: sedentary defaults to 10% (stays above BMR), active to 15%. */
+/** Smart default fat-loss deficit: respects manual pick, then saved replay pace, else sedentary 10% / active 15%. */
 function resolveOnboardingLoseDeficit(f) {
   if (f.paceManual && Number.isFinite(f.loseDeficit) && f.loseDeficit > 0) return f.loseDeficit;
+  if (Number.isFinite(f.savedDeficit) && f.savedDeficit > 0) return f.savedDeficit;
   return Number(f.activity) <= 1.2 ? 10 : 15;
+}
+
+/** Builds pace choices for Step 2, including a checked chip when the active deficit is non-preset (e.g. 5%, 12%, 18%). */
+function obPaceChoices(f) {
+  const active = resolveOnboardingLoseDeficit(f);
+  const custom = Number.isFinite(active) && active > 0 && !OB_LOSE_PACES.some(p => p.deficit === active);
+  return custom
+    ? [{ deficit: active, label: 'obPaceSaved', tag: `-${active}%`, saved: true }, ...OB_LOSE_PACES]
+    : OB_LOSE_PACES;
+}
+
+function obPaceGridHtml(f) {
+  const paceDeficit = resolveOnboardingLoseDeficit(f);
+  return obPaceChoices(f).map(p => `
+    <label ${p.saved ? 'data-ob-pace-saved' : ''} class="panel flex flex-col items-center justify-center text-center p-2 min-h-[44px] cursor-pointer
+      focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50
+      has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50 dark:has-[:checked]:bg-emerald-950/40">
+      <input type="radio" name="obPace" value="${p.deficit}" ${paceDeficit === p.deficit ? 'checked' : ''} class="sr-only" />
+      <span class="text-xs font-bold">${t(p.label)}</span>
+      <span class="text-xs text-slate-500 dark:text-slate-400 mono">${p.tag}</span>
+    </label>`).join('');
 }
 
 /** Prefills onboarding Step 2 from the saved calculator profile (plus latest real weight) on replay or returning setup. */
@@ -65,8 +88,10 @@ function prefillOnboardingForm() {
     weight: String(latestW ?? p.weight),
     activity: p.activity,
     goal,
-    loseDeficit: goal === 'lose' ? p.deficit : null,
-    paceManual: goal === 'lose'
+    savedDeficit: goal === 'lose' ? p.deficit : null,
+    loseDeficit: null,
+    paceManual: false,
+    autoFatApplied: false
   });
 }
 
@@ -220,7 +245,7 @@ const OB_STEP_VIEWS = {
         <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 font-normal">${unit}</span></span>
         <span id="${id}Hint" class="text-xs font-normal text-slate-500 dark:text-slate-400 mono">${s.min}–${s.max}</span></label>`;
     const slider = k => CALC_SLIDERS.body.find(s => s.key === k);
-    const paceDeficit = resolveOnboardingLoseDeficit(f);
+    const paceCols = obPaceChoices(f).length > 3 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3';
     return `${obHeading('obGoalTitle', 'obGoalSub')}
     <div class="space-y-1.5">
       <div class="text-xs font-bold">${t('obGender')}</div>
@@ -247,16 +272,7 @@ const OB_STEP_VIEWS = {
     </div>
     <div id="obLosePaceWrap" class="space-y-1.5 ${f.goal === 'lose' ? '' : 'hidden'}">
       <div class="text-xs font-bold">${t('obPaceLabel')}</div>
-      <div class="grid grid-cols-3 gap-2">
-        ${OB_LOSE_PACES.map(p => `
-          <label class="panel flex flex-col items-center justify-center text-center p-2 min-h-[44px] cursor-pointer
-            focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50
-            has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50 dark:has-[:checked]:bg-emerald-950/40">
-            <input type="radio" name="obPace" value="${p.deficit}" ${paceDeficit === p.deficit ? 'checked' : ''} class="sr-only" />
-            <span class="text-xs font-bold">${t(p.label)}</span>
-            <span class="text-xs text-slate-500 dark:text-slate-400 mono">${p.tag}</span>
-          </label>`).join('')}
-      </div>
+      <div id="obPaceGrid" class="grid ${paceCols} gap-2">${obPaceGridHtml(f)}</div>
     </div>
     <div id="obGoalResult" class="panel p-3 text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
     <p id="obGoalError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300" role="alert"></p>
@@ -285,6 +301,23 @@ const OB_STEP_VIEWS = {
     </div>`
 };
 
+/** For fresh/non-customized onboarding profiles, lifts fat_pct just enough to meet fatFloorG without overflow. */
+function autoSafeOnboardingFat(candidate, base) {
+  const isFresh = !store.has(STORAGE_KEYS.calc)
+    || (!onboarding.replay && onboarding.status() !== 'done'
+      && (base.fat_pct === DEFAULT_CALC.fat_pct || onboarding.form.autoFatApplied))
+    || (!onboarding.replay && isDemoProfile(base));
+  if (!isFresh) return candidate;
+  const startPct = onboarding.form.autoFatApplied ? DEFAULT_CALC.fat_pct : base.fat_pct;
+  const probe = { ...candidate, fat_pct: startPct };
+  const r = computeMacros(probe);
+  if (!r.lowFat || r.overflow || r.target <= 0) return probe;
+  let pct = clamp(Math.ceil(((r.fatFloorG * KCAL_PER_G.f) / r.target) * 100), startPct, 35);
+  let next = { ...candidate, fat_pct: pct };
+  while (pct < 35 && computeMacros(next).lowFat) { pct++; next = { ...candidate, fat_pct: pct }; }
+  return computeMacros(next).overflow ? probe : next;
+}
+
 /** Reads the goal form; returns a calculator profile preserving existing custom macro ratios, or null if invalid. */
 function readGoalForm() {
   const f = onboarding.form, val = id => num($('#' + id)?.value, NaN);
@@ -301,7 +334,11 @@ function readGoalForm() {
   const deficit = f.goal === 'lose' ? resolveOnboardingLoseDeficit(f) : (GOAL_PRESETS.find(g => g.key === f.goal)?.deficit ?? 0);
   const goalMode = f.goal === 'keep' ? 'maintain'
     : (f.goal === 'lose' && base.goalMode === 'recomp' && deficit === base.deficit ? 'recomp' : f.goal);
-  return { ...base, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight), activity: f.activity, deficit, goalMode };
+  const candidate = {
+    ...base, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight),
+    activity: f.activity, deficit, goalMode
+  };
+  return autoSafeOnboardingFat(candidate, base);
 }
 function onboardingGoalWarnings(profile, r) {
   const warns = [];
@@ -310,17 +347,21 @@ function onboardingGoalWarnings(profile, r) {
   }
   if (r.overflow) warns.push(t('calcOverWarn'));
   else if (r.c.g > 0 && r.c.g < CARB_MIN_G) warns.push(t('calcLowCarbWarn'));
-  if (r.lowFat) warns.push(t('calcLowFatWarn', { g: r.fatFloorG }));
+  if (r.lowFat) warns.push(t('obLowFatWarn', { g: r.fatFloorG }));
   if (r.underweightCut) warns.push(t('calcUnderweightWarn', { bmi: r.bmi.toFixed(1) }));
   return warns;
 }
 function syncOnboardingPaceUI() {
   const f = onboarding.form, wrap = $('#obLosePaceWrap');
   if (wrap) wrap.classList.toggle('hidden', f.goal !== 'lose');
-  if (!f.paceManual && f.goal === 'lose') {
-    const want = resolveOnboardingLoseDeficit(f);
-    $$('input[name="obPace"]').forEach(r => { r.checked = Number(r.value) === want; });
+  if (f.goal !== 'lose') return;
+  const grid = $('#obPaceGrid');
+  if (grid && $('[data-ob-pace-saved]') && !Number.isFinite(f.savedDeficit) && !f.paceManual) {
+    grid.className = 'grid grid-cols-3 gap-2';
+    grid.innerHTML = obPaceGridHtml(f);
   }
+  const want = resolveOnboardingLoseDeficit(f);
+  $$('input[name="obPace"]').forEach(r => { r.checked = Number(r.value) === want; });
 }
 function renderGoalPreview() {
   const profile = readGoalForm(), el = $('#obGoalResult');
@@ -386,7 +427,10 @@ function onboardingSaveGoals() {
   }
   checks.forEach(c => setFieldError(c.el, errEl, ''));
   const r = computeMacros(profile);
-  if (r.overflow || r.target <= 0) { toast(t('calcOverflowBlock'), 'error'); return; }
+  if (r.overflow || r.target <= 0) { toast(t(r.overflow ? 'calcOverflowBlock' : 'calcTargetPositive'), 'error'); return; }
+  if (!onboarding.replay && onboarding.status() !== 'done' && profile.fat_pct !== DEFAULT_CALC.fat_pct) {
+    onboarding.form.autoFatApplied = true;
+  }
   db.saveCalcProfile(profile);
   db.saveGoals(goalsFromMacros(r));
   db.clearRecalcSnooze();

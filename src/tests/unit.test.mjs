@@ -3184,6 +3184,7 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
       const el = {
         tagName: tag.toUpperCase(),
         id: opts.id || '',
+        name: opts.name ?? opts.attrs?.name ?? '',
         type: opts.type || '',
         value: opts.value ?? '',
         checked: Boolean(opts.checked),
@@ -3203,7 +3204,7 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
             : (f ? (classes.add(c), true) : (classes.delete(c), false))),
           contains: c => classes.has(c)
         },
-        setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); },
+        setAttribute(k, v) { attrs.set(k, String(v)); if (k === 'id') el.id = String(v); if (k === 'name') el.name = String(v); },
         getAttribute(k) {
           if (k === 'id') return el.id || null;
           if (k.startsWith('data-')) {
@@ -3224,16 +3225,19 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     }
     const body = mkEl('body');
     const walk = (root, out = []) => { for (const c of root.children) { out.push(c); walk(c, out); } return out; };
+    const listeners = {};
     const doc = {
       body, documentElement: mkEl('html'), activeElement: null, hidden: false, title: 'NutriLens AI',
       querySelector: sel => walk(body).find(el => matchesSel(el, sel)) || null,
       querySelectorAll: sel => walk(body).filter(el => matchesSel(el, sel)),
       getElementById: id => walk(body).find(el => el.id === id) || null,
       createElement: tag => mkEl(tag),
-      addEventListener() {}, removeEventListener() {}
+      addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+      removeEventListener() {}
     };
+    const dispatch = (ev, target) => (listeners[ev] || []).forEach(fn => fn({ target, preventDefault() {} }));
     const app = loadApp({ storage, globals: { document: doc, window: { scrollY: 0, scrollTo() {}, addEventListener() {} } } });
-    return { app, doc, body, mkEl };
+    return { app, doc, body, mkEl, dispatch };
   }
 
   test('Bug 1: unified 25-250 kg weight range prevents clamping valid weights in sanitizeCalcProfile and openGoalModal', () => {
@@ -3336,7 +3340,8 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.equal(f.weight, '57.5');
     assert.equal(f.activity, 1.55);
     assert.equal(f.goal, 'lose');
-    assert.equal(f.loseDeficit, 15);
+    assert.equal(f.savedDeficit, 15);
+    assert.equal(f.paceManual, false);
 
     const obGender = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'female' });
     obGender.checked = true;
@@ -3613,6 +3618,266 @@ describe('v16 Phase 1: scientific goals & 7 goal/weight bug fixes', () => {
     assert.equal(v16Prof.targetWeight, 76);
     assert.equal(v16Prof.goalMode, 'custom');
     assert.deepEqual(v16Prof.customGoals, { cal: 2100, p: 160, c: 220, f: 64 });
+  });
+
+  test('Review Fix 1: sedentary onboarding auto-lifts fat_pct to fatFloorG with zero warnings while preserving replay custom fat_pct', () => {
+    const cases = [
+      { gender: 'female', age: 30, height: 160, weight: 50 },
+      { gender: 'female', age: 30, height: 160, weight: 55 },
+      { gender: 'female', age: 30, height: 160, weight: 60 },
+      { gender: 'female', age: 30, height: 160, weight: 65 },
+      { gender: 'male', age: 30, height: 175, weight: 75 },
+      { gender: 'male', age: 30, height: 175, weight: 80 }
+    ];
+    for (const seedMode of ['empty', 'demo']) {
+      for (const c of cases) {
+        const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+        if (seedMode === 'demo') {
+          a.get('seedDemo')({ withProfile: true });
+          a.get('onboarding').save({ status: 'setup', step: 2 });
+        }
+        const gEl = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: c.gender, checked: true });
+        const ageEl = mkEl('input', { id: 'obAge', value: String(c.age) });
+        const hEl = mkEl('input', { id: 'obHeight', value: String(c.height) });
+        const wEl = mkEl('input', { id: 'obWeight', value: String(c.weight) });
+        const actEl = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.2', checked: true });
+        const goalEl = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'lose', checked: true });
+        const resEl = mkEl('div', { id: 'obGoalResult', classes: ['text-emerald-700', 'dark:text-emerald-400'] });
+        body.append(gEl, ageEl, hEl, wEl, actEl, goalEl, resEl);
+
+        a.get('renderGoalPreview')();
+        const prof = plain(a.get('readGoalForm')());
+        const r = plain(a.get('computeMacros')(prof));
+        const warns = plain(a.get('onboardingGoalWarnings')(prof, r));
+        assert.equal(prof.deficit, 10, `${seedMode} ${c.gender} ${c.weight}kg sedentary lose defaults to 10%`);
+        assert.equal(r.lowFat, false, `${seedMode} ${c.gender} ${c.weight}kg must meet fat floor (${r.f.g} >= ${r.fatFloorG})`);
+        assert.equal(r.f.g >= r.fatFloorG, true);
+        assert.equal(r.overflow, false);
+        assert.equal(warns.length, 0, `${seedMode} ${c.gender} ${c.weight}kg must have zero warnings, got: ${warns.join('; ')}`);
+        assert.equal(resEl.classList.contains('text-emerald-700'), true);
+        assert.equal(resEl.classList.contains('text-amber-700'), false);
+      }
+    }
+
+    // Returning user replay with explicitly saved custom low fat_pct (20%) preserves fat_pct & shows Daily Goal hint
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    assert.equal(a.get('DEFAULT_CALC').fat_pct, 22, 'DEFAULT_CALC.fat_pct remains untouched');
+    assert.equal(a.get('DEMO_GOALS').cal, 2058, 'DEMO_GOALS remains untouched');
+    a.get('db').saveCalcProfile({
+      ...a.get('DEFAULT_CALC'), gender: 'female', age: 30, height: 160, weight: 60, activity: 1.2, deficit: 10, fat_pct: 20
+    });
+    a.get('onboarding').save({ status: 'done', step: 0 });
+    a.get('onboarding').replay = true;
+    a.get('prefillOnboardingForm')();
+    const gEl = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'female', checked: true });
+    const ageEl = mkEl('input', { id: 'obAge', value: '30' });
+    const hEl = mkEl('input', { id: 'obHeight', value: '160' });
+    const wEl = mkEl('input', { id: 'obWeight', value: '60' });
+    const actEl = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.2', checked: true });
+    const goalEl = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'lose', checked: true });
+    const resEl = mkEl('div', { id: 'obGoalResult' });
+    body.append(gEl, ageEl, hEl, wEl, actEl, goalEl, resEl);
+
+    const replayProf = plain(a.get('readGoalForm')());
+    assert.equal(replayProf.fat_pct, 20, 'replay must preserve user custom fat_pct');
+    a.get('renderGoalPreview')();
+    assert.equal(resEl.classList.contains('text-amber-700'), true);
+    assert.match(resEl.textContent, /每日目標/);
+  });
+
+  test('Review Fix 2: onboarding replay renders checked pace chip for non-preset deficits and unlocks auto-adjust on activity/goal change', () => {
+    for (const savedDef of [12, 5, 18, 20]) {
+      const { app: a, body, mkEl, dispatch } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+      a.get('bindEvents')();
+      const goalMode = savedDef === 5 ? 'recomp' : 'lose';
+      a.get('db').saveCalcProfile({
+        ...a.get('DEFAULT_CALC'), gender: 'male', age: 30, height: 175, weight: 75, activity: 1.55, deficit: savedDef, goalMode
+      });
+      a.get('onboarding').save({ status: 'done', step: 0 });
+      a.get('onboarding').replay = true;
+      a.get('prefillOnboardingForm')();
+
+      assert.equal(a.get('onboarding').form.savedDeficit, savedDef);
+      assert.equal(a.get('onboarding').form.paceManual, false);
+
+      // Step 2 markup always has exactly one checked obPace radio matching savedDef
+      const html = a.get('OB_STEP_VIEWS')[2]();
+      const checkedMatches = html.match(/name="obPace"[^>]*checked/g) || [];
+      assert.equal(checkedMatches.length, 1, `savedDef=${savedDef} must render exactly 1 checked obPace radio`);
+      assert.match(checkedMatches[0], new RegExp(`value="${savedDef}"`));
+      if (![10, 15, 20].includes(savedDef)) assert.match(html, /data-ob-pace-saved/);
+
+      // Mount DOM matching Step 2 and verify untouched readGoalForm keeps savedDef
+      const gEl = mkEl('input', { type: 'radio', attrs: { name: 'obGender' }, value: 'male', checked: true });
+      const ageEl = mkEl('input', { id: 'obAge', value: '30' });
+      const hEl = mkEl('input', { id: 'obHeight', value: '175' });
+      const wEl = mkEl('input', { id: 'obWeight', value: '75' });
+      const act155 = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.55', checked: true });
+      const act120 = mkEl('input', { type: 'radio', attrs: { name: 'obActivity' }, value: '1.2', checked: false });
+      const goalLose = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'lose', checked: true });
+      const goalKeep = mkEl('input', { type: 'radio', attrs: { name: 'obGoal' }, value: 'keep', checked: false });
+      const paceGrid = mkEl('div', { id: 'obPaceGrid' });
+      const p10 = mkEl('input', { type: 'radio', attrs: { name: 'obPace' }, value: '10', checked: savedDef === 10 });
+      const p15 = mkEl('input', { type: 'radio', attrs: { name: 'obPace' }, value: '15', checked: savedDef === 15 });
+      const p20 = mkEl('input', { type: 'radio', attrs: { name: 'obPace' }, value: '20', checked: savedDef === 20 });
+      if (![10, 15, 20].includes(savedDef)) {
+        const savedChip = mkEl('label', { attrs: { 'data-ob-pace-saved': '' } });
+        savedChip.append(mkEl('input', { type: 'radio', attrs: { name: 'obPace' }, value: String(savedDef), checked: true }));
+        paceGrid.append(savedChip);
+      }
+      paceGrid.append(p10, p15, p20);
+      const wrap = mkEl('div', { id: 'obLosePaceWrap' });
+      wrap.append(paceGrid);
+      const resEl = mkEl('div', { id: 'obGoalResult' });
+      body.append(gEl, ageEl, hEl, wEl, act155, act120, goalLose, goalKeep, wrap, resEl);
+
+      assert.equal(a.get('readGoalForm')().deficit, savedDef);
+      if (savedDef === 5) assert.equal(a.get('readGoalForm')().goalMode, 'recomp');
+
+      // Switching obActivity to Sedentary (1.2) via real change event unlocks savedDeficit & auto-switches to Gentle 10%
+      act155.checked = false; act120.checked = true;
+      dispatch('change', act120);
+      assert.equal(a.get('onboarding').form.savedDeficit, null);
+      assert.equal(a.get('onboarding').form.paceManual, false);
+      assert.equal(a.get('readGoalForm')().deficit, 10);
+      assert.equal(p10.checked, true, `savedDef=${savedDef}: switching to sedentary must check 10%`);
+
+      // Manual pick of 20% locks until obGoal toggles keep -> lose, which resets back to smart default (10% sedentary)
+      p10.checked = false; p20.checked = true;
+      dispatch('change', p20);
+      assert.equal(a.get('onboarding').form.paceManual, true);
+      assert.equal(a.get('readGoalForm')().deficit, 20);
+      goalLose.checked = false; goalKeep.checked = true;
+      dispatch('change', goalKeep);
+      goalKeep.checked = false; goalLose.checked = true;
+      dispatch('change', goalLose);
+      assert.equal(a.get('onboarding').form.paceManual, false);
+      assert.equal(a.get('readGoalForm')().deficit, 10);
+      assert.equal(p10.checked, true);
+    }
+  });
+
+  test('Review Fix 3: BMI thresholds use 1-decimal rounded BMI consistently (no BMI 27.5 > 27.5 or BMI 18.5 < 18.5 contradictions)', () => {
+    const a = loadApp();
+    const cm = a.get('computeMacros');
+
+    // 79.55 kg / 170 cm -> rawBmi 27.526, rounded 27.5 -> NOT > 27.5 -> proteinBasis 'bw'
+    const at275 = plain(cm({ gender: 'male', weight: 79.55, height: 170, age: 30, activity: 1.55, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
+    assert.equal(at275.bmi, 27.5);
+    assert.equal(at275.proteinBasis, 'bw');
+    assert.equal(at275.proteinRefWeight, 79.6);
+
+    // 79.7 kg / 170 cm -> rawBmi 27.578, rounded 27.6 -> > 27.5 -> proteinBasis 'adj'
+    const at276 = plain(cm({ gender: 'male', weight: 79.7, height: 170, age: 30, activity: 1.55, deficit: 15, protein_g_kg: 1.8, fat_pct: 25 }));
+    assert.equal(at276.bmi, 27.6);
+    assert.equal(at276.proteinBasis, 'adj');
+
+    // 53.4 kg / 170 cm -> rawBmi 18.478, rounded 18.5 -> NOT < 18.5 -> underweightCut false (formula & custom)
+    const at185 = plain(cm({ gender: 'female', weight: 53.4, height: 170, age: 25, activity: 1.375, deficit: 15, protein_g_kg: 1.6, fat_pct: 25 }));
+    assert.equal(at185.bmi, 18.5);
+    assert.equal(at185.underweightCut, false);
+    const at185Custom = plain(cm({
+      gender: 'female', weight: 53.4, height: 170, age: 25, activity: 1.375, deficit: 15, protein_g_kg: 1.6, fat_pct: 25,
+      goalMode: 'custom', customGoals: { cal: 1400, p: 100, c: 150, f: 45 }
+    }));
+    assert.equal(at185Custom.bmi, 18.5);
+    assert.equal(at185Custom.underweightCut, false);
+
+    // 53.3 kg / 170 cm -> rawBmi 18.443, rounded 18.4 -> < 18.5 -> underweightCut true (formula & custom)
+    const at184 = plain(cm({ gender: 'female', weight: 53.3, height: 170, age: 25, activity: 1.375, deficit: 15, protein_g_kg: 1.6, fat_pct: 25 }));
+    assert.equal(at184.bmi, 18.4);
+    assert.equal(at184.underweightCut, true);
+    const at184Custom = plain(cm({
+      gender: 'female', weight: 53.3, height: 170, age: 25, activity: 1.375, deficit: 15, protein_g_kg: 1.6, fat_pct: 25,
+      goalMode: 'custom', customGoals: { cal: 1400, p: 100, c: 150, f: 45 }
+    }));
+    assert.equal(at184Custom.bmi, 18.4);
+    assert.equal(at184Custom.underweightCut, true);
+  });
+
+  test('Review Fix 4: sanitizeCustomGoals upper-bound clamping & zero-calorie custom goal avoids misleading overflow copy', () => {
+    const { app: a } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderAll = () => {}; modal.close = () => {}; renderCalc = () => {};');
+    a.run('toast = (msg, type = "success") => { globalThis.__r4Toasts.push({ msg, type }); }; globalThis.__r4Toasts = [];');
+
+    const clamped = plain(a.get('sanitizeCustomGoals')({ cal: 999999, p: 9999, c: 9999, f: 9999 }));
+    assert.deepEqual(clamped, { cal: 10000, p: 1500, c: 1500, f: 1500 });
+
+    // Custom cal=0, p=0, c=0, f=0: overflow is false (no misleading "protein + fat exceeds target" copy), applyGoals blocks with calcTargetPositive
+    a.get('db').resetGoals({ cal: 2000, p: 140, c: 210, f: 60 }, '2026-12-01');
+    a.get('state').calcDraft = {
+      ...a.get('DEFAULT_CALC'), goalMode: 'custom', customGoals: { cal: 0, p: 0, c: 0, f: 0 }
+    };
+    const r0 = plain(a.get('computeMacros')(a.get('state').calcDraft));
+    assert.equal(r0.target, 0);
+    assert.equal(r0.overflow, false);
+    assert.equal(a.get('applyGoals')(), false);
+    assert.equal(a.get('db').goals().cal, 2000);
+    assert.equal(plain(a.get('globalThis.__r4Toasts')).at(-1)?.msg, a.get('t')('calcTargetPositive'));
+  });
+
+  test('Review Fix 5: canonical calcDraftSnapshot prevents false-positive dirtyGuard on lose->custom->lose and Reset at defaults', () => {
+    const { app: a } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderCalc = () => {}; modal.open = () => {}; toast = () => {};');
+
+    // Start from saved lose profile (deficit 15, activity 1.55, customGoals null)
+    a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC'), deficit: 15, goalMode: 'lose', customGoals: null });
+    a.get('openGoalModal')();
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false);
+
+    // Switching lose -> custom -> lose leaves customGoals populated on draft, yet snapshot must remain clean
+    a.get('applyCalcMode')('custom');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
+    a.get('applyCalcMode')('lose');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'lose -> custom -> lose must not leave false-positive dirty flag');
+
+    // Opening at DEFAULT_CALC and clicking Reset must remain clean despite key order
+    a.get('db').saveCalcProfile({ ...a.get('DEFAULT_CALC') });
+    a.get('openGoalModal')();
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false);
+    a.get('resetCalc')();
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'Reset when already at DEFAULT_CALC must not mark modal dirty');
+
+    // Gender toggle and toggle back stays clean via calcDraftSnapshot
+    a.get('ACTIONS')['calc-gender']({ dataset: { gender: 'female' } });
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
+    a.get('ACTIONS')['calc-gender']({ dataset: { gender: 'male' } });
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false);
+  });
+
+  test('Review Fix 6: weightChangeDetail tightens nearWeek to 4..10 days while preserving 7..14 window numeric delta', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderWeightChart = () => {};');
+    const detail = a.get('weightChangeDetail'), wc = a.get('weightChange');
+
+    // 10-day gap: nearWeek true
+    const gap10 = [{ date: '2026-10-01', weight: 73.0 }, { date: '2026-10-11', weight: 72.2 }];
+    assert.equal(wc(gap10, 7), -0.8);
+    assert.deepEqual(plain(detail(gap10, 7, 14)), { delta: -0.8, days: 10, baseDate: '2026-10-01', nearWeek: true });
+
+    // 11-day gap: window numeric delta preserved, nearWeek false
+    const gap11 = [{ date: '2026-10-01', weight: 73.0 }, { date: '2026-10-12', weight: 72.1 }];
+    assert.equal(wc(gap11, 7), -0.9);
+    assert.deepEqual(plain(detail(gap11, 7, 14)), { delta: -0.9, days: 11, baseDate: '2026-10-01', nearWeek: false });
+
+    // 14-day gap: window numeric delta preserved, nearWeek false, UI shows "體重變化" above "較 14 天前"
+    const gap14 = [{ date: '2026-10-01', weight: 74.0 }, { date: '2026-10-15', weight: 72.5 }];
+    assert.equal(wc(gap14, 7), -1.5);
+    assert.deepEqual(plain(detail(gap14, 7, 14)), { delta: -1.5, days: 14, baseDate: '2026-10-01', nearWeek: false });
+
+    const weightStats = mkEl('div', { id: 'weightStats' });
+    body.append(
+      mkEl('input', { id: 'selectedDate', value: '2026-10-15' }),
+      mkEl('span', { id: 'weightDateLabel' }),
+      mkEl('button', { id: 'weightDeleteBtn' }),
+      mkEl('input', { id: 'dailyWeightInput' }),
+      weightStats
+    );
+    a.get('db').saveWeights(gap14);
+    a.get('renderWeight')();
+    assert.match(weightStats.innerHTML, /體重變化/);
+    assert.match(weightStats.innerHTML, /較 14 天前（10\/01）/);
+    assert.doesNotMatch(weightStats.innerHTML, /和一週前比/);
   });
 });
 

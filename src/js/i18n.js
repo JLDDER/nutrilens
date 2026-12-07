@@ -645,7 +645,10 @@ const I18N = {
     calcExplainCustom: '自訂數值模式（目標 {cal} kcal）：',
     calcExplainCustomP: '蛋白質：{p} g × 4 = {pkcal} kcal',
     calcExplainCustomC: '碳水：{c} g × 4 = {ckcal} kcal',
-    calcExplainCustomF: '脂肪：{f} g × 9 = {fkcal} kcal'
+    calcExplainCustomF: '脂肪：{f} g × 9 = {fkcal} kcal',
+    obPaceSaved: '目前設定',
+    obLowFatWarn: '脂肪偏低（低於荷爾蒙健康建議下限約 {g} g/日），之後可在「每日目標」調高脂肪比例。',
+    calcTargetPositive: '每日目標熱量須大於 0 kcal'
   },
   en: {
     appTitle: 'NutriLens AI Meal Tracker',
@@ -1283,7 +1286,10 @@ const I18N = {
     calcExplainCustom: 'Custom mode (target {cal} kcal):',
     calcExplainCustomP: 'Protein: {p} g × 4 = {pkcal} kcal',
     calcExplainCustomC: 'Carbs: {c} g × 4 = {ckcal} kcal',
-    calcExplainCustomF: 'Fat: {f} g × 9 = {fkcal} kcal'
+    calcExplainCustomF: 'Fat: {f} g × 9 = {fkcal} kcal',
+    obPaceSaved: 'Current',
+    obLowFatWarn: 'Fat is below the suggested minimum ({g} g/day for hormonal health). You can raise your fat ratio later in Daily goal.',
+    calcTargetPositive: 'Daily calorie target must be greater than 0 kcal'
   }
 };
 

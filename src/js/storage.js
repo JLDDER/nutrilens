@@ -499,11 +499,16 @@ function sanitizeOptionalBound(raw, bounds) {
 }
 function sanitizeCustomGoals(cg) {
   if (!cg || typeof cg !== 'object' || Array.isArray(cg)) return null;
-  const p = Math.round(num(cg.p, NaN)), c = Math.round(num(cg.c, NaN)), f = Math.round(num(cg.f, NaN));
-  if (![p, c, f].every(v => Number.isFinite(v) && v >= 0)) return null;
-  const rawCal = Math.round(num(cg.cal, NaN));
+  const rawP = num(cg.p, NaN), rawC = num(cg.c, NaN), rawF = num(cg.f, NaN);
+  if (![rawP, rawC, rawF].every(v => Number.isFinite(v) && v >= 0)) return null;
+  const p = Math.round(clamp(rawP, 0, CUSTOM_GOAL_MAX.macro));
+  const c = Math.round(clamp(rawC, 0, CUSTOM_GOAL_MAX.macro));
+  const f = Math.round(clamp(rawF, 0, CUSTOM_GOAL_MAX.macro));
+  const rawCal = num(cg.cal, NaN);
   const derived = Math.round(kcalFromMacros(p, c, f));
-  const cal = Number.isFinite(rawCal) && rawCal > 0 ? rawCal : derived;
+  const cal = Number.isFinite(rawCal) && rawCal > 0
+    ? Math.round(clamp(rawCal, 1, CUSTOM_GOAL_MAX.cal))
+    : Math.round(clamp(derived, 0, CUSTOM_GOAL_MAX.cal));
   return cal > 0 ? { cal, p, c, f } : null;
 }
 function deriveGoalMode(out) {

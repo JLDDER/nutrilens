@@ -27,21 +27,21 @@ function validBodyFatPct(v) {
 
 /** Resolves BMR formula (Katch-McArdle when body fat % is known, else Mifflin-St Jeor) and protein reference weight. */
 function computeBodyBasis(s) {
-  const rawBmi = computeBmi(s.weight, s.height), bmi = round1(rawBmi);
+  const bmi = round1(computeBmi(s.weight, s.height));
   const bf = validBodyFatPct(s.bodyFatPct);
   if (bf !== null) {
     const rawLbm = s.weight * (1 - bf / 100);
     const bmr = 370 + 21.6 * rawLbm;
     const proteinRefWeight = round1(Math.min(s.weight, rawLbm / LBM_REF_DIVISOR));
-    return { rawBmi, bmi, lbm: round1(rawLbm), bmr, bmrMethod: 'katch', proteinRefWeight, proteinBasis: 'lbm' };
+    return { bmi, lbm: round1(rawLbm), bmr, bmrMethod: 'katch', proteinRefWeight, proteinBasis: 'lbm' };
   }
   const bmr = 10 * s.weight + 6.25 * s.height - 5 * s.age + (s.gender === 'female' ? -161 : 5);
-  if (rawBmi > BMI_ADJ_THRESHOLD) {
+  if (bmi > BMI_ADJ_THRESHOLD) {
     const ibw = BMI_IBW_REF * ((s.height / 100) ** 2);
     const adjWeight = ibw + 0.25 * (s.weight - ibw);
-    return { rawBmi, bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(Math.min(s.weight, adjWeight)), proteinBasis: 'adj' };
+    return { bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(Math.min(s.weight, adjWeight)), proteinBasis: 'adj' };
   }
-  return { rawBmi, bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(s.weight), proteinBasis: 'bw' };
+  return { bmi, lbm: null, bmr, bmrMethod: 'mifflin', proteinRefWeight: round1(s.weight), proteinBasis: 'bw' };
 }
 
 /**
@@ -65,8 +65,8 @@ function computeMacros(s) {
     return {
       bmr, tdee, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
       proteinRefWeight: basis.proteinRefWeight, proteinBasis: basis.proteinBasis,
-      fatFloorG, lowFat: fG < fatFloorG, overflow: target <= 0 || pKcal + fKcal > target,
-      underweightCut: basis.rawBmi > 0 && basis.rawBmi < BMI_UNDERWEIGHT && target < tdee,
+      fatFloorG, lowFat: fG < fatFloorG, overflow: pKcal + fKcal > target,
+      underweightCut: basis.bmi > 0 && basis.bmi < BMI_UNDERWEIGHT && target < tdee,
       p: { g: pG, kcal: pKcal, share: pShare },
       f: { g: fG, kcal: fKcal, share: fShare },
       c: { g: cG, kcal: cKcal, share: Math.max(0, 100 - pShare - fShare) }
@@ -82,7 +82,7 @@ function computeMacros(s) {
     bmr, tdee, target, bmi: basis.bmi, lbm: basis.lbm, bmrMethod: basis.bmrMethod,
     proteinRefWeight: basis.proteinRefWeight, proteinBasis: basis.proteinBasis,
     fatFloorG, lowFat: fG < fatFloorG, overflow: pKcal + fKcal > target,
-    underweightCut: basis.rawBmi > 0 && basis.rawBmi < BMI_UNDERWEIGHT && s.deficit > 0,
+    underweightCut: basis.bmi > 0 && basis.bmi < BMI_UNDERWEIGHT && s.deficit > 0,
     p: { g: pG, kcal: pKcal, share: pShare },
     f: { g: fG, kcal: fKcal, share: fShare },
     c: { g: Math.round(cKcal / KCAL_PER_G.c), kcal: cKcal, share: Math.max(0, 100 - pShare - fShare) }
@@ -177,7 +177,7 @@ function weightChangeDetail(list, days = 7, maxAgeDays = 14) {
     delta: round1(latest.weight - pick.w.weight),
     days: pick.age,
     baseDate: pick.w.date,
-    nearWeek: pick.age >= minNear && pick.age <= maxNear
+    nearWeek: Math.abs(pick.age - days) <= 3
   };
 }
 

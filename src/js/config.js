@@ -216,6 +216,7 @@ const CALC_OPT_BOUNDS = {
   bodyFatPct: { min: 5, max: 60, step: 0.5 },
   targetWeight: { min: CONFIG.weight.min, max: CONFIG.weight.max, step: 0.5 }
 };
+const CUSTOM_GOAL_MAX = { cal: 10000, macro: 1500 };
 const CALC_GOAL_MODES = [
   { id: 'lose', label: 'calcModeLose' },
   { id: 'maintain', label: 'calcModeMaintain' },
