@@ -528,7 +528,9 @@ function itemSourceText(src) {
   if (src.sauceOilG > 0) parts.push(t('srcSauceOil', { g: src.sauceOilG }));
   if (src.soupOilG > 0) parts.push(t('srcSoupOil', { g: src.soupOilG }));
   if (src.conventionRangeOnly) parts.push(t('srcConventionRange', { name: t(src.conventionRangeOnly) }));
-  if (src.uncertain) parts.push(t('srcUncertain'));
+  if (src.weightDisagreed) parts.push(t('srcWeightDisagreed'));
+  if (src.labelKcalMismatch) parts.push(t('srcLabelKcalMismatch', src.labelKcalMismatch));
+  if (src.uncertain && !src.weightDisagreed && !src.labelKcalMismatch) parts.push(t('srcUncertain'));
   if (src.portionText) parts.push(src.portionText);
   if (src.estimates?.length > 1) parts.push(t('srcWeights', { list: src.estimates.join(' / ') }));
   return parts.join(' · ');

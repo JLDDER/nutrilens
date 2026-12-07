@@ -633,6 +633,7 @@ const PRECISE_TASK = {
     responseChars: r.responseChars, packageKcal: r.packageKcal,
     items: r.rawItems.map(i => ({ n: i.name, key: i.foodKey, m: i.method, t: i.foodType, u: i.portionText,
       w: [i.weightLow, i.weight, i.weightHigh], p100: i.proteinPer100g, c100: i.carbsPer100g, f100: i.fatPer100g, lbl: i.fromLabel, pub: i.published,
+      ...(i.labelKcal ? { lk: i.labelKcal } : {}),
       fs: i.fatSource, n2: i.count, sh: i.oilSheen, so: i.separatedOil, sp: i.soupOil, bd: i.bowlDiameterCm, pk: i.storePackaging, ds: i.diningSetting }))
   })
 };

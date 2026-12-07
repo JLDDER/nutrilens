@@ -483,33 +483,60 @@ function cookOil(method, foodType, name = '') {
 /** Absolute nutrients for one item at `served` grams. Both 八訂 tables give the oil per 100 g of the food AS SERVED
  *  (oil included), so oil = served × v ÷ 100 and the food itself is the rest; `extraFat` = other added fat in grams
  *  (toppings poured on, floating soup oil) that is also part of the served weight; `extraCarbsPer100` = fried coating
- *  starch per 100 g served when a plain base FOOD_TABLE row is coated and deep-fried. Pure. */
-function nutrientsAt(per100, oilPer100, served, extraFat = 0, extraCarbsPer100 = 0) {
-  const oil = served * oilPer100 / 100;
-  const coatC = served * extraCarbsPer100 / 100;
-  const food = Math.max(0, served - oil - coatC - extraFat);
-  const p = per100.p * food / 100, c = per100.c * food / 100 + coatC, f = per100.f * food / 100 + oil + extraFat;
-  return { p, c, f, cal: kcalFromMacros(p, c, f) };
+ *  starch per 100 g served when a plain base FOOD_TABLE row is coated and deep-fried. Enforces physical mass-balance
+ *  caps on non-base added mass (<= 85 % of served) and total fat (<= 95 % of served when added fat is present). Pure. */
+function nutrientsAt(per100, oilPer100, served, extraFat = 0, extraCarbsPer100 = 0, labelKcalPerG = 0) {
+  let oil = served * oilPer100 / 100;
+  let coatC = served * extraCarbsPer100 / 100;
+  let ex = Math.max(0, extraFat);
+  const added = oil + coatC + ex;
+  if (served > 0 && added > served * 0.85) {
+    const k = (served * 0.85) / added;
+    oil *= k; coatC *= k; ex *= k;
+  }
+  const food = Math.max(0, served - oil - coatC - ex);
+  const p = per100.p * food / 100, c = per100.c * food / 100 + coatC;
+  let f = per100.f * food / 100 + oil + ex;
+  if (served > 0 && added > 0 && f > served * 0.95) f = served * 0.95;
+  const cal = labelKcalPerG > 0 ? Math.round(labelKcalPerG * served) : kcalFromMacros(p, c, f);
+  return { p, c, f, cal };
 }
 
 const median = list => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const coarseOf = m => (m.startsWith('deepfry') ? 'deepfry' : m);
 /** Fat per 100 g of FOOD_TABLE rows without added oil in one food group: [min, max] (spec 3.7).
- *  Lean meats use `meat_lean` bounds instead of being masked by fatty cuts (牛五花 44.2 g), so #29 catches double-counted oil. */
-const GROUP_OF_TYPE = { veg: ['veg'], meat: ['meat_lean', 'meat_fat', 'seafood'], meat_lean: ['meat_lean'], starch: ['starch'] };
-const FATTY_MEAT_RE = /五花|三層|培根|豬腳|蹄膀|控肉|焢肉|爌肉|牛腩|梅花|帶皮|鮭|鯖|秋刀|魚肚|鴨|鵝|香腸|熱狗|絞肉|肉燥|肋|雪花|松阪|牛排|沙朗|魚/;
+ *  Lean meats & lean fish use `meat_lean` bounds instead of being masked by fatty cuts, so #29 catches double-counted oil. */
+const GROUP_OF_TYPE = {
+  veg: ['veg'], meat: ['meat_lean', 'meat_fat', 'seafood'], meat_lean: ['meat_lean'],
+  starch: ['starch'], soy: ['soy'], egg: ['egg']
+};
+const FATTY_MEAT_RE = /五花|三層|培根|豬腳|蹄膀|控肉|焢肉|爌肉|牛腩|梅花|帶皮|鮭|鯖|秋刀|魚肚|虱目魚|鰻|鮪魚腹|土魠|鱈魚肚|鴨|鵝|香腸|熱狗|絞肉|肉燥|肋|雪花|松阪|牛排|沙朗/;
 /** Filled starch foods carry fat from the filling without any cooking oil (水餃 10.1, 肉包 9.2, 小籠包 15.5 g/100 g): their bounds
  *  come from those measured products, not from plain rice and noodles (2.3 g), or a pan-fried 生煎包 would lose its oil
  *  (v14 review). */
 const FILLED_STARCH_RE = /餃|(?<!麵)包|餛飩|燒賣|抄手/;   // 麵包 is bakery, not a filled dumpling
+const SOY_NAME_RE = /豆腐|豆干|豆皮|豆包|豆漿|毛豆|麵腸|素肉|豆花/;
+const EGG_NAME_RE = /蛋/;
+const NON_EGG_ITEM_RE = /蛋餅|蛋糕|蛋塔|蛋撻|蛋捲|蛋黃酥|蛋包飯|蛋炒飯|蛋白|蛋花|湯|羹|麵|飯|吐司|三明治|漢堡/;
+/** Resolves the FOOD_TABLE group key for no-oil fat bounds (maps soy/egg items under 'other'/'mixed' to real bounds). Pure. */
+function boundKeyFor(foodType, name = '') {
+  if (foodType === 'meat' && name && !FATTY_MEAT_RE.test(name)) return 'meat_lean';
+  if (foodType === 'starch' && FILLED_STARCH_RE.test(name)) return 'starch_filled';
+  if (foodType === 'soy' || (foodType === 'other' && SOY_NAME_RE.test(name) && !/湯|羹/.test(name))) return 'soy';
+  if (foodType === 'egg' || (foodType === 'other' && EGG_NAME_RE.test(name) && !NON_EGG_ITEM_RE.test(name))) return 'egg';
+  if (foodType === 'mixed' && name) {
+    if (SOY_NAME_RE.test(name) && !/湯|羹|飯|麵/.test(name)) return 'soy';
+    if (EGG_NAME_RE.test(name) && !NON_EGG_ITEM_RE.test(name)) return 'egg';
+  }
+  return foodType;
+}
 const groupFatBounds = (() => {
   const cache = new Map();
   const rowsFor = key => (key === 'starch_filled'
     ? FOOD_TABLE.filter(r => r.group === 'starch' && FILLED_STARCH_RE.test(r.key) && r.rowMethod === 'none' && r.prefried === false)
     : FOOD_TABLE.filter(r => !r.asCooked && GROUP_OF_TYPE[key].includes(r.group)));
   return (foodType, name = '') => {
-    const key = foodType === 'meat' && name && !FATTY_MEAT_RE.test(name) ? 'meat_lean'
-      : foodType === 'starch' && FILLED_STARCH_RE.test(name) ? 'starch_filled' : foodType;
+    const key = boundKeyFor(foodType, name);
     if (key !== 'starch_filled' && !GROUP_OF_TYPE[key]) return null;
     if (!cache.has(key)) {
       const fats = rowsFor(key).map(r => r.f);
@@ -518,22 +545,26 @@ const groupFatBounds = (() => {
     return cache.get(key);
   };
 })();
-/** Names the plausibility check leaves alone (naturally fatty or layered foods, spec 3.7). */
-const PLAUSIBLE_EXEMPT = /堅果|花生|酪梨|椰|毛豆|黃豆|酥|蔥抓餅|可頌|丹麥|司康|起酥|千層/;
+/** Names the plausibility check leaves alone (naturally fatty or layered pastry foods, spec 3.7). */
+const PLAUSIBLE_EXEMPT = /堅果|花生|酪梨|椰|毛豆|黃豆|鳳梨酥|太陽餅|奶酥|蛋黃酥|綠豆椪|起酥|酥皮|千層|可頌|丹麥|司康|蔥抓餅/;
+const MAX_ITEM_WEIGHT = 3000;
 
 
 /**
- * Stage 1 of combinePrecise: resolves final edible weight, plausible [low, high] bounds and estimates list.
+ * Stage 1 of combinePrecise: resolves final edible weight, plausible [low, high] bounds, disagreement/cap flags and estimates.
  * A visible nutrition label's net weight is locked; otherwise takes a mainWeight-weighted average when mainWeight > 1
  * (e.g. 2:1 for paid Neon + Hydrogen) or the median of valid weight estimates (with countable whole eggs anchored by
- * piece count). Pure.
+ * piece count unless explicit grams are stated). Caps single items at MAX_ITEM_WEIGHT (3000 g). Pure.
  */
-function resolveItemWeight(raw, { index = 0, name = String(raw.name || '').slice(0, 80), weightSets = [],
+function resolveItemWeight(raw, { index = 0, name = String(raw.name || '').slice(0, 80), seg = null, weightSets = [],
   maxRatio = CONFIG.precise.maxWeightRatio, mainWeight = 1 } = {}) {
   const fromLabel = raw.fromLabel === true;
-  const main = Math.max(1, num(raw.weight, 100));
-  const others = fromLabel ? [] : weightSets.map(ws => num(ws?.[index], NaN))
-    .filter(w => Number.isFinite(w) && w >= main / maxRatio && w <= main * maxRatio);
+  const rawMain = Math.max(1, num(raw.weight, 100));
+  let weightCapped = rawMain > MAX_ITEM_WEIGHT;
+  const main = Math.min(MAX_ITEM_WEIGHT, rawMain);
+  const allPeerWeights = fromLabel ? [] : weightSets.map(ws => num(ws?.[index], NaN)).filter(w => Number.isFinite(w) && w > 0);
+  const weightDisagreed = !fromLabel && allPeerWeights.some(w => Math.max(w / main, main / w) >= 2.0);
+  const others = allPeerWeights.filter(w => w >= main / maxRatio && w <= main * maxRatio);
   const mw = Math.max(1, Math.round(num(mainWeight, 1)));
   let weight = Math.round(fromLabel ? main
     : mw > 1 && others.length > 0 ? (main * mw + others.reduce((a, b) => a + b, 0)) / (mw + others.length)
@@ -544,11 +575,15 @@ function resolveItemWeight(raw, { index = 0, name = String(raw.name || '').slice
   let low = fromLabel ? weight : Math.min(band(num(raw.weightLow, main) * scale), main, ...others);
   let high = fromLabel ? weight : Math.max(band(num(raw.weightHigh, main) * scale), main, ...others);
   const count = num(raw.count, 0);
-  if (!fromLabel && count > 0 && COUNT_EGG.test(name) && !NOT_COUNT_EGG.test(name)) {
+  const skipCountEgg = !!(seg?.grams > 0) || GRAMS_RE.test(name) || !!(seg && NOT_COUNT_EGG.test(seg.text));
+  if (!fromLabel && count > 0 && COUNT_EGG.test(name) && !NOT_COUNT_EGG.test(name) && !skipCountEgg) {
     weight = Math.round(count * 55); low = count * 50; high = count * 60;
   }
+  if (weight > MAX_ITEM_WEIGHT) { weight = MAX_ITEM_WEIGHT; weightCapped = true; }
+  low = Math.min(weight, Math.min(MAX_ITEM_WEIGHT, low));
+  high = Math.max(weight, Math.min(MAX_ITEM_WEIGHT, high));
   const estimates = fromLabel ? [Math.round(main)] : [main, ...others].map(Math.round);
-  return { fromLabel, main, others, weight, low, high, count, estimates };
+  return { fromLabel, main, others, weight, low, high, count, estimates, weightDisagreed, weightCapped };
 }
 
 /** Merges photo cooking-method votes with note cooking words and dish rules (spec 3.1-2, 3.3.2, 3.3.5). Pure. */
@@ -598,6 +633,25 @@ function reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, v
   return { food: initialFood, rowOil: { pair: plainPair, share: 1, full, keep: true }, addOil: false };
 }
 
+/** Resolves initial FOOD_TABLE / dish-rule / sauce-proxy match with liquid-whey and skinless meat_fat guards. Pure. */
+function matchInitialFood(raw, { name, label, skinless, seg, weightInfo }) {
+  const rule = label ? null : dishRuleFor(name);
+  let initialFood = label ? null : findFoodFor(raw.foodKey, name);
+  const effWeight = Math.max(num(raw.weight, 0), num(weightInfo?.weight, 0));
+  if (!findFood(raw.foodKey) && initialFood?.key === '乳清蛋白粉（原味）' && effWeight >= 150 && !/粉/.test(name)) {
+    initialFood = null;
+  }
+  if (skinless && initialFood?.group === 'meat_fat' && !/去皮/.test(initialFood.key)) {
+    initialFood = initialFood.key.includes('帶皮') ? findFood(initialFood.key.replace('帶皮', '去皮')) : null;
+  }
+  const skipRule = rule?.row === '炸豆皮' && initialFood?.key === '豆腐皮';
+  const ruleApplies = !!(rule && !seg?.notFried && !skipRule);
+  const proxy = !label && !initialFood ? SAUCE_PROXY.find(r => r.re.test(name)) : null;
+  if (proxy) initialFood = findFood(proxy.row);
+  if (ruleApplies && rule.row) initialFood = findFood(rule.row) || initialFood;
+  return { rule, ruleApplies, initialFood };
+}
+
 /**
  * Stage 2 of combinePrecise: resolves FOOD_TABLE / dish-rule match, voted cooking method,
  * base per-100 g composition and cut-fat range. Pure.
@@ -605,32 +659,25 @@ function reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, v
 function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').slice(0, 80), context = 'unknown',
   seg = null, parsedNote = parseNote(''), methodSets = [], mainWeight = 1, weightInfo = null } = {}) {
   const label = raw.fromLabel === true || raw.published === true;
-  const rule = label ? null : dishRuleFor(name);
-  let initialFood = label ? null : findFoodFor(raw.foodKey, name);
-  const effWeight = Math.max(num(raw.weight, 0), num(weightInfo?.weight, 0));
-  if (!findFood(raw.foodKey) && initialFood?.key === '乳清蛋白粉（原味）' && effWeight >= 150 && !/粉/.test(String(raw.name || ''))) {
-    initialFood = null;
-  }
-  const skipRule = rule?.row === '炸豆皮' && initialFood?.key === '豆腐皮';
-  const ruleApplies = !!(rule && !seg?.notFried && !skipRule);
-  const proxy = !label && !initialFood ? SAUCE_PROXY.find(r => r.re.test(name)) : null;
-  if (proxy) initialFood = findFood(proxy.row);
-  if (ruleApplies && rule.row) initialFood = findFood(rule.row) || initialFood;
+  const skinless = !!(seg?.skinless || parsedNote.skinlessAll || /去皮/.test(name));
+  const { rule, ruleApplies, initialFood } = matchInitialFood(raw, { name, label, skinless, seg, weightInfo });
   const noOil = !!(seg?.noOil || parsedNote.noOilAll);
   const { votes, method, methodFromNote, forcedSub } = resolveMethodVotes(raw, {
     index, name, context, seg, rule, ruleApplies, methodSets, mainWeight
   });
   const { food, rowOil, addOil } = reconcileFoodRow(initialFood, { label, noOil, method, methodFromNote, votes });
   const clampedModel = clampMacrosPer100({ p: raw.proteinPer100g, c: raw.carbsPer100g, f: raw.fatPer100g });
-  const modelPer100 = { p: clampedModel.p, c: clampedModel.c, f: clampedModel.f };
-  let per100 = food ? { p: food.p, c: food.c, f: food.f } : modelPer100;
-  let fatPer100Range = [per100.f, per100.f];
-  let cut = '';
-  const uncertain = !food && !label && clampedModel.clamped;
-  const cutRule = !food && !label ? cutRuleFor(name, raw.foodType) : null;
-  if (cutRule) { cut = cutRule.cut; per100 = { ...per100, f: cutRule.fat[1] }; fatPer100Range = [cutRule.fat[0], cutRule.fat[2]]; }
-  // Use resolved per100.f and canonical key (from FOOD_TABLE / cutRule) so subMethod classifies tofu/lean/fatty accurately.
-  const info = { name: food ? `${name} ${food.key}` : name, foodType: raw.foodType, fatPer100: per100.f };
+  let per100 = food ? { p: food.p, c: food.c, f: food.f } : { p: clampedModel.p, c: clampedModel.c, f: clampedModel.f };
+  let fatPer100Range = [per100.f, per100.f], cut = '', uncertain = !food && clampedModel.clamped;
+  const cutRule = !food && !label ? cutRuleFor(name, raw.foodType, { skinless }) : null;
+  if (cutRule) {
+    cut = cutRule.cut;
+    const cutClamped = clampMacrosPer100({ ...per100, f: cutRule.fat[1] });
+    per100 = { p: cutClamped.p, c: cutClamped.c, f: cutClamped.f };
+    if (cutClamped.clamped) uncertain = true;
+    fatPer100Range = [Math.min(cutRule.fat[0], per100.f), Math.max(cutRule.fat[2], per100.f)];
+  }
+  const info = { name: food ? `${name} ${food.key}` : name, foodType: raw.foodType, fatPer100: per100.f, skinless };
   return { label, rule, ruleApplies, food, votes, method, methodFromNote, forcedSub, noOil, rowOil, addOil,
     per100, fatPer100Range, cut, uncertain, info };
 }
@@ -663,7 +710,7 @@ function isDrizzleCandidate({ conventions, label, method, raw, name, food, seg, 
   return !names.some((n, k) => k !== index && TOPPING_WORDS.test(n) && lcsLen(n, name) >= 2);
 }
 
-/** Computes drizzled oil (B), sauce/red oil (D) and floating soup oil (D, spec 3.6). Pure. */
+/** Computes drizzled oil (B), sauce/red oil (D) and floating soup oil (D, spec 3.6; capped at 35 % of served weight). Pure. */
 function resolveExtraFat({ raw, index, name, names, context, seg, parsedNote, label, food, method, noOil,
   rule, ruleApplies, sheen, weightInfo, soupSets, conventions, mainWeight = 1 }) {
   const { low, weight, high } = weightInfo;
@@ -685,28 +732,31 @@ function resolveExtraFat({ raw, index, name, names, context, seg, parsedNote, la
     const mainSoups = raw.soupOil ? Array(mw).fill(raw.soupOil) : [];
     const level = voteLevel([...mainSoups, ...soupSets.map(s => s?.[index])].filter(Boolean), SOUP_ORDER) || 'none';
     const drink = (rule?.drink0 || DISH_RULES.find(r => r.drink0 && names.some(n => r.re.test(n)))) ? 0 : parsedNote.drink;
-    const g = soupOilGrams(level, num(raw.bowlDiameterCm, 0), drink);
+    const wArr = [low, weight, high];
+    const g = soupOilGrams(level, num(raw.bowlDiameterCm, 0), drink)
+      .map((v, k) => round1(Math.min(v, Math.max(0, wArr[k]) * 0.35)));
     g.forEach((v, k) => { extra.D[k] += v; });
     soupOilG = g[1];
   }
   return { extra, drizzle, soup, soupOilG };
 }
 
-/** Computes added cooking oil per 100 g served with #29 oil-already-in-model guard and split-vote rowOil. Pure. */
+/** Computes added cooking oil per 100 g served with #29 oil-already-in-model guard (no upper cliff) and split-vote rowOil. Pure. */
 function computeCookingOil({ raw, name, foodInfo, ctx }) {
   const { food, votes, forcedSub, noOil, rowOil, addOil, per100, cut, info } = foodInfo;
   if (rowOil && !rowOil.keep) {
-    return { oil: { lo: 0, mid: round1(rowOil.full * rowOil.share), hi: rowOil.full, src: food?.srcName || '' }, oilInModel: false };
+    return { oil: { lo: 0, mid: round1(rowOil.full * rowOil.share), hi: rowOil.full, src: food?.srcName || '' },
+      oilInModel: false, oilAnomaly: false };
   }
-  if (!addOil || noOil) return { oil: { lo: 0, mid: 0, hi: 0, src: '' }, oilInModel: false };
+  if (!addOil || noOil) return { oil: { lo: 0, mid: 0, hi: 0, src: '' }, oilInModel: false, oilAnomaly: false };
   const oil = forcedSub ? oilFor(forcedSub, ctx) : votedOil(votes, info, ctx);
-  // Composition that already holds the oil (spec 3.3.6, #29): keep the model's value, no oil twice.
+  // Composition that already holds the oil (spec 3.3.6, #29): never double-add oil; flag anomalously huge excess (> 2.2×).
   const bounds = !food && !cut ? groupFatBounds(raw.foodType, name) : null;
   const excess = bounds ? per100.f - bounds[1] : 0;
-  if (bounds && oil.mid > 0 && excess > 0 && excess >= oil.mid * 0.5 && excess <= oil.mid * 1.5) {
-    return { oil: { lo: 0, mid: 0, hi: 0, src: '' }, oilInModel: true };
+  if (bounds && oil.mid > 0 && excess >= oil.mid * 0.5) {
+    return { oil: { lo: 0, mid: 0, hi: 0, src: '' }, oilInModel: true, oilAnomaly: excess > oil.mid * 2.2 };
   }
-  return { oil, oilInModel: false };
+  return { oil, oilInModel: false, oilAnomaly: false };
 }
 
 /**
@@ -726,7 +776,7 @@ function resolveOilAndCoating(raw, foodInfo, { index = 0, name = String(raw.name
   const separatedOil = sepVotes.length > 0 && sepVotes.filter(Boolean).length * 2 > sepVotes.length;
   const ctx = { name, context, sheen, separatedOil,
     lessOil: !!(seg?.lessOil || parsedNote.lessOilAll), dryFry: !!seg?.dryFry && context !== 'store' };
-  const { oil, oilInModel } = computeCookingOil({ raw, name, foodInfo, ctx });
+  const { oil, oilInModel, oilAnomaly } = computeCookingOil({ raw, name, foodInfo, ctx });
   const finalSub = label ? 'plain' : forcedSub || subMethod(method, info);
   // Plain FOOD_TABLE bases (c < 5) lack batter/breading starch when coated and deep-fried: add measured MEXT coating carbs.
   const coatCPer100 = (addOil && !noOil && food && !food.asCooked && COATING_CARBS[finalSub] && per100.c < 5) ? COATING_CARBS[finalSub] : 0;
@@ -736,7 +786,7 @@ function resolveOilAndCoating(raw, foodInfo, { index = 0, name = String(raw.name
     rule, ruleApplies, sheen, weightInfo, soupSets, conventions, mainWeight: mw
   });
   return { sheen, separatedOil, oil, oilInModel, finalSub, coatCPer100,
-    uncertain: plaus.uncertain, fatPer100Range: plaus.fatPer100Range, ...extraInfo };
+    uncertain: plaus.uncertain || oilAnomaly, fatPer100Range: plaus.fatPer100Range, ...extraInfo };
 }
 
 /** Collects conventional topping items (spec 3.4) or widens parent range when context is unknown. Pure wrt caller array. */
@@ -772,47 +822,92 @@ function collectConventionalToppings(parent, { raw, index, name, names, context,
   return added;
 }
 
+/** Validates and adopts per-item printed `labelKcal` for `fromLabel: true` items without distorting weight or macros.
+ *  Accepts ratios in [0.70, 1.08] vs Atwater (covers Taiwan high-fiber / sugar-alcohol / rounding); flags mismatches. Pure. */
+function resolveLabelKcal(raw, weight, p, c, f) {
+  const labelKcal = raw?.fromLabel === true ? num(raw.labelKcal, 0) : 0;
+  if (!(labelKcal > 0) || !(weight > 0)) {
+    return { adopted: false, cal: null, labelKcal: 0, labelKcalPerG: 0, labelKcalMismatch: null, uncertain: false };
+  }
+  const atwater = kcalFromMacros(p, c, f);
+  if (atwater > 0) {
+    const ratio = labelKcal / atwater;
+    if (ratio >= 0.70 && ratio <= 1.08) {
+      return { adopted: true, cal: Math.round(labelKcal), labelKcal: Math.round(labelKcal),
+        labelKcalPerG: labelKcal / weight, labelKcalMismatch: null, uncertain: false };
+    }
+    return { adopted: false, cal: null, labelKcal: Math.round(labelKcal), labelKcalPerG: 0,
+      labelKcalMismatch: { printed: Math.round(labelKcal), atwater: Math.round(atwater) }, uncertain: true };
+  }
+  return { adopted: false, cal: null, labelKcal: Math.round(labelKcal), labelKcalPerG: 0,
+    labelKcalMismatch: { printed: Math.round(labelKcal), atwater: 0 }, uncertain: true };
+}
+
+/** Computes mass-balanced A/B/C/D fat ledger, component grams and calorie/fat bounds for one item. Pure. */
+function computeLedgerAndRanges(raw, { weightInfo, foodInfo, oilInfo, n }) {
+  const { weight, low, high } = weightInfo;
+  const { label, rowOil, per100 } = foodInfo;
+  const { oil, coatCPer100, fatPer100Range, extra, drizzle, soup, soupOilG } = oilInfo;
+  const extraMid = extra.B[1] + extra.D[1];
+  const rawAdded = weight * oil.mid / 100 + weight * coatCPer100 / 100 + extraMid;
+  const effScale = weight > 0 && rawAdded > weight * 0.85 ? (weight * 0.85) / rawAdded : 1;
+  const effB = extra.B[1] * effScale, effD = extra.D[1] * effScale, effExtraMid = effB + effD;
+  const oilG = round1(weight * oil.mid / 100 * effScale);
+  // Keep cooked table rows' measured P/C/F intact (no oilPer100 dilution); split oil only in the fat ledger.
+  const ledgerOilG = rowOil?.keep ? round1(Math.min(Math.max(0, n.f - effExtraMid), weight * rowOil.full / 100)) : oilG;
+  const coatingCarbG = round1(weight * coatCPer100 / 100 * effScale);
+  const effSoupOilG = round1(soupOilG * effScale);
+  const fatA = Math.max(0, n.f - ledgerOilG - effExtraMid);
+  const cat = raw.fatSource === 'topping' ? 'B' : raw.fatSource === 'sauce' || soup ? 'D' : 'A';
+  const ledger = { A: 0, B: effB, C: label ? 0 : ledgerOilG, D: effD };
+  ledger[label ? 'A' : cat] += fatA;
+  const at = (w, fPer100, o, ex) => nutrientsAt({ p: per100.p, c: per100.c, f: fPer100 }, o, w, ex, coatCPer100);
+  const lo = at(low, fatPer100Range[0], oil.lo, extra.B[0] + extra.D[0]);
+  const hi = at(high, fatPer100Range[1], oil.hi, extra.B[2] + extra.D[2]);
+  const rawHiAdded = high * oil.hi / 100 + high * coatCPer100 / 100 + extra.B[2] + extra.D[2];
+  const fatLo = Math.min(round1(Math.min(lo.f, n.f)), Math.floor(n.f * 10 + 1e-9) / 10);
+  let fatHi = Math.max(round1(Math.max(hi.f, n.f)), Math.ceil(n.f * 10 - 1e-9) / 10);
+  if (high > 0 && rawHiAdded > 0 && high * 0.95 >= n.f) fatHi = Math.min(fatHi, high * 0.95);
+  return {
+    oilG, coatingCarbG, drizzleG: drizzle ? round1(effB) : 0,
+    sauceOilG: round1(Math.max(0, effD - effSoupOilG)), soupOilG: effSoupOilG,
+    ledger: Object.fromEntries(Object.entries(ledger).map(([k, v]) => [k, round1(v)])),
+    fatRange: [fatLo, fatHi], loCal: lo.cal, hiCal: hi.cal
+  };
+}
+
 /**
  * Stage 4 of combinePrecise: computes absolute macros, builds the A/B/C/D fat ledger and calorie/fat ranges,
- * and appends any conventional topping items. Returns an array containing the item plus any convention items. Pure.
+ * applies per-item labelKcal and appends any conventional topping items. Pure.
  */
 function applyConventionsAndLedger(raw, { index = 0, name = String(raw.name || '').slice(0, 80), names = [],
   context = 'unknown', parsedNote = parseNote(''), weightInfo, foodInfo, oilInfo, conventions = true } = {}) {
-  const { fromLabel, weight, low, high, count, estimates } = weightInfo;
+  const { fromLabel, weight, count, estimates, weightDisagreed = false, weightCapped = false } = weightInfo;
   const { label, food, votes, method, methodFromNote, rowOil, per100, cut } = foodInfo;
-  const { oil, oilInModel, finalSub, coatCPer100, uncertain, fatPer100Range, extra, drizzle, soup, soupOilG } = oilInfo;
-  const extraMid = extra.B[1] + extra.D[1];
-  const n = nutrientsAt(per100, oil.mid, weight, extraMid, coatCPer100);
-  const oilG = round1(weight * oil.mid / 100);
-  // Keep cooked table rows' measured P/C/F intact (no oilPer100 dilution); split oil only in the fat ledger.
-  const ledgerOilG = rowOil?.keep ? round1(Math.min(Math.max(0, n.f - extraMid), weight * rowOil.full / 100)) : oilG;
-  const coatingCarbG = round1(weight * coatCPer100 / 100);
-  const fatA = Math.max(0, n.f - ledgerOilG - extraMid);
-  const cat = raw.fatSource === 'topping' ? 'B' : raw.fatSource === 'sauce' || soup ? 'D' : 'A';
-  const ledger = { A: 0, B: extra.B[1], C: label ? 0 : ledgerOilG, D: extra.D[1] };
-  ledger[label ? 'A' : cat] += fatA;
-  const at = (w, fPer100, o, ex) => {
-    const oilAt = w * o / 100, coatAt = w * coatCPer100 / 100, foodW = Math.max(0, w - oilAt - coatAt - ex);
-    const p = per100.p * foodW / 100, c = per100.c * foodW / 100 + coatAt, f = fPer100 * foodW / 100 + oilAt + ex;
-    return { f, cal: kcalFromMacros(p, c, f) };
-  };
-  const lo = at(low, fatPer100Range[0], oil.lo, extra.B[0] + extra.D[0]);
-  const hi = at(high, fatPer100Range[1], oil.hi, extra.B[2] + extra.D[2]);
+  const { oil, oilInModel, finalSub, coatCPer100, uncertain, extra } = oilInfo;
+  const n = nutrientsAt(per100, oil.mid, weight, extra.B[1] + extra.D[1], coatCPer100);
+  const lr = computeLedgerAndRanges(raw, { weightInfo, foodInfo, oilInfo, n });
+  const labelCal = resolveLabelKcal(raw, weight, n.p, n.c, n.f);
+  const cal = labelCal.adopted ? labelCal.cal : n.cal;
+  const range = labelCal.adopted
+    ? { lowCal: cal, highCal: cal }
+    : { lowCal: Math.round(Math.min(lr.loCal, cal)), highCal: Math.round(Math.max(lr.hiCal, cal)) };
   const asCooked = !!food?.asCooked && (!rowOil || !!rowOil.keep);
   const kind = fromLabel ? 'label' : label ? 'published' : food ? 'table' : 'model';
   const item = {
-    name, weight, ...n,
+    name, weight, p: n.p, c: n.c, f: n.f, cal,
     src: { kind, key: food?.key || '', srcName: food?.srcName || '',
       method: label ? 'plain' : method, sub: finalSub, methodVotes: votes,
       methodSplit: !label && !methodFromNote && new Set(votes).size > 1, methodFromNote, context,
-      asCooked, oilIncluded: asCooked, wholeDish: asCooked && !rowOil, oilG, oilSrc: oil.src, coatingCarbG,
-      ledger: Object.fromEntries(Object.entries(ledger).map(([k, v]) => [k, round1(v)])),
-      // Rounding must not leave the centre outside (a measured whole dish has lo = hi = centre).
-      fatRange: [Math.min(round1(Math.min(lo.f, n.f)), Math.floor(n.f * 10 + 1e-9) / 10),
-        Math.max(round1(Math.max(hi.f, n.f)), Math.ceil(n.f * 10 - 1e-9) / 10)],
-      cut, drizzleG: drizzle ? round1(extra.B[1]) : 0, sauceOilG: round1(extra.D[1] - soupOilG), soupOilG, uncertain, oilInModel,
+      asCooked, oilIncluded: asCooked, wholeDish: asCooked && !rowOil, oilG: lr.oilG, oilSrc: oil.src,
+      coatingCarbG: lr.coatingCarbG, ledger: lr.ledger, fatRange: lr.fatRange,
+      cut, drizzleG: lr.drizzleG, sauceOilG: lr.sauceOilG, soupOilG: lr.soupOilG,
+      uncertain: !!(uncertain || weightDisagreed || weightCapped || labelCal.uncertain),
+      weightDisagreed: !!weightDisagreed, weightCapped: !!weightCapped, oilInModel,
+      ...(labelCal.adopted ? { labelKcal: labelCal.labelKcal, labelKcalBaseW: weight, labelKcalPerG: labelCal.labelKcalPerG } : {}),
+      ...(labelCal.labelKcalMismatch ? { labelKcalMismatch: labelCal.labelKcalMismatch } : {}),
       inPackage: raw.inPackage === true, portionText: String(raw.portionText || '').slice(0, 40), estimates },
-    range: { lowCal: Math.round(Math.min(lo.cal, n.cal)), highCal: Math.round(Math.max(hi.cal, n.cal)) }
+    range
   };
   if (!conventions || label) return [item];
   return [item, ...collectConventionalToppings(item, { raw, index, name, names, context, parsedNote, food, count })];
@@ -823,7 +918,7 @@ function applyConventionsAndLedger(raw, { index = 0, name = String(raw.name || '
  * Each item: { name, weight, cal, p, c, f,
  *   src: { kind: 'label'|'published'|'table'|'model'|'convention', key, srcName, method, sub, methodVotes, methodSplit,
  *          methodFromNote, context, asCooked, wholeDish, oilG, oilSrc, coatingCarbG, ledger: { A, B, C, D }, fatRange: [lo, hi],
- *          cut, drizzleG, sauceOilG, soupOilG, uncertain, oilInModel, inPackage, portionText, estimates },
+ *          cut, drizzleG, sauceOilG, soupOilG, uncertain, weightDisagreed, weightCapped, oilInModel, inPackage, portionText, estimates },
  *   range: { lowCal, highCal } }.
  * Conventional toppings (spec 3.4) come back as extra items after the dish they belong to (`conventions: false` skips
  * them, e.g. for suggestions, whose foods are matched to the answer by position).
@@ -840,7 +935,7 @@ function combinePrecise(rawItems, { weightSets = [], methodSets = [], sheenSets 
     const name = names[index].slice(0, 80);
     const context = contexts[index];
     const seg = noteSegmentFor(name, parsedNote, raw.foodType);
-    const weightInfo = resolveItemWeight(raw, { index, name, weightSets, maxRatio, mainWeight });
+    const weightInfo = resolveItemWeight(raw, { index, name, seg, weightSets, maxRatio, mainWeight });
     const foodInfo = resolveFoodAndMethod(raw, { index, name, context, seg, parsedNote, methodSets, mainWeight, weightInfo });
     const oilInfo = resolveOilAndCoating(raw, foodInfo, {
       index, name, names, context, seg, parsedNote, weightInfo, sheenSets, sepSets, soupSets, conventions, mainWeight
@@ -866,34 +961,47 @@ function fatLedger(items, portion = 1) {
   return { ...sum, lo: Math.floor(lo), hi: Math.ceil(hi), from: widest && wid > 0.5 ? widest.name : '' };
 }
 
-/** Item sources a printed package total may correct. FOOD_TABLE rows are lab-measured and stay; the model's own
- *  estimates, assumed conventional toppings, and the label or published values it reported (which it sometimes assembles
- *  itself: a 336 kcal sticker came back as a 405–522 kcal "label") give way to the number printed on the package. */
-const PACKAGE_SCALABLE = ['model', 'label', 'published', 'convention'];
+/** Item sources a printed package total may correct. FOOD_TABLE rows and direct nutrition-label items (`label`) stay fixed
+ *  (label items use per-item `labelKcal` instead so net weights and protein are never shrunk); model estimates, published
+ *  composites, and conventional toppings take up the difference. */
+const PACKAGE_SCALABLE = ['model', 'published', 'convention'];
+/** Scales one composite package item by factor `k`, keeping ledger, oil/coating/sauce components and fatRange proportional. Pure. */
+function scaleItemByFactor(it, k, packageKcal) {
+  const scaledF = it.f * k;
+  const fatRange = Array.isArray(it.src.fatRange)
+    ? [Math.min(round1(it.src.fatRange[0] * k), Math.floor(scaledF * 10 + 1e-9) / 10),
+      Math.max(round1(it.src.fatRange[1] * k), Math.ceil(scaledF * 10 - 1e-9) / 10)]
+    : it.src.fatRange;
+  const src = {
+    ...it.src, packageKcal: Math.round(packageKcal),
+    oilG: round1(num(it.src.oilG) * k),
+    coatingCarbG: round1(num(it.src.coatingCarbG) * k),
+    ...(typeof it.src.drizzleG === 'number' ? { drizzleG: round1(it.src.drizzleG * k) } : {}),
+    ...(typeof it.src.sauceOilG === 'number' ? { sauceOilG: round1(it.src.sauceOilG * k) } : {}),
+    ...(typeof it.src.soupOilG === 'number' ? { soupOilG: round1(it.src.soupOilG * k) } : {}),
+    ledger: it.src.ledger && Object.fromEntries(Object.entries(it.src.ledger).map(([key, v]) => [key, round1(v * k)])),
+    fatRange
+  };
+  return {
+    ...it, weight: Math.max(1, Math.round(it.weight * k)), cal: it.cal * k, p: it.p * k, c: it.c * k, f: scaledF,
+    src, range: { lowCal: Math.round(it.cal * k), highCal: Math.round(it.cal * k) }
+  };
+}
 /**
- * When the packaging prints the whole product's kcal, the package's items are scaled so the package adds up to it.
- * Only items inside the package count (a drink or a banana beside a rice ball keeps its value); a lone item is the
- * package. Table values are kept and the other items take up the difference. If every item in the package already came
- * directly from a visible label and agrees with packageKcal within ±5 %, keep the printed label net weights untouched.
- * Skipped when the factor is implausible (see packageScale). Pure.
+ * When the packaging prints a composite meal's whole-package kcal, non-label, non-table items inside the package are
+ * scaled so the package adds up to it. Direct `fromLabel` items (`src.kind === 'label'`) are NEVER scaled; a drink or
+ * side outside the package keeps its value; a lone non-label item is treated as the package. Skipped when the factor is
+ * implausible (see packageScale). Pure.
  */
 function scaleToPackage(items, packageKcal) {
   if (!(packageKcal >= 30 && packageKcal <= 3000)) return items;
-  const inPkg = items.length === 1 ? items : items.filter(it => it.src.inPackage);
-  const scalable = inPkg.filter(it => PACKAGE_SCALABLE.includes(it.src.kind));
+  const inPkg = (items.length === 1 ? items : items.filter(it => it.src?.inPackage)).filter(it => it.src?.kind !== 'label');
+  const scalable = inPkg.filter(it => PACKAGE_SCALABLE.includes(it.src?.kind));
   const fixedCal = inPkg.reduce((s, it) => s + (scalable.includes(it) ? 0 : it.cal), 0);
   const estCal = scalable.reduce((s, it) => s + it.cal, 0);
   const k = (packageKcal - fixedCal) / estCal;
   if (!(estCal > 0) || !(k >= CONFIG.precise.packageScale.min && k <= CONFIG.precise.packageScale.max)) return items;
-  const allDirectLabels = inPkg.length > 0 && inPkg.every(it => it.src.kind === 'label');
-  if (allDirectLabels && k >= 0.95 && k <= 1.05) return items;
-  return items.map(it => (!scalable.includes(it) ? it : {
-    ...it, weight: Math.round(it.weight * k), cal: it.cal * k, p: it.p * k, c: it.c * k, f: it.f * k,
-    src: { ...it.src, packageKcal: Math.round(packageKcal), oilG: round1(it.src.oilG * k),
-      ledger: it.src.ledger && Object.fromEntries(Object.entries(it.src.ledger).map(([key, v]) => [key, round1(v * k)])),
-      fatRange: it.src.fatRange && [round1(it.f * k), round1(it.f * k)] },
-    range: { lowCal: Math.round(it.cal * k), highCal: Math.round(it.cal * k) }
-  }));
+  return items.map(it => (scalable.includes(it) ? scaleItemByFactor(it, k, packageKcal) : it));
 }
 
 

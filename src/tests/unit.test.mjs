@@ -211,15 +211,19 @@ describe('scaleToPackage', () => {
     assert.equal(scale(before, 0), before);
     assert.equal(scale(before, 5000), before);
   });
-  test('the printed total wins over label or published values the model reported (sticker 336 kcal, "label" 405)', () => {
-    for (const flag of ['fromLabel', 'published']) {
-      const list = combine([rawItem({ name: '蕎麥麵', [flag]: true, inPackage: true, weight: 330, proteinPer100g: 5, carbsPer100g: 25.07, fatPer100g: 0.2727 }),
-        rawItem({ name: '地瓜', inPackage: false })]);
-      near(list[0].cal, 405, 0.5);
-      const out = scale(list, 336);
-      near(out[0].cal, 336, 0.01, flag); assert.equal(out[0].src.packageKcal, 336);
-      assert.equal(out[1], list[1]);
-    }
+  test('the printed total scales published composites while leaving direct fromLabel items untouched', () => {
+    const pubList = combine([rawItem({ name: '蕎麥麵', published: true, inPackage: true, weight: 330, proteinPer100g: 5, carbsPer100g: 25.07, fatPer100g: 0.2727 }),
+      rawItem({ name: '地瓜', inPackage: false })]);
+    near(pubList[0].cal, 405, 0.5);
+    const pubOut = scale(pubList, 336);
+    near(pubOut[0].cal, 336, 0.01, 'published'); assert.equal(pubOut[0].src.packageKcal, 336);
+    assert.equal(pubOut[1], pubList[1]);
+
+    const lblList = combine([rawItem({ name: '蕎麥麵', fromLabel: true, inPackage: true, weight: 330, proteinPer100g: 5, carbsPer100g: 25.07, fatPer100g: 0.2727 }),
+      rawItem({ name: '地瓜', inPackage: false })]);
+    const lblOut = scale(lblList, 336);
+    assert.equal(lblOut, lblList, 'fromLabel items must never be shrunk by scaleToPackage');
+    assert.equal(lblOut[0].weight, 330);
   });
   const kcal = list => list.reduce((s, x) => s + x.cal, 0);
   test('only the package\'s items are scaled; the rest of the meal keeps its value', () => {

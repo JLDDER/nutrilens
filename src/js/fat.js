@@ -120,14 +120,14 @@ const DISH_RULES = [
   { re: /生煎包|煎包|鍋貼|煎餃/, force: 'panfry_starch' },
   { re: /生炒/, force: 'stirfry_cut' },
   { re: /烤肉飯|燒肉飯|烤肉便當|醬燒肉|燒肉便當/, force: 'panfry_lean' },
-  { re: /雞排/, fry: 'deepfry_breaded' },
+  { re: /雞排/, unless: /香煎|嫩煎|乾煎|舒肥|氣炸|水煮|烤|清蒸|滷/, fry: 'deepfry_breaded' },
   { re: /獅子頭|糖醋|橙汁排骨|宮保/, fry: 'deepfry_light' },
   { re: /紅燒魚/, fry: 'deepfry_plain' },
   { re: /紅燒豆腐|鐵板豆腐|三杯豆腐/, row: '油豆腐' },
   { re: /茄子/, unless: /蒸|涼拌|燙|天婦羅/, force: 'deepfry_porous' },
   { re: /乾煸四季豆/, force: 'deepfry_plain' },
-  { re: /豆包/, row: '炸豆皮' },                                                   // #43
-  { re: /鹽酥雞|排骨酥/, fry: 'deepfry_light' },
+  { re: /豆包/, unless: /滷|濕|生|鮮|水煮|燙/, row: '炸豆皮' },                    // #43
+  { re: /鹽酥雞|鹹酥雞|排骨酥/, fry: 'deepfry_light' },
   { re: /麵筋/, row: '麵筋（油炸）' },
   { re: /烤麩/, force: 'deepfry_porous' },
   { re: /三杯|麻油雞|麻油腰花|麻油麵線/, force: 'stirfry_cut', sauceOil: [2, 4, 8] },   // #17
@@ -138,7 +138,7 @@ const DISH_RULES = [
 const dishRuleFor = name => DISH_RULES.find(r => r.re.test(name) && !(r.unless && r.unless.test(name))) || null;
 
 /** Taiwanese sweet-potato-starch fries: deepfry_light centre, upper bound widened to the breaded maximum (#21). */
-const TW_STARCH_FRY = /鹽酥|排骨酥|雞米花|雞塊|炸雞|地瓜粉|台式|滷排骨|炸排骨|炸雞腿/;
+const TW_STARCH_FRY = /鹽酥|鹹酥|排骨酥|雞米花|雞塊|炸雞|地瓜粉|台式|滷排骨|炸排骨|炸雞腿/;
 
 /** Conventional toppings (spec 3.4; list shown to the user 2026-11-13). Composition from FOOD_TABLE (TFND rows); the
  *  grams are assumptions (#19) as [low, typical, high]. tier 1: part of the dish (store and unknown → centre; home → none);
@@ -177,46 +177,99 @@ const CUT_RULES = [
 ];
 /** Words that already name the cut (then the model's composition stands). */
 const CUT_NAMED = /五花|三層|梅花|里肌|後腿|前腿|腱|腩|瘦|肥|去皮|帶皮|胸|小排|肋/;
-const cutRuleFor = (name, foodType) => (foodType === 'meat' || foodType === 'mixed') && !CUT_NAMED.test(name)
-  ? CUT_RULES.find(r => r.re.test(name) && !(r.not && r.not.test(name))) || null : null;
+/** Default cut rule; skips skin-on poultry/fish cuts when the item or note specifies 去皮. Pure. */
+function cutRuleFor(name, foodType = 'meat', opts = null) {
+  const ft = typeof foodType === 'string' ? foodType : 'meat';
+  const extra = typeof foodType === 'object' && foodType !== null ? foodType : opts;
+  const skinless = /去皮/.test(name) || !!extra?.skinless || !!extra?.skinlessAll;
+  if (skinless && /雞腿|雞翅|雞胸|鴨|鵝|魚/.test(name)) return null;
+  if ((ft !== 'meat' && ft !== 'mixed') || CUT_NAMED.test(name)) return null;
+  return CUT_RULES.find(r => r.re.test(name) && !(r.not && r.not.test(name))) || null;
+}
 
 /** Whole shell-cooked eggs counted by number: 55 g each (衛福部 代換表, one exchange), range 50–60 g (#7). */
-const COUNT_EGG = /水煮蛋|白煮蛋|溏心蛋|茶葉蛋|滷蛋|糖心蛋/;
-const NOT_COUNT_EGG = /鐵蛋|鳥蛋|鵪鶉|鹹鴨蛋|皮蛋|荷包|炒蛋|蛋白/;
+const COUNT_EGG = /水煮蛋|白煮蛋|溫泉蛋|溏心蛋|茶葉蛋|滷蛋|糖心蛋/;
+const NOT_COUNT_EGG = /鐵蛋|鳥蛋|鵪鶉|鹹鴨蛋|皮蛋|荷包|炒蛋|蛋白|蛋黃|去蛋黃|只吃蛋白/;
 
 /* ── F3. The user's note ──────────────────────────────────────────────── */
 const ZERO_WORDS = ['生魚片', '生菜', '氣炸', '清蒸', '水煮', '燙', '蒸', '烤', '滷'];      // longest first
 const OIL_WORDS = [['乾煎', 'panfry'], ['煎', 'panfry'], ['炒', 'stirfry']];
-const NO_OIL = /沒放油|無油|不放油|沒加油|不加油|零油/;
+const NO_OIL = /沒放油|無油|不放油|沒加油|沒有加油|不加油|零油/;
 const LESS_OIL = /少油|噴油/;
 const NOT_FRIED = /沒炸|沒有炸|不炸|未炸|免炸|自己滷|自己煮|自煮|在家滷|在家煮|我煮/;
 const NO_DRIZZLE = /沒淋油|不淋油|沒加油/;
-const REMOVE = /(沒加|沒有加|去掉|不要|不加)([^\s、，,；;。]{1,6})/g;
-const QTY = /[0-9０-９.]+|[一二三四五六七八九十兩半]+|(片|顆|個|碗|份|杯|塊|條|盒|根|支|隻|粒|匙|口|串|g|公克|克|ml|毫升|cc)/gi;
+const REMOVE = /((?:沒加|沒有加|不加)(?!油(?:$|[\s、，,；;。0-9０-９]))|去掉|不要)([^\s、，,；;。]{1,6})/g;
+const QTY_SRC = '[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+|(片|顆|個|碗|份|杯|塊|條|盒|根|支|隻|粒|匙|口|串|g|公克|克|ml|毫升|cc)';
+const QTY = new RegExp(QTY_SRC, 'gi');
+const QTY_ONE = new RegExp(QTY_SRC, 'i');
+const SWEETNESS_RE = /無糖|微糖|半糖|少糖|全糖/;
+const GRAMS_RE = /([0-9０-９]+(?:\.[0-9０-９]+)?)\s*(?:g|公克|克)(?![a-zA-Z])/i;
+const NOTE_UNIT_SRC = '(?:g|公克|克|ml|毫升|cc|片|顆|個|碗|份|杯|塊|條|盒|根|支|隻|粒|匙|口|串)';
+const STANDALONE_UNIT_RE = new RegExp(`^${NOTE_UNIT_SRC}$`, 'i');
+const STANDALONE_QTY_RE = new RegExp(`^(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+)${NOTE_UNIT_SRC}$`, 'i');
+const STANDALONE_NUM_RE = /^(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖))+)$/;
+const TRAILING_NOTE_QTY = new RegExp(
+  `(?:\\s*[（(][^（()）]*[）)]|\\s*[×xX]\\s*[0-9０-９.]+|\\s*(?:[0-9０-９.]+|(?:[一二三四五六七八九十兩]|半(?!糖)))\\s*${NOTE_UNIT_SRC})+$`, 'i'
+);
+const DISH_MODS = ['沒放油', '無油', '不放油', '沒加油', '沒有加油', '不加油', '零油', '少油', '噴油', '沒淋油', '不淋油',
+  '沒炸', '沒有炸', '不炸', '未炸', '免炸', '在家煮', '自己煮', '自煮', '我煮', '在家', '自己', '買的', '外帶', '去皮',
+  '去蛋黃', '只吃蛋白', '無糖', '微糖', '半糖', '少糖', '全糖', '正常冰', '去冰', '微冰', '少冰', '熱飲', '冰飲', '溫熱', '常溫'];
+const COOK_DROP = ['乾煎', '煎', '炒'];
+const stripWords = (s, words) => words.reduce((acc, w) => acc.split(w).join(''), s);
+
+/** Splits note into clauses and keeps adjacent quantity/unit tokens (e.g. "水煮蛋 45g", "烤吐司 2 片") attached. Pure. */
+function splitNoteSegments(text) {
+  const out = [];
+  for (const clause of text.split(/[、，,；;。\n／/+＋]/)) {
+    const start = out.length;
+    const tokens = clause.trim().split(/\s+/).filter(Boolean);
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i], hasPrev = out.length > start;
+      const attachQty = hasPrev && STANDALONE_QTY_RE.test(tok);
+      const attachNum = hasPrev && STANDALONE_NUM_RE.test(tok) && i + 1 < tokens.length && STANDALONE_UNIT_RE.test(tokens[i + 1]);
+      const attachUnit = hasPrev && STANDALONE_UNIT_RE.test(tok) && /[0-9０-９一二三四五六七八九十兩半]$/.test(out[out.length - 1]);
+      if (attachQty || attachNum || attachUnit) out[out.length - 1] += ` ${tok}`;
+      else out.push(tok);
+    }
+  }
+  return out;
+}
+
+/** Parses one note segment into food dish/core names, cooking modifiers, sweetness, skinless and explicit grams. Pure. */
+function parseNoteSegment(seg) {
+  const zero = ZERO_WORDS.find(w => seg.includes(w)) || '';
+  const oil = OIL_WORDS.find(([w]) => seg.includes(w));
+  const sweetness = (seg.match(SWEETNESS_RE) || [''])[0];
+  const gm = seg.match(GRAMS_RE);
+  const grams = gm ? parseFloat(gm[1].replace(/[０-９]/g, d => String.fromCharCode(d.charCodeAt(0) - 0xFEE0))) : null;
+  const noOil = NO_OIL.test(seg), lessOil = LESS_OIL.test(seg), skinless = seg.includes('去皮'), dryFry = seg.includes('乾煎');
+  const base = seg.replace(/[（(].*?[）)]/g, '').trim();
+  const dish = stripWords(base, DISH_MODS).replace(TRAILING_NOTE_QTY, '').replace(/[:：]/g, '').trim();
+  let core = stripWords(dish, [...ZERO_WORDS, ...COOK_DROP]);
+  core = core.replace(QTY, '').replace(/[:：]/g, '').trim();
+  const hasMod = QTY_ONE.test(seg) || noOil || lessOil || skinless || dryFry || !!sweetness || !!(grams > 0) || /去蛋黃|只吃蛋白/.test(seg);
+  return { text: seg, dish, core, zero, oil: oil ? oil[1] : '', dryFry, noOil, lessOil,
+    notFried: NOT_FRIED.test(seg), noDrizzle: NO_DRIZZLE.test(seg), skinless, sweetness, grams, hasMod };
+}
+
+/** Soup-drinking fraction from the note (1 = finished, 0 = none, 0.5 = half / unfinished, null = unspecified). Pure. */
+function parseSoupDrink(text) {
+  if (/湯(都)?喝完|湯全喝|(?<!沒)喝光/.test(text)) return 1;
+  if (/(?:沒喝湯|湯沒喝(?!完|光)|不喝湯|湯不喝)/.test(text)) return 0;
+  if (/湯沒喝完|沒喝完湯|湯沒喝光|沒喝光湯|湯喝一半|喝一半湯|半碗湯|湯喝半/.test(text)) return 0.5;
+  return null;
+}
 
 /** Splits the note into segments and reads each one. Pure. */
 function parseNote(note) {
   const text = String(note || '');
-  const segments = text.split(/[、，,；;。\n／/+＋]|\s+/).map(s => s.trim()).filter(Boolean).map(seg => {
-    const zero = ZERO_WORDS.find(w => seg.includes(w)) || '';
-    const oil = OIL_WORDS.find(([w]) => seg.includes(w));
-    let core = seg.replace(/[（(].*?[）)]/g, '');
-    const drop = ['乾煎', '煎', '炒', '少油', '噴油', '沒放油', '無油', '不放油', '沒加油', '不加油',
-      '沒炸', '沒有炸', '不炸', '未炸', '免炸', '自己', '在家', '自煮', '買的', '外帶', '我煮'];
-    for (const w of [...ZERO_WORDS, ...drop]) core = core.split(w).join('');
-    core = core.replace(QTY, '').replace(/[:：]/g, '').trim();
-    return { text: seg, core, zero, oil: oil ? oil[1] : '', dryFry: seg.includes('乾煎'), noOil: NO_OIL.test(seg), lessOil: LESS_OIL.test(seg),
-      notFried: NOT_FRIED.test(seg), noDrizzle: NO_DRIZZLE.test(seg) };
-  });
+  const segments = splitNoteSegments(text).map(parseNoteSegment);
   const removed = [...text.matchAll(REMOVE)].map(m => m[2]);
-  // "沒放油" in a segment that names no food applies to every item.
+  // Modifiers in a segment that names no food apply to every item.
   const noOilAll = segments.some(s => s.noOil && !s.core);
   const lessOilAll = segments.some(s => s.lessOil && !s.core);
-  let drink = null;
-  if (/湯(都)?喝完|湯全喝|喝光/.test(text)) drink = 1;
-  else if (/沒喝湯|湯沒喝|不喝湯|湯不喝/.test(text)) drink = 0;
-  else if (/湯喝一半|喝一半湯|半碗湯|湯喝半/.test(text)) drink = 0.5;
-  return { text, segments, removed, noOilAll, lessOilAll, drink };
+  const skinlessAll = segments.some(s => s.skinless && !s.core);
+  return { text, segments, removed, noOilAll, lessOilAll, skinlessAll, drink: parseSoupDrink(text) };
 }
 
 /** Longest common substring length (short strings). */
@@ -228,22 +281,35 @@ function lcsLen(a, b) {
   }
   return best;
 }
-/** The note segment that talks about this item, or null: exact match (text/core), forward text containment (≥ 2 chars),
- *  core containment (≥ 2 chars), generic veg word, or ≥ 2 shared characters. Pure. */
+/** Matches a 1-char modified core (e.g. "蛋" from "煎蛋沒加油") to head-noun items without cross-method mismatches. Pure. */
+function singleCoreMatch(nBase, s) {
+  if (s.core.length !== 1 || !s.hasMod || !nBase.endsWith(s.core)) return false;
+  if (s.oil && ZERO_WORDS.some(w => nBase.includes(w))) return false;
+  if (s.zero && (OIL_WORDS.some(([w]) => nBase.includes(w)) || /荷包|炸/.test(nBase))) return false;
+  return true;
+}
+const DRINK_ALIAS_HIT = (n, core) => (core === '珍奶' && n.includes('珍珠奶茶')) || (core === '珍珠奶茶' && n.includes('珍奶'));
 const GENERIC_VEG = /^(青菜|蔬菜|菜|燙菜|時蔬|葉菜)$/;
+/** Scores how well one parsed note segment matches an item name (higher is more specific; < 2 = no match). Pure. */
+function scoreNoteSegment(n, nBase, s, foodType) {
+  const label = s.text.replace(/[（(].*?[）)]/g, '').trim();
+  if (s.text === n || label === n) return 300 + n.length;
+  if (s.dish && (s.dish === n || s.dish === nBase)) return 250 + s.dish.length;
+  if (s.core === n || s.core === nBase) return 200 + s.core.length;
+  const forward = (label.length >= 2 && n.includes(label)) || (s.dish.length >= 2 && nBase.includes(s.dish));
+  const coreContain = (s.core.length >= 2 && (n.includes(s.core) || (n.length >= 2 && s.core.includes(n)))) || DRINK_ALIAS_HIT(n, s.core);
+  if (forward || coreContain) return 100 + Math.max(coreContain ? s.core.length : 0, forward ? Math.max(label.length, s.dish.length) : 0);
+  const generic = foodType === 'veg' && GENERIC_VEG.test(s.core) ? 50 : 0;
+  const singleHit = singleCoreMatch(nBase, s) ? 50 : 0;
+  return Math.max(generic, singleHit, lcsLen(n, s.core));
+}
+/** The note segment that talks about this item, or null. Pure. */
 function noteSegmentFor(name, parsed, foodType = '') {
-  const n = String(name || '');
+  const n = String(name || ''), nBase = n.replace(TRAILING_NOTE_QTY, '').trim();
   let best = null, score = 0;
   for (const s of parsed.segments) {
     if (!s.core) continue;
-    const generic = foodType === 'veg' && GENERIC_VEG.test(s.core) ? 50 : 0;
-    const label = s.text.replace(/[（(].*?[）)]/g, '').trim();
-    const forward = label.length >= 2 && n.includes(label);
-    const coreContain = s.core.length >= 2 && (n.includes(s.core) || (n.length >= 2 && s.core.includes(n)));
-    const sc = s.text === n || label === n ? 300 + n.length
-      : s.core === n ? 200 + n.length
-        : forward || coreContain ? 100 + Math.max(coreContain ? s.core.length : 0, forward ? label.length : 0)
-          : Math.max(generic, lcsLen(n, s.core));
+    const sc = scoreNoteSegment(n, nBase, s, foodType);
     if (sc >= 2 && sc > score) { best = s; score = sc; }
   }
   return best;
@@ -294,12 +360,13 @@ function contextsFor(items, parsed) {
 
 /* ── F5. Oil for one item ─────────────────────────────────────────────── */
 /** Sub-method from the coarse method the model votes with (spec 3.3.2-6; #23). */
-function subMethod(method, { name = '', foodType = 'mixed', fatPer100 = 0 } = {}) {
+function subMethod(method, { name = '', foodType = 'mixed', fatPer100 = 0, skinless = false } = {}) {
   if (method === 'stirfry') return foodType === 'veg' ? 'stirfry_veg' : 'stirfry_cut';
   if (method === 'panfry') {
     if (/豆腐|豆干/.test(name)) return 'panfry_tofu';
-    if (foodType === 'starch' || /蘿蔔糕|蔥抓餅|蔥油餅|蛋餅|鍋貼|煎餃|煎包|餅/.test(name)) return 'panfry_starch';
-    if (/帶皮|雞腿|鮭|鯖|虱目魚|五花|三層|秋刀|魚肚|鴨/.test(name) || fatPer100 >= 10) return 'panfry_skin_fatty';
+    if (foodType === 'starch' || (foodType !== 'meat' && /蘿蔔糕|蔥抓餅|蔥油餅|蛋餅|鍋貼|煎餃|煎包|(?<!肉)餅/.test(name))) return 'panfry_starch';
+    const isSkinless = skinless || /去皮/.test(name);
+    if ((!isSkinless && /帶皮|雞腿/.test(name)) || /鮭|鯖|虱目魚|五花|三層|秋刀|魚肚|鴨/.test(name) || fatPer100 >= 10) return 'panfry_skin_fatty';
     return 'panfry_lean';
   }
   if (method === 'deepfry_plain' && /茄子|烤麩|豆腐|麵筋/.test(name)) return 'deepfry_porous';

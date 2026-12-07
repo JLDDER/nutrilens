@@ -123,14 +123,22 @@ function itemNutrients(item, portion) {
 const kcalFromMacros = (p, c, f) => 4 * p + 4 * c + 9 * f;
 
 /** Physical ceiling: 100 g of food cannot contain more than 100 g of P + C + F combined.
- *  When a model accidentally puts a whole meal's macros into a single component's per-100 g fields,
- *  scale proportionally to 100 g and mark `clamped: true`. Pure. */
+ *  Negative values are clamped to 0 (marked clamped); sums > 100 are scaled proportionally so rounded P + C + F <= 100.0. Pure. */
 function clampMacrosPer100({ p, c, f }) {
-  const P = Math.max(0, num(p)), C = Math.max(0, num(c)), F = Math.max(0, num(f));
+  const rp = num(p), rc = num(c), rf = num(f);
+  const hadNeg = rp < 0 || rc < 0 || rf < 0;
+  const P = Math.max(0, rp), C = Math.max(0, rc), F = Math.max(0, rf);
   const sum = P + C + F;
-  if (sum <= 100) return { p: P, c: C, f: F, clamped: false };
+  if (sum <= 100) return { p: P, c: C, f: F, clamped: hadNeg };
   const s = 100 / sum;
-  return { p: round1(P * s), c: round1(C * s), f: round1(F * s), clamped: true };
+  const out = { p: round1(P * s), c: round1(C * s), f: round1(F * s) };
+  let excess = round1(out.p + out.c + out.f - 100);
+  while (excess > 0) {
+    const top = out.p >= out.c && out.p >= out.f ? 'p' : out.c >= out.f ? 'c' : 'f';
+    out[top] = round1(out[top] - Math.min(excess, out[top]));
+    excess = round1(out.p + out.c + out.f - 100);
+  }
+  return { ...out, clamped: true };
 }
 
 /** Converts the model's per-100 g macros into absolute amounts for the estimated weight.
