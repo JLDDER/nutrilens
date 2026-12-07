@@ -240,20 +240,21 @@ describe('4. Pinned model priority + 1280px upgrade & prompt hint', () => {
     assert.equal(jobTimeoutMs('precise', pinnedFlash.thinkingLevel, pinnedFlash.timeoutMs), 160_000);
   });
 
-  test('gemini.generate() forwards searches, searchOffered, and thinkingLevel into result.meta and run.searchOffered', async () => {
+  test('gemini.generate() forwards searches, searchOffered, cached, and thinkingLevel into result.meta and run.searchOffered', async () => {
     const app = loadApp();
     const gemini = app.get('gemini');
     const PRECISE_TASK = app.get('PRECISE_TASK');
     const NUTRITION_TASK = app.get('NUTRITION_TASK');
+    const WEIGHT_TASK = app.get('WEIGHT_TASK');
 
-    // 1. Search offered + webSearchQueries returned
+    // 1. Search offered + webSearchQueries + cachedContentTokenCount returned
     app.setFetch(async () => response(200, {
       candidates: [{
         content: { parts: [{ text: samplePreciseReply }] },
         finishReason: 'STOP',
         groundingMetadata: { webSearchQueries: ['烤雞腿 熱量', '白飯 每100克 熱量'] }
       }],
-      usageMetadata: { thoughtsTokenCount: 120, promptTokenCount: 900, candidatesTokenCount: 180 }
+      usageMetadata: { thoughtsTokenCount: 120, promptTokenCount: 900, candidatesTokenCount: 180, cachedContentTokenCount: 640 }
     }));
     const runWithSearch = { attempts: [] };
     const res1 = plain(await gemini.generate({
@@ -265,6 +266,7 @@ describe('4. Pinned model priority + 1280px upgrade & prompt hint', () => {
     assert.equal(res1.meta.searchOffered, true);
     assert.deepEqual(res1.meta.searches, ['烤雞腿 熱量', '白飯 每100克 熱量']);
     assert.equal(res1.meta.thinkingLevel, 'medium');
+    assert.equal(res1.meta.cached, 640);
 
     // 2. Search offered but model needed no web lookup
     app.setFetch(async () => response(200, okBody(samplePreciseReply)));
@@ -277,18 +279,29 @@ describe('4. Pinned model priority + 1280px upgrade & prompt hint', () => {
     assert.equal(res2.meta.searchOffered, true);
     assert.deepEqual(res2.meta.searches, []);
     assert.equal(res2.meta.thinkingLevel, 'high');
+    assert.equal(res2.meta.cached, 0);
 
-    // 3. Task without search (NUTRITION_TASK) -> searchOffered: false
+    // 3. Standard mode (NUTRITION_TASK) now also offers search; WEIGHT_TASK does not
     app.setFetch(async () => response(200, okBody(sampleStandardReply)));
-    const runNoSearch = { attempts: [] };
+    const runStdSearch = { attempts: [] };
     const res3 = plain(await gemini.generate({
       key: 'KEY-SEARCH', model: 'gemini-2.5-flash', parts: [{ text: 'hi' }], system: 'sys',
-      signal: new AbortController().signal, run: runNoSearch, task: NUTRITION_TASK
+      signal: new AbortController().signal, run: runStdSearch, task: NUTRITION_TASK
     }));
-    assert.equal(runNoSearch.searchOffered, false);
-    assert.equal(res3.meta.searchOffered, false);
+    assert.equal(runStdSearch.searchOffered, true);
+    assert.equal(res3.meta.searchOffered, true);
     assert.deepEqual(res3.meta.searches, []);
     assert.equal(res3.meta.thinkingLevel, null);
+
+    app.setFetch(async () => response(200, okBody(sampleWeightReply)));
+    const runNoSearch = { attempts: [] };
+    const res4 = plain(await gemini.generate({
+      key: 'KEY-SEARCH', model: 'gemini-3.5-flash-lite', parts: [{ text: 'hi' }], system: 'sys',
+      signal: new AbortController().signal, run: runNoSearch, task: WEIGHT_TASK
+    }));
+    assert.equal(runNoSearch.searchOffered, false);
+    assert.equal(res4.meta.searchOffered, false);
+    assert.deepEqual(res4.meta.searches, []);
   });
 
   test('submitAnalysis upgrades 1024px slot 0 to 1280px when #hasNutritionLabel is checked after upload, then resets checkbox', async () => {
@@ -845,3 +858,448 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
     assert.equal(rec.precise.weightSets, 2);
   });
 });
+
+describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resilience & mixed-meal Stage 2', () => {
+  test('temperature is omitted on Gemini 4 & 3.6–3.9 and retained (0.2) on 2.5–3.5', async () => {
+    const app = loadApp();
+    const gemini = app.get('gemini');
+    const CONFIG = app.get('CONFIG');
+    assert.equal(CONFIG.gemini.promptVersion, 8);
+    assert.equal(CONFIG.precise.promptVersion, 15);
+    assert.equal(CONFIG.suggest.promptVersion, 6);
+    assert.equal(CONFIG.image.labelMediaResolution, 'MEDIA_RESOLUTION_ULTRA_HIGH');
+
+    const sentConfigs = new Map();
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      sentConfigs.set(m, JSON.parse(init.body).generationConfig);
+      return response(200, okBody(sampleStandardReply));
+    });
+    app.get('webSearch').turnOff();
+
+    for (const m of ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash']) {
+      await gemini.generate({ key: 'K', model: m, parts: [{ text: 'hi' }], system: 'sys',
+        signal: new AbortController().signal, run: { attempts: [] }, task: app.get('NUTRITION_TASK') });
+      assert.equal('temperature' in sentConfigs.get(m), false, `${m} must omit deprecated temperature`);
+    }
+    for (const m of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash']) {
+      await gemini.generate({ key: 'K', model: m, parts: [{ text: 'hi' }], system: 'sys',
+        signal: new AbortController().signal, run: { attempts: [] }, task: app.get('NUTRITION_TASK') });
+      assert.equal(sentConfigs.get(m).temperature, 0.2, `${m} must retain temperature 0.2`);
+    }
+  });
+
+  test('buildImageParts emits accurate slot labels, attaches Gemini-only mediaResolution, and gemini.generate strips mediaResolution on HTTP 400 fallback', async () => {
+    const app = loadApp();
+    const buildImageParts = app.get('buildImageParts');
+
+    // Single slot 0 with nutrition label
+    const singleLbl = plain(buildImageParts([PHOTO], [0], { model: 'gemini-4-hydrogen', hasNutritionLabel: true }));
+    assert.equal(singleLbl.length, 2);
+    assert.equal(singleLbl[0].text, '[Photo 1 — Meal / Nutrition facts label]');
+    assert.deepEqual(singleLbl[1].mediaResolution, { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' });
+
+    // Skipped slot 1 -> slots [0, 2] without checkbox: slot 0 has no mediaRes, slot 2 gets ULTRA_HIGH
+    const skippedSide = plain(buildImageParts([PHOTO, PHOTO], [0, 2], { model: 'gemini-4-neon', hasNutritionLabel: false }));
+    assert.equal(skippedSide[0].text, '[Photo 1 — Top-down view]');
+    assert.equal(skippedSide[1].mediaResolution, undefined);
+    assert.equal(skippedSide[2].text, '[Photo 2 — Scale reference / Nutrition facts label]');
+    assert.deepEqual(skippedSide[3].mediaResolution, { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' });
+
+    // Slots [1, 2] (slot 0 cleared) + fallback unknown slot index 3
+    const sideAndRef = plain(buildImageParts([PHOTO, PHOTO, PHOTO], [1, 2, 3], { model: 'gemini-3.8-flash', hasNutritionLabel: false }));
+    assert.equal(sideAndRef[0].text, '[Photo 1 — ~45° side view for thickness/height]');
+    assert.equal(sideAndRef[2].text, '[Photo 2 — Scale reference / Nutrition facts label]');
+    assert.equal(sideAndRef[4].text, '[Photo 3]');
+
+    // Gemini 2.5 never gets mediaResolution; useUltraHigh: false suppresses mediaResolution; isClaude: true never attaches it
+    const g25 = plain(buildImageParts([PHOTO], [2], { model: 'gemini-2.5-flash', hasNutritionLabel: true }));
+    assert.equal(g25[1].mediaResolution, undefined);
+    const noUltra = plain(buildImageParts([PHOTO], [2], { model: 'gemini-4-hydrogen', hasNutritionLabel: true, useUltraHigh: false }));
+    assert.equal(noUltra[1].mediaResolution, undefined);
+    const cl = plain(buildImageParts([PHOTO], [2], { model: 'gemini-4-hydrogen', hasNutritionLabel: true, isClaude: true }));
+    assert.equal(cl[1].mediaResolution, undefined);
+
+    // HTTP 400 rejecting mediaResolution triggers automatic single retry with mediaResolution stripped
+    const reqBodies = [];
+    app.get('webSearch').turnOff();
+    app.setFetch(async (_url, init) => {
+      const body = JSON.parse(init.body);
+      reqBodies.push(body);
+      const hasMediaRes = body.contents[0].parts.some(p => p.mediaResolution);
+      if (hasMediaRes) return response(400, { error: { message: 'Invalid JSON payload: Unknown name "mediaResolution" at contents[0].parts[1]' } });
+      return response(200, okBody(sampleStandardReply));
+    });
+    const run = { attempts: [] };
+    const res = await app.get('gemini').generate({
+      key: 'K-MR', model: 'gemini-4-hydrogen', parts: singleLbl, system: 'sys',
+      signal: new AbortController().signal, run, task: app.get('NUTRITION_TASK'), thinkingLevel: 'high'
+    });
+    assert.equal(res.name, '無糖豆漿');
+    assert.equal(reqBodies.length, 2);
+    assert.equal(reqBodies[0].contents[0].parts.some(p => p.mediaResolution), true);
+    assert.equal(reqBodies[1].contents[0].parts.some(p => p.mediaResolution), false);
+    assert.equal(run.mediaResFallback, true);
+  });
+
+  test('webSearch stores per-key { hash, until }, resets automatically on key change, handles legacy numeric strings, and only turns off on search errors', async () => {
+    const app = loadApp({ storage: { nutrilens_apikey_v1: 'KEY-ALPHA' } });
+    const webSearch = app.get('webSearch');
+    const STORAGE_KEYS = app.get('STORAGE_KEYS');
+
+    assert.equal(webSearch.available(), true);
+    webSearch.turnOff();
+    const raw = JSON.parse(app.localStorage.getItem(STORAGE_KEYS.searchOff));
+    assert.equal(raw.hash, sha12('KEY-ALPHA'));
+    assert.ok(raw.until > Date.now());
+    assert.equal(webSearch.available(), false);
+    assert.equal(webSearch.available('KEY-ALPHA'), false);
+    // Changing key automatically restores search availability
+    assert.equal(webSearch.available('KEY-BETA'), true);
+    app.localStorage.setItem(STORAGE_KEYS.apiKey, 'KEY-BETA');
+    assert.equal(webSearch.available(), true);
+
+    // Legacy numeric timestamp string remains backward-compatible
+    app.localStorage.setItem(STORAGE_KEYS.searchOff, String(Date.now() + 3600_000));
+    assert.equal(webSearch.available(), false);
+    app.localStorage.setItem(STORAGE_KEYS.searchOff, String(Date.now() - 1000));
+    assert.equal(webSearch.available(), true);
+
+    // HTTP 400 mentioning response_schema / unsupported turns off search and retries without tools
+    const a400 = loadApp({ storage: { nutrilens_apikey_v1: 'KEY-400' } });
+    let calls400 = 0;
+    a400.setFetch(async (_u, init) => {
+      calls400++;
+      return JSON.parse(init.body).tools
+        ? response(400, { error: { message: 'Controlled generation with response_schema and google_search is unsupported' } })
+        : response(200, okBody(sampleStandardReply));
+    });
+    await a400.get('gemini').generate({ key: 'KEY-400', model: 'gemini-3.6-flash', parts: [{ text: 'hi' }], system: 's',
+      signal: new AbortController().signal, run: { attempts: [] }, task: a400.get('NUTRITION_TASK') });
+    assert.equal(calls400, 2);
+    assert.equal(a400.get('webSearch').available(), false);
+
+    // HTTP 403 forbidden for search turns off search and retries without tools
+    const a403 = loadApp({ storage: { nutrilens_apikey_v1: 'KEY-403' } });
+    let calls403 = 0;
+    a403.setFetch(async (_u, init) => {
+      calls403++;
+      return JSON.parse(init.body).tools
+        ? response(403, { error: { message: 'Search grounding is forbidden for this project' } })
+        : response(200, okBody(sampleStandardReply));
+    });
+    await a403.get('gemini').generate({ key: 'KEY-403', model: 'gemini-3.8-flash', parts: [{ text: 'hi' }], system: 's',
+      signal: new AbortController().signal, run: { attempts: [] }, task: a403.get('NUTRITION_TASK') });
+    assert.equal(calls403, 2);
+    assert.equal(a403.get('webSearch').available(), false);
+
+    // clearApiKey() clears STORAGE_KEYS.searchOff
+    const mkCls = () => ({ add() {}, remove() {}, toggle() {}, contains: () => false });
+    const mkNode = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', ...extra });
+    const ui = { '#apiKeyInput': mkNode({ value: 'KEY-403' }), '#apiVerifyStatus': mkNode(), '#apiStatusDot': mkNode(),
+      '#apiStatusText': mkNode(), '#apiTierBox': mkNode(), '#apiTierBadge': mkNode(), '#apiTierDesc': mkNode(), '#appBanner': mkNode() };
+    const uiDoc = { addEventListener() {}, removeEventListener() {}, documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: s => ui[s] || null, querySelectorAll: () => [], getElementById: id => ui['#' + id] || null,
+      createElement: () => mkNode(), hidden: false, title: '' };
+    const aClr = loadApp({ storage: { nutrilens_apikey_v1: 'KEY-CLR', nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12('KEY-CLR'), until: Date.now() + 9e6 }) },
+      globals: { document: uiDoc } });
+    aClr.run('toast = () => {};');
+    assert.equal(aClr.get('webSearch').available(), false);
+    aClr.get('clearApiKey')();
+    assert.equal(aClr.localStorage.getItem(STORAGE_KEYS.searchOff), null);
+    assert.equal(aClr.get('webSearch').available(), true);
+  });
+
+  test('parseJsonText filters thought parts, handles non-array parts, and surfaces MAX_TOKENS/SAFETY diagnostics; NUTRITION_TASK uses min-low floor', () => {
+    const app = loadApp();
+    const parseJsonText = app.get('parseJsonText');
+    const NUTRITION_TASK = app.get('NUTRITION_TASK');
+    const PRECISE_TASK = app.get('PRECISE_TASK');
+
+    // Thought parts with stray braces are ignored
+    const withThought = {
+      candidates: [{
+        content: { parts: [
+          { thought: true, text: 'Let me think { not valid json' },
+          { text: '{"name":"雞胸便當","items":[]}' }
+        ] },
+        finishReason: 'STOP'
+      }]
+    };
+    assert.equal(plain(parseJsonText(withThought)).parsed.name, '雞胸便當');
+
+    // Non-array parts & MAX_TOKENS / SAFETY surface clear diagnostic finishReason
+    assert.throws(
+      () => parseJsonText({ candidates: [{ content: { parts: null }, finishReason: 'MAX_TOKENS' }] }),
+      err => err.finishReason === 'MAX_TOKENS' && /MAX_TOKENS/.test(err.message)
+    );
+    assert.throws(
+      () => parseJsonText({ candidates: [{ content: { parts: [{ text: '{"truncated":' }] }, finishReason: 'MAX_TOKENS' }] }),
+      err => err.finishReason === 'MAX_TOKENS' && /MAX_TOKENS/.test(err.message)
+    );
+    assert.throws(
+      () => parseJsonText({ candidates: [{ content: { parts: [] }, finishReason: 'SAFETY' }] }),
+      err => err.finishReason === 'SAFETY' && /SAFETY/.test(err.message)
+    );
+
+    // NUTRITION_TASK aligns search & thinking floor with PRECISE_TASK (3.6 Flash never drops to 'minimal')
+    assert.equal(NUTRITION_TASK.search, true);
+    assert.equal(NUTRITION_TASK.thinking, PRECISE_TASK.thinking);
+    assert.deepEqual(plain(NUTRITION_TASK.thinking('gemini-3.6-flash'))[0], { thinkingLevel: 'low' });
+  });
+
+  test('analyzePrecise mixed-meal Stage 2 sends only unlabeled items + <locked_scale_anchors> + slots and remaps results accurately', async () => {
+    const key = 'PAID-MIXED-MEAL';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12(key), until: Date.now() + 3600_000 })
+      }
+    });
+
+    const mixedStage1 = JSON.stringify({
+      reasoning: '豆漿來自營養標示，配菜依圖估算',
+      name: '豆漿與青菜白飯',
+      packageKcal: 0,
+      items: [
+        { name: '無糖豆漿', fromLabel: true, inPackage: false, published: false, foodKey: '', method: 'plain', foodType: 'other',
+          fatSource: 'ingredient', portionText: '1 瓶 400ml', count: 1, weightLow: 400, weight: 400, weightHigh: 400,
+          proteinPer100g: 3.4, carbsPer100g: 1.5, fatPer100g: 1.9, oilSheen: 'none', separatedOil: false, soupOil: 'none',
+          bowlDiameterCm: 0, storePackaging: false, diningSetting: 'store' },
+        { name: '蒜炒空心菜', fromLabel: false, inPackage: false, published: false, foodKey: '', method: 'stirfry', foodType: 'veg',
+          fatSource: 'ingredient', portionText: '一格菜', count: 0, weightLow: 100, weight: 120, weightHigh: 140,
+          proteinPer100g: 2.2, carbsPer100g: 3.1, fatPer100g: 0.3, oilSheen: 'light', separatedOil: false, soupOil: 'none',
+          bowlDiameterCm: 0, storePackaging: true, diningSetting: 'store' },
+        { name: '白飯', fromLabel: false, inPackage: false, published: false, foodKey: '白飯', method: 'plain', foodType: 'starch',
+          fatSource: 'ingredient', portionText: '半盒', count: 0, weightLow: 150, weight: 180, weightHigh: 210,
+          proteinPer100g: 3.1, carbsPer100g: 41, fatPer100g: 0.3, oilSheen: 'none', separatedOil: false, soupOil: 'none',
+          bowlDiameterCm: 0, storePackaging: true, diningSetting: 'store' }
+      ]
+    });
+    const mixedStage2 = JSON.stringify({
+      estimates: [
+        { index: 1, geo: '10x8x2cm x0.6', weight: 150, method: 'stirfry', oilSheen: 'light', separatedOil: false, soupOil: 'none' },
+        { index: 2, geo: '12x10x2cm x0.85', weight: 210, method: 'plain', oilSheen: 'none', separatedOil: false, soupOil: 'none' }
+      ]
+    });
+
+    const calls = [];
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      const body = JSON.parse(init.body);
+      calls.push({ model: m, body });
+      if (calls.length === 1) return response(200, okBody(mixedStage1));
+      return response(200, okBody(mixedStage2));
+    });
+
+    const job = { id: 'j-mix', images: [PHOTO, PHOTO], slots: [0, 2], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: true };
+    const res = plain(await app.get('analyzeJob')(job, {
+      apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
+    }));
+
+    assert.equal(calls.length, 2);
+    // Stage 1: slots [0, 2] accurately labeled + ULTRA_HIGH mediaResolution on both (hasNutritionLabel)
+    const s1Parts = calls[0].body.contents[0].parts;
+    assert.match(s1Parts[0].text, /1st top view, 2nd scale reference or nutrition label/);
+    assert.equal(s1Parts[1].text, '[Photo 1 — Top-down view]');
+    assert.deepEqual(s1Parts[2].mediaResolution, { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' });
+    assert.equal(s1Parts[3].text, '[Photo 2 — Scale reference / Nutrition facts label]');
+    assert.deepEqual(s1Parts[4].mediaResolution, { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' });
+
+    // Stage 2: ONLY the 2 unlabeled items + <locked_scale_anchors> for 無糖豆漿 + NO mediaResolution
+    const s2Parts = calls[1].body.contents[0].parts;
+    assert.match(s2Parts[0].text, /1\. 蒜炒空心菜\n2\. 白飯/);
+    assert.doesNotMatch(s2Parts[0].text, /1\. 無糖豆漿/);
+    assert.match(s2Parts[0].text, /<locked_scale_anchors>.*無糖豆漿: 400 g \(1 瓶 400ml\).*<\/locked_scale_anchors>/);
+    assert.match(s2Parts[0].text, /1st top view, 2nd scale reference or nutrition label/);
+    assert.equal(s2Parts.some(p => p.mediaResolution), false);
+
+    // Combined items: item 0 locked at 400g, items 1 & 2 get 2:1 weighted average with Stage 2
+    assert.equal(res.items[0].name, '無糖豆漿');
+    assert.equal(res.items[0].weight, 400);
+    assert.deepEqual(res.items[0].src.estimates, [400]);
+    assert.equal(res.items[1].name, '蒜炒空心菜');
+    assert.equal(res.items[1].weight, 130); // (120*2 + 150)/3 = 130
+    assert.deepEqual(res.items[1].src.estimates, [120, 150]);
+    assert.equal(res.items[2].name, '白飯');
+    assert.equal(res.items[2].weight, 190); // (180*2 + 210)/3 = 190
+    assert.deepEqual(res.items[2].src.estimates, [180, 210]);
+  });
+
+  test('submitAnalysis preserves slots [0, 2] and persists 1280px sent images so reload + retryJob does not downgrade to 1024px', async () => {
+    const fakeURL = { createObjectURL: () => 'blob:slot-test', revokeObjectURL() {} };
+    class BigImage {
+      set src(_v) { this.width = 2000; this.height = 1500; this.naturalWidth = 2000; this.naturalHeight = 1500; queueMicrotask(() => this.onload?.()); }
+    }
+    const mkCls = () => {
+      const s = new Set();
+      return { add: (...a) => a.forEach(x => s.add(x)), remove: (...a) => a.forEach(x => s.delete(x)),
+        toggle: (k, f) => (f === undefined ? (s.has(k) ? s.delete(k) : s.add(k)) : (f ? s.add(k) : s.delete(k))),
+        replace: (a, b) => { s.delete(a); s.add(b); }, contains: k => s.has(k) };
+    };
+    const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', checked: false,
+      removeAttribute() {}, setAttribute() {}, ...extra });
+    const els = {
+      '#mealNoteInput': mkEl(), '#hasNutritionLabel': mkEl({ checked: false }), '#labelHintRow': mkEl(), '#refRow': mkEl(),
+      '#selectedDate': mkEl({ value: '2026-12-06' }), '#mealTimeInput': mkEl({ value: '12:00' }), '#jobsPanel': mkEl(),
+      '#preview0': mkEl(), '#placeholder0': mkEl(), '#clearBtn0': mkEl(),
+      '#preview1': mkEl(), '#placeholder1': mkEl(), '#clearBtn1': mkEl(),
+      '#preview2': mkEl(), '#placeholder2': mkEl(), '#clearBtn2': mkEl(),
+      '[data-slot="0"]': mkEl(), '[data-slot="1"]': mkEl(), '[data-slot="2"]': mkEl()
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || null,
+      createElement: tag => (tag === 'canvas'
+        ? { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toDataURL() { return `data:image/jpeg;base64,W${this.width}H${this.height}`; } }
+        : mkEl()),
+      hidden: false, title: ''
+    };
+    const app = loadApp({
+      storage: { nutrilens_apikey_v1: 'KEY-SLOTS', nutrilens_apimodel_v1: 'gemini-4-neon' },
+      globals: { URL: fakeURL, Image: BigImage, document: doc }
+    });
+    app.run(`globalThis.__savedMap = new Map(); globalThis.__runJobs = [];
+      photos.saveForJob = (job, imgs) => { globalThis.__savedMap.set(job.id, [...imgs]); };
+      photos.getForJob = async id => globalThis.__savedMap.get(id) || [];
+      toast = () => {};
+      runJob = job => { globalThis.__runJobs.push({ id: job.id, slots: [...(job.slots || [])], images: [...job.images], imageInfo: job.imageInfo }); };`);
+
+    // Upload slot 0 (1024px) and slot 2 (1280px), skipping slot 1
+    await app.get('handleImage')({ type: 'image/jpeg', size: 500_000 }, 0);
+    await app.get('handleImage')({ type: 'image/jpeg', size: 500_000 }, 2);
+    await app.get('submitAnalysis')();
+
+    const first = plain(app.get('globalThis.__runJobs')[0]);
+    assert.deepEqual(first.slots, [0, 2]);
+    assert.deepEqual(first.imageInfo.map(i => i.slot), [0, 2]);
+    assert.equal(first.images[0], 'data:image/jpeg;base64,W1024H768');
+    assert.equal(first.images[1], 'data:image/jpeg;base64,W1280H960');
+    // Persisted in IDB: slot 2 kept at 1280px!
+    const persisted = plain(app.get('globalThis.__savedMap').get(first.id));
+    assert.deepEqual(persisted, ['data:image/jpeg;base64,W1024H768', 'data:image/jpeg;base64,W1280H960']);
+
+    // Simulate reload + Retry: restoreJobs restores slots [0, 2], retryJob loads 1280px slot 2 from IDB
+    app.get('restoreJobs')();
+    assert.deepEqual(plain(app.get('state').jobs[0].slots), [0, 2]);
+    assert.deepEqual(plain(app.get('state').jobs[0].images), []);
+    await app.get('retryJob')(first.id);
+    const retried = plain(app.get('globalThis.__runJobs')[1]);
+    assert.deepEqual(retried.slots, [0, 2]);
+    assert.equal(retried.images[1], 'data:image/jpeg;base64,W1280H960', 'retryJob must not downgrade slot 2 from 1280px to 1024px');
+
+    // Now test hasNutritionLabel checked AFTER uploading slot 0: persisted image is 1280px (not 1024px kept)
+    await app.get('handleImage')({ type: 'image/jpeg', size: 500_000 }, 0);
+    els['#hasNutritionLabel'].checked = true;
+    await app.get('submitAnalysis')();
+    const lblJob = plain(app.get('globalThis.__runJobs')[2]);
+    assert.deepEqual(lblJob.slots, [0]);
+    assert.deepEqual(plain(app.get('globalThis.__savedMap').get(lblJob.id)), ['data:image/jpeg;base64,W1280H960']);
+  });
+
+  test('runSuggest resolves route via resolveJobRoute (paid Neon medium) and sets outer timeout >= routeTimeout * 2 + 15_000', async () => {
+    const key = 'PAID-SUGGEST';
+    const timeouts = [];
+    const trackingTimeout = (fn, ms, ...args) => { timeouts.push(ms); return setTimeout(fn, ms, ...args); };
+    const mkEl = () => ({ value: '', textContent: '', innerHTML: '', disabled: false,
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      querySelector: () => ({ textContent: '' }), scrollIntoView() {} });
+    const els = Object.fromEntries(['#suggestModal', '#suggestNote', '#suggestLeft', '#suggestHint', '#suggestSlots', '#suggestPlaces',
+      '#dietPrefsSummary', '#suggestRunBtn', '#suggestResult'].map(k => [k, mkEl()]));
+    const doc = { addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-TW' },
+      querySelector: s => els[s] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || mkEl(),
+      createElement: mkEl, hidden: false, title: '' };
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12(key), until: Date.now() + 3600_000 })
+      },
+      globals: { document: doc, setTimeout: trackingTimeout }
+    });
+    const today = app.get('todayStr')();
+    app.get('db').resetGoals({ cal: 1200, p: 60, c: 120, f: 40 }, today);
+    app.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '午餐', cal: 600, p: 30, c: 60, f: 20, items: [] }]);
+    app.run('state.suggest = { slots: ["dinner"], result: null, avoid: [], busy: false, correcting: false, error: "", ctrl: null }');
+
+    const calls = [];
+    const reply = JSON.stringify({
+      meals: [{ slot: 'dinner', options: [{ title: '雞胸飯', place: '便當店', why: '剛好',
+        foods: [
+          { name: '雞胸', portion: '1 片', grams: 120, published: false, foodKey: '', method: 'plain', foodType: 'meat',
+            proteinPer100g: 25, carbsPer100g: 0, fatPer100g: 2 },
+          { name: '白飯', portion: '1 碗', grams: 150, published: false, foodKey: '白飯', method: 'plain', foodType: 'starch',
+            proteinPer100g: 3.1, carbsPer100g: 41, fatPer100g: 0.3 }
+        ] }] }],
+      tip: 'ok'
+    });
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls.push({ model: m, body: JSON.parse(init.body) });
+      return response(200, okBody(reply));
+    });
+    await app.get('runSuggest')();
+
+    assert.equal(calls[0].model, 'gemini-4-neon');
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'medium' });
+    assert.equal('temperature' in calls[0].body.generationConfig, false);
+    assert.ok(timeouts.includes(255_000), `expected outer timeout 255000ms for Gemini 4 suggest, got ${JSON.stringify(timeouts)}`);
+  });
+
+  test('runValidation preserves true slots [0, 2], honors #valHasLabel, and routes via resolveJobRoute with fixed model', async () => {
+    const key = 'PAID-VAL';
+    const mkCls = () => ({ add() {}, remove() {}, toggle() {}, contains: () => false });
+    const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', checked: false, ...extra });
+    const els = {
+      '#valBody': mkEl(), '#valLabel': mkEl({ value: '豆漿餐' }), '#valNote': mkEl({ value: '' }),
+      '#valCal': mkEl({ value: '400' }), '#valP': mkEl({ value: '20' }), '#valC': mkEl({ value: '40' }), '#valF': mkEl({ value: '15' }),
+      '#valStd': mkEl({ checked: true }), '#valPre': mkEl({ checked: false }), '#valRuns': mkEl({ value: '1' }),
+      '#valHasLabel': mkEl({ checked: true }), '#valCost': mkEl()
+    };
+    const doc = { addEventListener() {}, removeEventListener() {}, documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: s => els[s] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || null,
+      createElement: () => mkEl(), hidden: false, title: '' };
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12(key), until: Date.now() + 3600_000 })
+      },
+      globals: { document: doc }
+    });
+    app.run('toast = () => {};');
+    const val = app.get('validation');
+    val.images[0] = PHOTO; val.infos[0] = { w: 1280, h: 960, sentKB: 100 };
+    val.images[2] = PHOTO; val.infos[2] = { w: 1280, h: 960, sentKB: 100 };
+
+    const calls = [];
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls.push({ model: m, body: JSON.parse(init.body) });
+      return response(200, okBody(sampleStandardReply));
+    });
+
+    await app.get('runValidation')();
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].model, 'gemini-4-hydrogen');
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'high' });
+    const parts = calls[0].body.contents[0].parts;
+    assert.match(parts[0].text, /1st top view, 2nd scale reference or nutrition label/);
+    assert.match(parts[0].text, /<nutrition_label_hint>/);
+    assert.equal(parts[1].text, '[Photo 1 — Top-down view]');
+    assert.equal(parts[3].text, '[Photo 2 — Scale reference / Nutrition facts label]');
+    assert.deepEqual(parts[4].mediaResolution, { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' });
+    const saved = plain(val.cases());
+    assert.equal(saved.length, 1);
+    assert.deepEqual(saved[0].slots, [0, 2]);
+    assert.equal(saved[0].hasNutritionLabel, true);
+    assert.equal(saved[0].model, 'gemini-4-hydrogen');
+  });
+});
+

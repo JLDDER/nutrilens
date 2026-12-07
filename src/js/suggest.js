@@ -172,17 +172,25 @@ async function runSuggest({ more = false } = {}) {
   const prompt = buildSuggestPrompt({ lang, now, left, plan, note, avoid, diet: prefs.diet,
     places: prefs.places.map(id => SUGGEST_PLACES[id]), eaten: [...new Set(mealsOn(ctxDate).map(m => m.name))].slice(0, 12),
     favorites: db.favs().slice(0, CONFIG.suggest.maxFavorites) });
-  const ctrl = new AbortController(), timer = armTimeout(() => ctrl.abort('TIMEOUT'), CONFIG.gemini.timeoutMs);
+  const ctrl = new AbortController();
+  let timer = null, outerTimeoutMs = CONFIG.gemini.timeoutMs;
   Object.assign(s, { busy: true, correcting: false, error: '', ctrl }); renderSuggest();
   // Diagnostics like an analysis (no note or restriction text): which models answered, searches, errors.
   const rec = { id: uid().slice(0, 8), at: new Date().toISOString(), mode: 'api', analysisMode: 'suggest', model: db.model(), lang,
     promptVersion: CONFIG.suggest.promptVersion, slots: reqSlots, runs: [], outcome: 'unknown', ua: navigator.userAgent };
-  const ask = text => gemini.generateWithFallback({
-    key, model: db.model(), parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec,
-    autoMode: isAutoModel(), freeModel: keyTierCache.get(key)?.freeFlash || CONFIG.gemini.defaultModel
-  });
   let arrived = false;
   try {
+    const route = await resolveJobRoute(key, {}, { signal: ctrl.signal });
+    rec.model = route.model;
+    rec.route = route.routeKind;
+    const routeTimeout = route.timeoutMs || CONFIG.gemini.modelTimeoutMs;
+    outerTimeoutMs = Math.max(CONFIG.gemini.timeoutMs, routeTimeout * 2 + 15_000);
+    timer = armTimeout(() => ctrl.abort('TIMEOUT'), outerTimeoutMs);
+    const ask = text => gemini.generateWithFallback({
+      key, model: route.model, parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec,
+      backups: route.backups, thinkingLevel: route.thinkingLevel, timeoutMs: route.timeoutMs,
+      autoMode: !!route.auto, freeModel: route.freeModel
+    });
     const first = await ask(prompt.user);
     if (suggestCacheSig() !== reqSig) { rec.outcome = 'stale'; return; }
     let result = { ...parseSuggestions(first.parsed, plan), plan };
@@ -210,7 +218,7 @@ async function runSuggest({ more = false } = {}) {
     const reason = ctrl.signal.reason;
     rec.outcome = reason === 'TIMEOUT' ? 'timeout' : ctrl.signal.aborted ? 'cancelled' : 'error';
     rec.error = String(err.message || err).slice(0, 300);
-    s.error = reason === 'TIMEOUT' ? t('analysisTimeout', { n: CONFIG.gemini.timeoutMs / 1000 }) : ctrl.signal.aborted ? '' : friendlyError(err);
+    s.error = reason === 'TIMEOUT' ? t('analysisTimeout', { n: outerTimeoutMs / 1000 }) : ctrl.signal.aborted ? '' : friendlyError(err);
   } finally {
     clearTimeout(timer); Object.assign(s, { busy: false, correcting: false, ctrl: null }); renderSuggest();
     perfLog.push(rec);

@@ -115,6 +115,40 @@ const dataUrlToPart = url => {
 };
 
 /**
+ * Builds interleaved [slot label text, inline_data] parts for meal photos using original slot indices (0/1/2).
+ * Attaches Gemini-only per-part mediaResolution (ULTRA_HIGH) on eligible Gemini 3/4 models; never on Claude. Pure.
+ */
+function buildImageParts(images = [], slots = null, opts = {}) {
+  const list = Array.isArray(images) ? images.filter(Boolean) : [];
+  if (!list.length) return [];
+  const { model = '', hasNutritionLabel = false, useUltraHigh = true, isClaude = IS_CLAUDE } = opts;
+  const allowMediaRes = !isClaude && useUltraHigh !== false && CONFIG.gemini.mediaResModelsRe.test(String(model || ''));
+  const parts = [];
+  list.forEach((url, k) => {
+    const slot = Array.isArray(slots) && Number.isInteger(slots[k]) ? slots[k] : k;
+    const label = slot === 0
+      ? (hasNutritionLabel && list.length === 1 ? '[Photo 1 — Meal / Nutrition facts label]' : `[Photo ${k + 1} — Top-down view]`)
+      : slot === 1 ? `[Photo ${k + 1} — ~45° side view for thickness/height]`
+      : slot === 2 ? `[Photo ${k + 1} — Scale reference / Nutrition facts label]`
+      : `[Photo ${k + 1}]`;
+    parts.push({ text: label });
+    const imgPart = dataUrlToPart(url);
+    if (allowMediaRes && (hasNutritionLabel || slot === CONFIG.image.labelSlot)) {
+      imgPart.mediaResolution = { level: CONFIG.image.labelMediaResolution };
+    }
+    parts.push(imgPart);
+  });
+  return parts;
+}
+
+/** Strips per-part mediaResolution from a parts array (used for non-3/4 models and HTTP 400 fallback). Pure. */
+const stripMediaResolution = parts => (Array.isArray(parts) ? parts : []).map(p => {
+  if (!p || !p.mediaResolution) return p;
+  const { mediaResolution: _drop, ...rest } = p;
+  return rest;
+});
+
+/**
  * Thinking settings to try, in order. Default "dynamic thinking" adds tens of
  * seconds, so request a bounded level (or the routed overrideLevel for Gemini 4):
  *  - 2.5 family uses thinkingBudget (2.5 Pro cannot go below 128);
@@ -137,9 +171,25 @@ function thinkingAttemptsFor(model, overrideLevel = null) {
   return [null];
 }
 
+/** Minimum-'low' thinking floor shared by standard, precise and weight tasks so 3.x Flash/Flash-Lite never drops to 'minimal'. Pure. */
+function thinkingAttemptsMinLow(model, overrideLevel) {
+  const a = thinkingAttemptsFor(model, overrideLevel);
+  return a[0]?.thinkingLevel === 'minimal' ? a.slice(1) : a;
+}
+
 /** Errors that switching models cannot fix: bad request (400) and key problems (401/403).
  *  Only these stop the fallback chain; 404 (unknown model), 429 and 5xx move on to a backup. */
 const isRetryableError = err => ![400, 401, 403].includes(err.status);
+
+/** True ONLY when an HTTP 400/403/429 explicitly indicates Google Search tool unavailability/entitlement/conflict.
+ *  Transient RPM 429 bursts return false so Google Search is never disabled for 12 hours on a routine rate limit. Pure. */
+function isSearchError(status, err) {
+  const text = `${err?.message || ''} ${err?.details ? JSON.stringify(err.details) : ''}`;
+  if (status === 400) return /search|tool|ground|response_schema|mime_type|unsupported/i.test(text);
+  if (status === 403) return !/API_KEY_INVALID|API key not valid/i.test(text);
+  if (status === 429) return /search|tool|ground|limit:\s*0|free[_ -]?tier/i.test(text);
+  return false;
+}
 
 async function apiError(res) {
   const body = await res.json().catch(() => ({}));
@@ -158,6 +208,8 @@ function parseNutritionResponse(data) {
 /** What one generateContent call asks for and how its answer is read. */
 const NUTRITION_TASK = {
   get schema() { return NUTRITION_SCHEMA; },
+  search: true,
+  thinking: thinkingAttemptsMinLow,
   parse: parseNutritionResponse,
   summarize: result => ({
     responseChars: result.responseChars,
@@ -166,10 +218,28 @@ const NUTRITION_TASK = {
   })
 };
 
-/** Whether to offer Google Search to the model: off for CONFIG.gemini.searchOffHours after a key could not use it. */
+/** Whether to offer Google Search to the model: off for CONFIG.gemini.searchOffHours per API key hash.
+ *  Stored as JSON { hash, until } (backward-compatibly reads legacy numeric timestamp strings). */
 const webSearch = {
-  available: () => !(Number(store.str(STORAGE_KEYS.searchOff)) > Date.now()),
-  turnOff: () => store.setStr(STORAGE_KEYS.searchOff, String(Date.now() + CONFIG.gemini.searchOffHours * 3600_000))
+  available(key = db.apiKey()) {
+    const raw = store.str(STORAGE_KEYS.searchOff);
+    if (!raw) return true;
+    const now = Date.now();
+    if (/^\d+$/.test(raw.trim())) return !(Number(raw) > now);
+    try {
+      const parsed = JSON.parse(raw);
+      const until = Number(parsed?.until);
+      if (!(until > now)) return true;
+      const savedHash = typeof parsed?.hash === 'string' ? parsed.hash : '';
+      const curHash = keyHash(key);
+      if (savedHash && curHash && savedHash !== curHash) return true;
+      return false;
+    } catch { return true; }
+  },
+  turnOff(key = db.apiKey()) {
+    store.set(STORAGE_KEYS.searchOff, { hash: keyHash(key), until: Date.now() + CONFIG.gemini.searchOffHours * 3600_000 });
+  },
+  reset() { store.del(STORAGE_KEYS.searchOff); }
 };
 
 /** A Gemini responseSchema as standard JSON Schema text, fields in their propertyOrdering (reasoning first). */
@@ -360,24 +430,31 @@ const gemini = {
     return { ...saved, serviceTier };
   },
 
-  /** One model, one logical request. Only a 400 that names the thinking setting triggers a re-send. */
+  /** One model, one logical request. Handles 400 mediaResolution strip, search-tool fallback, and thinking fallback. */
   async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK, thinkingLevel = null }) {
     if (IS_CLAUDE) return claudeAI.generate({ model, parts, system, signal, run, task });
     const startedAt = Date.now();
-    const generationConfig = { responseMimeType: 'application/json', temperature: CONFIG.gemini.temperature, responseSchema: task.schema };
+    const omitTemp = CONFIG.gemini.omitTemperatureRe.test(model);
+    const generationConfig = {
+      responseMimeType: 'application/json',
+      ...(omitTemp ? {} : { temperature: CONFIG.gemini.temperature }),
+      responseSchema: task.schema
+    };
     const url = `${CONFIG.gemini.apiBase}/models/${encodeURIComponent(model)}:generateContent`;
     const attempts = task.thinking ? task.thinking(model, thinkingLevel) : thinkingAttemptsFor(model, thinkingLevel);
-    // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Free keys often may not use
-    // it: the answer is then 429 (as "quota exceeded", even with plenty of requests left) or a 400/403 naming it. The same
-    // request goes again without it, and search stays off for a while so later requests do not waste a call.
-    let res, thinking = null, tools = task.search && webSearch.available() ? [{ google_search: {} }] : null;
+    const allowMediaRes = CONFIG.gemini.mediaResModelsRe.test(model);
+    let reqParts = allowMediaRes ? parts : stripMediaResolution(parts);
+    let mediaResStripped = !allowMediaRes || !reqParts.some(p => p?.mediaResolution);
+    // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Only errors that
+    // explicitly indicate search unavailability/entitlement/conflict turn it off (never routine RPM 429 bursts).
+    let res, thinking = null, tools = task.search && webSearch.available(key) ? [{ google_search: {} }] : null;
     for (let i = 0; i < attempts.length;) {
       const cfg = attempts[i];
       thinking = cfg;
       const body = {
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
         ...(tools ? { tools } : {}),
-        contents: [{ role: 'user', parts }],
+        contents: [{ role: 'user', parts: reqParts }],
         generationConfig: cfg ? { ...generationConfig, thinkingConfig: cfg } : generationConfig
       };
       const attemptStart = Date.now();
@@ -395,8 +472,14 @@ const gemini = {
       if (res.status !== 400 && !(tools && (res.status === 429 || res.status === 403))) break;
       const err = await apiError(res);
       if (isPaidOnlyModel(model) && isPaidOnlyQuotaError(err)) throw err;
-      if (tools && (res.status === 429 || /search|tool|ground/i.test(err.message))) {
-        tools = null; webSearch.turnOff(); if (run) run.searchOff = res.status;
+      if (res.status === 400 && !mediaResStripped && /media_resolution|mediaResolution|unknown name/i.test(err.message)) {
+        reqParts = stripMediaResolution(reqParts);
+        mediaResStripped = true;
+        if (run) run.mediaResFallback = true;
+        continue;
+      }
+      if (tools && isSearchError(res.status, err)) {
+        tools = null; webSearch.turnOff(key); if (run) run.searchOff = res.status;
         continue;
       }
       if (res.status !== 400 || !/thinking/i.test(err.message) || i === attempts.length - 1) throw err;   // would fail the same way again
@@ -419,7 +502,8 @@ const gemini = {
     result.meta = {
       ms: Date.now() - startedAt, attempts: run?.attempts.length ?? 1, thinking,
       thinkingLevel: thinking?.thinkingLevel || null, searches, searchOffered,
-      thoughts: usage.thoughtsTokenCount ?? 0, prompt: usage.promptTokenCount ?? 0, out: usage.candidatesTokenCount ?? 0
+      thoughts: usage.thoughtsTokenCount ?? 0, prompt: usage.promptTokenCount ?? 0,
+      out: usage.candidatesTokenCount ?? 0, cached: usage.cachedContentTokenCount ?? 0
     };
     console.info('[NutriLens] Gemini', model, result.meta);
     return result;
@@ -512,10 +596,23 @@ function demoAnalysis(note, angleCount) {
 }
 
 function parseJsonText(data) {
-  const text = data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-  if (!text) throw new Error(data.promptFeedback?.blockReason ? `Blocked: ${data.promptFeedback.blockReason}` : t('emptyResult'));
+  const cand = data?.candidates?.[0];
+  const rawParts = cand?.content?.parts;
+  const parts = Array.isArray(rawParts) ? rawParts : [];
+  const text = parts.filter(p => p && !p.thought).map(p => p.text || '').join('');
+  const finishReason = cand?.finishReason || '';
+  const diagError = () => {
+    if (data?.promptFeedback?.blockReason) return new Error(`Blocked: ${data.promptFeedback.blockReason}`);
+    if (finishReason === 'MAX_TOKENS' || finishReason === 'SAFETY') {
+      const err = new Error(`${t('emptyResult')} (${finishReason})`);
+      err.finishReason = finishReason;
+      return err;
+    }
+    return new Error(t('emptyResult'));
+  };
+  if (!text) throw diagError();
   try { return { parsed: JSON.parse(extractJsonText(text)), chars: text.length }; }
-  catch { throw new Error(t('emptyResult')); }        // e.g. output cut off by MAX_TOKENS
+  catch { throw diagError(); }
 }
 
 const PRECISE_TASK = {
@@ -527,10 +624,7 @@ const PRECISE_TASK = {
     return { name: parsed.name, reasoning: parsed.reasoning, rawItems: parsed.items, packageKcal: num(parsed.packageKcal, 0), responseChars: chars };
   },
   /** Precise mode gives every model at least 'low' thinking: with 'minimal', Flash-Lite answered the same photo with 28 g and 112 g carbs. */
-  thinking: (model, overrideLevel) => {
-    const a = thinkingAttemptsFor(model, overrideLevel);
-    return a[0]?.thinkingLevel === 'minimal' ? a.slice(1) : a;
-  },
+  thinking: thinkingAttemptsMinLow,
   summarize: r => ({
     responseChars: r.responseChars, packageKcal: r.packageKcal,
     items: r.rawItems.map(i => ({ n: i.name, key: i.foodKey, m: i.method, t: i.foodType, u: i.portionText,
@@ -562,30 +656,56 @@ const SUGGEST_TASK = {
   summarize: r => ({ meals: Array.isArray(r.parsed?.meals) ? r.parsed.meals.length : 0 })
 };
 
+/** Maps a Stage 2 opinion aligned to `unlabeledItems` back into full `totalLen`-sized arrays (`fromLabel` indices stay empty). Pure. */
+function remapAlignedEstimates(aligned, unlabeledIdx, totalLen) {
+  if (unlabeledIdx.length === totalLen) return aligned;
+  const weights = Array(totalLen).fill(NaN), methods = Array(totalLen).fill('');
+  const sheens = Array(totalLen).fill(''), seps = Array(totalLen).fill(null), soups = Array(totalLen).fill('');
+  unlabeledIdx.forEach((origIdx, j) => {
+    weights[origIdx] = aligned.weights[j];
+    methods[origIdx] = aligned.methods[j];
+    sheens[origIdx] = aligned.sheens[j];
+    seps[origIdx] = aligned.seps[j];
+    soups[origIdx] = aligned.soups[j];
+  });
+  return { weights, methods, sheens, seps, soups };
+}
+
 /** Precise pipeline: main analysis (with fallback), then parallel weight cross-check(s)
  *  (single Hydrogen low with 2:1 weighting for paid Gemini 4; two Flash-Lite models for free Flash). */
 async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, thinkingLevel = null, timeoutMs = null,
   autoMode = false, freeModel = null }) {
+  const hasNutritionLabel = Boolean(job.hasNutritionLabel);
+  const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
   const prompt = buildPrecisePrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
-    hasNutritionLabel: Boolean(job.hasNutritionLabel) });
-  const images = job.images.map(dataUrlToPart);
+    hasNutritionLabel, slots });
+  const stage1Images = buildImageParts(job.images, slots, { model, hasNutritionLabel });
   const main = await gemini.generateWithFallback({
-    key, model, parts: [{ text: prompt.user }, ...images], system: prompt.system, signal, rec, task: PRECISE_TASK, backups,
+    key, model, parts: [{ text: prompt.user }, ...stage1Images], system: prompt.system, signal, rec, task: PRECISE_TASK, backups,
     thinkingLevel, timeoutMs, autoMode, freeModel
   });
 
   // Skip Stage 2 if there are no photos OR every item already came straight from a visible nutrition label.
-  const needsWeightCheck = images.length > 0 && main.rawItems.some(it => it.fromLabel !== true);
+  const unlabeledIdx = main.rawItems.map((it, i) => (it.fromLabel === true ? -1 : i)).filter(i => i >= 0);
+  const needsWeightCheck = job.images.length > 0 && unlabeledIdx.length > 0;
   const usePaidWeights = !IS_CLAUDE && isPaidOnlyModel(main.modelUsed);
   const weightModels = needsWeightCheck
     ? (IS_CLAUDE ? CONFIG.claude.weightModels : usePaidWeights ? CONFIG.precise.paidWeightModels : CONFIG.precise.weightModels)
     : [];
   const weightTimeout = usePaidWeights ? CONFIG.precise.paidWeightTimeoutMs : CONFIG.precise.weightTimeoutMs;
   const mainWeight = usePaidWeights ? 2 : 1;
+  const isMixedMeal = unlabeledIdx.length > 0 && unlabeledIdx.length < main.rawItems.length;
+  const unlabeledItems = isMixedMeal ? unlabeledIdx.map(i => main.rawItems[i]) : main.rawItems;
+  const lockedAnchors = isMixedMeal
+    ? main.rawItems.filter(it => it.fromLabel === true && num(it.weight, 0) > 0)
+      .map(it => ({ name: it.name, weight: it.weight, portionText: it.portionText || '' }))
+    : [];
   let opinions = [];
   if (weightModels.length) {
     onStage?.(2);                                     // the portions are checked next
-    const wp = buildWeightPrompt(main.rawItems, job.note, job.refs || [], job.images.length);
+    const wp = buildWeightPrompt(unlabeledItems, job.note, job.refs || [], {
+      imageCount: job.images.length, slots, hasNutritionLabel, lockedAnchors
+    });
     const started = Date.now();
     const settled = await Promise.allSettled(weightModels.map(async m => {
       const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
@@ -594,12 +714,13 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
       const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), weightTimeout);
       const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
       rec?.runs.push(run);
+      const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, useUltraHigh: false });
       try {
-        const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...images], system: wp.system, signal: ctrl.signal,
-          run, task: WEIGHT_TASK, thinkingLevel: usePaidWeights ? 'low' : null });
+        const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...stage2Images], system: wp.system,
+          signal: ctrl.signal, run, task: WEIGHT_TASK, thinkingLevel: usePaidWeights ? 'low' : null });
         Object.assign(run, { result: 'ok', endMs: Date.now() - started });
-        const aligned = alignEstimates(r.parsed, main.rawItems.length);
-        return aligned.weights.some(Number.isFinite) ? aligned : null;
+        const aligned = alignEstimates(r.parsed, unlabeledItems.length);
+        return aligned.weights.some(Number.isFinite) ? remapAlignedEstimates(aligned, unlabeledIdx, main.rawItems.length) : null;
       } catch (e) {
         Object.assign(run, {
           result: ctrl.signal.reason === 'MODEL_TIMEOUT' ? 'timeout' : 'error', error: String(e.message || e).slice(0, 200), endMs: Date.now() - started
@@ -670,6 +791,7 @@ function createDiagnosticRecord(job, model, mode, analysisMode = 'standard') {
   return {
     id: job.id, at: new Date().toISOString(), mode, analysisMode, model, lang: job.lang,
     hasNutritionLabel: Boolean(job.hasNutritionLabel),
+    slots: Array.isArray(job.slots) ? [...job.slots] : (job.images || []).map((_, i) => i),
     promptVersion: analysisMode === 'precise' ? CONFIG.precise.promptVersion : CONFIG.gemini.promptVersion,
     images: job.imageInfo, refs: job.refs || [], payloadKB: (job.imageInfo || []).reduce((a, i) => a + (i.sentKB || 0), 0), noteChars: job.note.length,
     net: { type: conn.effectiveType, rttMs: conn.rtt, downlinkMbps: conn.downlink, saveData: conn.saveData, online: navigator.onLine },
@@ -697,9 +819,11 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
   if (mode === 'precise') {
     return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, thinkingLevel, timeoutMs, autoMode, freeModel });
   }
+  const hasNutritionLabel = Boolean(job.hasNutritionLabel);
+  const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
   const prompt = buildNutritionPrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
-    hasNutritionLabel: Boolean(job.hasNutritionLabel) });
-  const parts = [{ text: prompt.user }, ...job.images.map(dataUrlToPart)];
+    hasNutritionLabel, slots });
+  const parts = [{ text: prompt.user }, ...buildImageParts(job.images, slots, { model, hasNutritionLabel })];
   return gemini.generateWithFallback({ key: apiKey, model, parts, system: prompt.system, signal, rec, backups,
     thinkingLevel, timeoutMs, autoMode, freeModel });
 }

@@ -42,7 +42,7 @@ const STORAGE_KEYS = {
   scaleRefsOn: 'nutrilens_scale_refs_on_v1', // ids ticked in the photo area; kept between meals (same table, same chopsticks)
   suggestPrefs: 'nutrilens_suggest_prefs_v1', // { places: [SUGGEST_PLACES id], diet: 'restrictions' } for meal suggestions
   suggestCache: 'nutrilens_suggest_cache_v1', // today's last suggestion: { v, date, sig, slots, note, result, avoid }
-  searchOff: 'nutrilens_search_off_until_v1'  // ms timestamp: Google Search is not offered to the model until then
+  searchOff: 'nutrilens_search_off_until_v1'  // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
 };
 
 const AUTO_MODEL = 'auto';
@@ -67,8 +67,12 @@ const CONFIG = {
      *  within modelTimeoutMs). A request answered in time costs exactly one request. */
     backupModels: ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
     temperature: 0.2,
+    /** Gemini 4 and 3.6+ deprecate temperature; omit it on matching models while 2.5–3.5 retain 0.2. */
+    omitTemperatureRe: /^gemini-(?:4|3\.[6-9])/i,
+    /** Models that support per-part mediaResolution (e.g. ULTRA_HIGH for nutrition facts labels). */
+    mediaResModelsRe: /^gemini-[34]/i,
     /** Bump when the prompt or schema changes; stored in each diagnostics record. */
-    promptVersion: 7,
+    promptVersion: 8,
     /** Per model: at peak hours a model may hang instead of answering 503, so after this
      *  long its request is cancelled and the next model is tried (a cancelled request may
      *  still count against that model's quota on Google's side). */
@@ -102,7 +106,7 @@ const CONFIG = {
     weightTimeoutMs: 30_000,
     paidWeightModels: ['gemini-4-hydrogen'],
     paidWeightTimeoutMs: 45_000,
-    promptVersion: 14,
+    promptVersion: 15,
     /** A re-estimate outside main ÷ 3 … main × 3 is treated as a misread and ignored. */
     maxWeightRatio: 3,
     /** A printed package total only rescales the package's own estimated items when it needs a factor in this range;
@@ -111,7 +115,8 @@ const CONFIG = {
   },
   /** Photos are sent at maxDim (1024 px preserves watch/ruler edges, oil sheen and marbling). The third slot (scale
    *  reference or nutrition label) is sent at labelMaxDim so small print stays legible (1.5 g vs 15 g, 每份 vs 每 100 公克). */
-  image: { maxDim: 1024, jpegQuality: 0.85, labelSlot: 2, labelMaxDim: 1280, labelJpegQuality: 0.85 },
+  image: { maxDim: 1024, jpegQuality: 0.85, labelSlot: 2, labelMaxDim: 1280, labelJpegQuality: 0.85,
+    labelMediaResolution: 'MEDIA_RESOLUTION_ULTRA_HIGH' },
   /** Meal photos are kept in IndexedDB; by default those older than retentionDays are deleted at startup. */
   photos: { dbName: 'nutrilens_photos', retentionDays: 90, cloudPx: 512 },
   /** Share images: 1080 px wide; maxPixels keeps long day images under mobile canvas limits. */
@@ -124,7 +129,7 @@ const CONFIG = {
   /** Measured scale references (see PORTION_GUIDE): list size and text lengths. */
   scaleRefs: { max: 12, nameMax: 30, sizeMax: 30 },
   /** Meal suggestions: options per meal, text limits, favorites offered to the model, titles kept for "換一批". */
-  suggest: { optionsPerMeal: 3, noteMax: 100, dietMax: 200, maxFavorites: 10, maxAvoid: 30, promptVersion: 5,
+  suggest: { optionsPerMeal: 3, noteMax: 100, dietMax: 200, maxFavorites: 10, maxAvoid: 30, promptVersion: 6,
     /** "Close to target" within nearWithin; flagged when protein is short or fat over by these shares; sent back for a fix
      *  when calories are off by more than correctAbove or protein is short by more than proteinShortAbove. */
     nearWithin: 0.1, fatOverAbove: 0.3, correctAbove: 0.15, proteinShortAbove: 0.2 },

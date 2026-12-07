@@ -117,9 +117,10 @@ describe('7. physical ceiling', () => {
 });
 
 describe('8–9. photos and prompt', () => {
-  test('photos go at 1024 px; prompt v14', () => {
+  test('photos go at 1024 px; prompt v15 (>= v14)', () => {
     assert.equal(fn('CONFIG').image.maxDim, 1024);
-    assert.equal(fn('CONFIG').precise.promptVersion, 14);
+    assert.ok(fn('CONFIG').precise.promptVersion >= 14);
+    assert.equal(fn('CONFIG').precise.promptVersion, 15);
   });
 });
 

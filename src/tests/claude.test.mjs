@@ -95,6 +95,40 @@ describe('Claude build: AI calls', () => {
     code = 'cancelled';
     await assert.rejects(run(new AbortController().signal), e => e.name === 'AbortError');
   });
+
+  test('Wave A: Claude path preserves slot labels and mixed-meal locked anchors without mediaResolution or google_search', async () => {
+    const mixedMain = {
+      reasoning: '豆漿來自標示，白飯依圖估算', name: '豆漿配白飯', packageKcal: 0,
+      items: [
+        { name: '無糖豆漿', fromLabel: true, inPackage: false, published: false, foodKey: '', method: 'plain', foodType: 'other',
+          fatSource: 'ingredient', portionText: '1 瓶 400ml', count: 1, weightLow: 400, weight: 400, weightHigh: 400,
+          proteinPer100g: 3.4, carbsPer100g: 1.5, fatPer100g: 1.9, oilSheen: 'none', separatedOil: false, soupOil: 'none',
+          bowlDiameterCm: 0, storePackaging: false, diningSetting: 'store' },
+        { ...mainAnswer.items[0] }
+      ]
+    };
+    const { app, calls } = claudeApp({
+      reply: prompt => (prompt.includes('"estimates"')
+        ? { text: JSON.stringify(weightAnswer), truncated: false, modelTierApplied: 'default' }
+        : { text: JSON.stringify(mixedMain), truncated: false, modelTierApplied: 'default' })
+    });
+    const parts = plain(app.get('buildImageParts')([PHOTO, PHOTO], [0, 2], { model: 'tier:default', hasNutritionLabel: true }));
+    assert.equal(parts.some(p => 'mediaResolution' in p), false, 'Claude buildImageParts must never attach mediaResolution');
+
+    const job = { id: 'j-cl-mix', images: [PHOTO, PHOTO], slots: [0, 2], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: true };
+    const res = plain(await app.get('analyzeJob')(job, {
+      apiKey: 'claude', model: 'tier:default', signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
+    }));
+    assert.equal(calls.length, 3);
+    assert.ok(calls.every(c => !('tools' in c.opts) && !('mediaResolution' in c.opts) && c.opts.images.length === 2));
+    assert.match(calls[0].prompt, /\[Photo 1 — Top-down view\]/);
+    assert.match(calls[0].prompt, /\[Photo 2 — Scale reference \/ Nutrition facts label\]/);
+    assert.match(calls[1].prompt, /<locked_scale_anchors>.*無糖豆漿: 400 g/);
+    assert.match(calls[1].prompt, /1\. 白飯/);
+    assert.doesNotMatch(calls[1].prompt, /1\. 無糖豆漿/);
+    assert.equal(res.items[0].weight, 400);
+    assert.equal(res.items[1].weight, 200);
+  });
 });
 
 describe('Claude build: cloud records', () => {

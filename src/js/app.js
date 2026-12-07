@@ -124,7 +124,7 @@ async function submitAnalysis() {
 
   // If the user ticked "nutrition facts label" after choosing photos, re-downscale any 1024px slot up to labelMaxDim.
   const images = [...snapImages];
-  const imageInfo = [...snapInfo];
+  const imageInfo = activeSlots.map((slot, k) => (snapInfo[k] ? { ...snapInfo[k], slot } : null));
   if (hasNutritionLabel) {
     const { labelMaxDim } = CONFIG.image;
     await Promise.all(activeSlots.map(async (slot, k) => {
@@ -132,16 +132,19 @@ async function submitAnalysis() {
       const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
       if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
       const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
-      if (upgraded) { images[k] = upgraded.data; imageInfo[k] = upgraded.info; }
+      if (upgraded) { images[k] = upgraded.data; imageInfo[k] = { ...upgraded.info, slot }; }
     }));
   }
 
   /** @type {AnalysisJob} */
   const job = { id: uid().slice(0, 8), at: Date.now(), date, time,
-    note, images, thumb: snapThumb, imageInfo: imageInfo.filter(Boolean), lang, status: 'running', startedAt: Date.now(),
-    refs, hasNutritionLabel };   // references & label hint only apply with a photo
+    note, images, slots: activeSlots, thumb: snapThumb, imageInfo: imageInfo.filter(Boolean), lang, status: 'running',
+    startedAt: Date.now(), refs, hasNutritionLabel };   // references & label hint only apply with a photo
   state.jobs.push(job);
-  photoHooks.saveForJob(job, snapKept.filter(Boolean));
+  const persistedImages = activeSlots
+    .map((slot, k) => ((hasNutritionLabel || slot === CONFIG.image.labelSlot) ? images[k] : (snapKept[k] || images[k])))
+    .filter(Boolean);
+  photoHooks.saveForJob(job, persistedImages);
   persistJobs(); renderJobs(); if (!IS_CLAUDE) toast(t('jobQueued'));   // the Claude build's card says it already
   runJob(job);
 }
@@ -673,6 +676,7 @@ function clearAll() {
   state.suggest = null;
   validation.ctrl?.abort?.('USER');
   validation.images = [null, null, null]; validation.infos = [null, null, null];
+  validation.files = [null, null, null]; validation.hasNutritionLabel = false;
   const weightInput = $('#dailyWeightInput'); if (weightInput) weightInput.value = '';
   clearToasts({ keepAction: false });
   modal.close(); toast(t('cleared')); renderAll();
@@ -826,15 +830,17 @@ function saveApiSettings() {
     store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
     modal.close(); toast(t('keySaved', { m: claudeAI.label(model) })); return;
   }
+  const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
   const key = $('#apiKeyInput').value.trim();
   store.setStr(STORAGE_KEYS.apiKey, key); store.setStr(STORAGE_KEYS.model, model);
+  if (key !== prevKey) webSearch.reset();
   store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
   if (key && !keyTierCache.get(key)) ensureKeyTier(key).then(() => renderTierStatus()).catch(() => {});
   updateApiDot(); modal.close(); renderBanner();
   toast(t('keySaved', { m: model === AUTO_MODEL ? t('modelAutoTag') : model }));
 }
 function clearApiKey() {
-  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear();
+  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear(); webSearch.reset();
   $('#apiKeyInput').value = ''; $('#apiVerifyStatus').classList.add('hidden');
   dirtyGuard.clear('apiModal');
   renderTierStatus();
@@ -1127,7 +1133,7 @@ function bindEvents() {
     const el = e.target;
     if (el.dataset.upload !== undefined) handleImage(el.files[0], Number(el.dataset.upload), el);
     else if (el.dataset.valPhoto !== undefined) onValidationPhoto(el);
-    else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre') updateValidationCost();
+    else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre' || el.id === 'valHasLabel') updateValidationCost();
     else if (el.dataset.calc && el.type === 'text') onCalcCommit(el);
     else if (el.name === 'obGender' || el.name === 'obActivity' || el.name === 'obGoal') {
       if (el.name === 'obGender') $$('input[name="obGender"]').forEach(r => setFieldError(r, $('#obGoalError'), ''));

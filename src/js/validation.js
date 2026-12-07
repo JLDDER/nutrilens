@@ -9,7 +9,8 @@
  * fallback) so the modes are compared on equal terms. Results are kept without photos. */
 const VAL_RUNS = [1, 2, 3];
 const validation = {
-  images: [null, null, null], infos: [null, null, null], ctrl: null, progress: '',
+  images: [null, null, null], infos: [null, null, null], files: [null, null, null],
+  hasNutritionLabel: false, ctrl: null, progress: '',
   opts: { std: true, pre: true, runs: 3 },
   cases: () => store.get(STORAGE_KEYS.validation, []),
   save: list => store.set(STORAGE_KEYS.validation, list.slice(-60))
@@ -50,9 +51,10 @@ const pct = v => (v === null || v === undefined ? '—' : `${v > 0 ? '+' : ''}${
 const accuracy = agg => (agg ? `${Math.max(0, 100 - agg.mape).toFixed(0)}%` : '—');
 
 function syncValidationOpts() {
-  const stdEl = $('#valStd'), preEl = $('#valPre'), runsEl = $('#valRuns');
+  const stdEl = $('#valStd'), preEl = $('#valPre'), runsEl = $('#valRuns'), lblEl = $('#valHasLabel');
   if (stdEl) validation.opts.std = !!stdEl.checked;
   if (preEl) validation.opts.pre = !!preEl.checked;
+  if (lblEl) validation.hasNutritionLabel = !!lblEl.checked;
   if (runsEl) {
     const r = Number(runsEl.value);
     if (VAL_RUNS.includes(r)) validation.opts.runs = r;
@@ -134,6 +136,10 @@ function renderValidation() {
 
     <div class="space-y-3">
       <div class="grid grid-cols-3 gap-2">${[0, 1, 2].map(photoSlot).join('')}</div>
+      <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+        <input type="checkbox" id="valHasLabel" ${validation.hasNutritionLabel ? 'checked' : ''} class="accent-emerald-600 w-4 h-4 shrink-0" />
+        <span class="text-slate-700 dark:text-slate-200">${t('hasNutritionLabel')}</span>
+      </label>
       <input type="text" id="valLabel" maxlength="40" class="field w-full text-base sm:text-sm"
              placeholder="${esc(t('valLabelPh'))}" data-i18n-aria-label="valLabelPh" aria-label="${esc(t('valLabelPh'))}" />
       <input type="text" id="valNote" maxlength="120" class="field w-full text-base sm:text-sm"
@@ -193,33 +199,57 @@ function updateValidationCost() {
 function openValidation() { modal.close(); renderValidation(); modal.open('validateModal'); }
 async function onValidationPhoto(el) {
   const file = el.files[0]; if (!file) return;
-  const i = Number(el.dataset.valPhoto), out = await downscaleImage(file, i); el.value = '';   // same sizes as a real analysis
+  const i = Number(el.dataset.valPhoto);
+  syncValidationOpts();
+  const out = await downscaleImage(file, i, { forceLabelRes: validation.hasNutritionLabel }); el.value = '';   // same sizes as a real analysis
   if (!out) return toast(t('photoInvalid'), 'error');
   const keep = snapshotValidationForm();
-  validation.images[i] = out.data; validation.infos[i] = out.info;
+  validation.images[i] = out.data; validation.infos[i] = out.info; validation.files[i] = file;
   renderValidation();
   restoreValidationForm(keep);
 }
 function removeValidationPhoto(i) {
   if (validation.ctrl || !(i >= 0 && i < validation.images.length)) return;
   const keep = snapshotValidationForm();
-  validation.images[i] = null; validation.infos[i] = null;
+  validation.images[i] = null; validation.infos[i] = null; validation.files[i] = null;
   renderValidation();
   restoreValidationForm(keep);
 }
 
 async function runValidation() {
   const apiKey = db.apiKey(); if (!apiKey) return toast(t('needKey'), 'error');
-  const images = validation.images.filter(Boolean), infos = validation.infos.filter(Boolean);
+  const activeSlots = validation.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
+  const images = activeSlots.map(i => validation.images[i]);
+  const infos = activeSlots.map(i => (validation.infos[i] ? { ...validation.infos[i], slot: i } : null));
   const truth = { cal: num($('#valCal').value, NaN), p: num($('#valP').value, 0), c: num($('#valC').value, 0), f: num($('#valF').value, 0) };
   if (!images.length) return toast(t('valNeedPhoto'), 'error');
   if (!(truth.cal > 0)) return toast(t('valNeedTruth'), 'error');
   syncValidationOpts();
   const modes = [$('#valStd').checked && 'standard', $('#valPre').checked && 'precise'].filter(Boolean);
   if (!modes.length) return toast(t('valPickMode'), 'error');
-  const runs = Number($('#valRuns').value) || 3, model = db.model(), note = $('#valNote').value.trim();
-  const tc = { id: uid(), at: new Date().toISOString(), label: $('#valLabel').value.trim(), note, truth, model, imageInfo: infos, runs: [] };
+  const runs = Number($('#valRuns').value) || 3, note = $('#valNote').value.trim(), label = $('#valLabel').value.trim();
+  const hasNutritionLabel = Boolean(activeSlots.length && validation.hasNutritionLabel);
+  if (hasNutritionLabel) {
+    const { labelMaxDim } = CONFIG.image;
+    await Promise.all(activeSlots.map(async (slot, k) => {
+      const info = infos[k], file = validation.files[slot];
+      const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
+      if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
+      const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
+      if (upgraded) { images[k] = upgraded.data; infos[k] = { ...upgraded.info, slot }; }
+    }));
+  }
+  const cleanInfos = infos.filter(Boolean);
   validation.ctrl = new AbortController();
+  let route;
+  try {
+    route = await resolveJobRoute(apiKey, { hasNutritionLabel }, { signal: validation.ctrl.signal });
+  } catch {
+    validation.ctrl = null; renderValidation(); return;
+  }
+  const model = route.model;
+  const tc = { id: uid(), at: new Date().toISOString(), label, note, truth, model,
+    hasNutritionLabel, slots: activeSlots, imageInfo: cleanInfos, runs: [] };
   const total = modes.length * runs; let k = 0;
   try {
     for (const mode of modes) {
@@ -227,15 +257,19 @@ async function runValidation() {
         validation.progress = t('valProgress', { k: ++k, n: total, mode: t(mode === 'precise' ? 'valModePrecise' : 'valModeStandard') });
         renderValidation();
         const refs = images.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [];
-        const job = { id: uid().slice(0, 8), images, imageInfo: infos, note, lang, refs };
+        const job = { id: uid().slice(0, 8), images, slots: activeSlots, imageInfo: cleanInfos, note, lang, refs, hasNutritionLabel };
         const rec = createDiagnosticRecord(job, model, 'api', mode);
+        rec.route = route.routeKind;
         const ctrl = new AbortController(), forward = () => ctrl.abort('USER');
         if (validation.ctrl.signal.aborted) forward();
         else validation.ctrl.signal.addEventListener('abort', forward, { once: true });
-        const perModelTimeout = IS_CLAUDE ? null : modelTimeoutFor(model);
-        const timer = armTimeout(() => ctrl.abort('TIMEOUT'), jobTimeoutMs(mode, null, perModelTimeout || 0)), t0 = Date.now();
+        const perModelTimeout = IS_CLAUDE ? null : (route.timeoutMs || modelTimeoutFor(model));
+        const timer = armTimeout(() => ctrl.abort('TIMEOUT'), jobTimeoutMs(mode, route.thinkingLevel, perModelTimeout || 0)), t0 = Date.now();
         try {
-          const res = await analyzeJob(job, { apiKey, model, signal: ctrl.signal, rec, mode, backups: [], timeoutMs: perModelTimeout });   // model fixed
+          const res = await analyzeJob(job, {
+            apiKey, model, signal: ctrl.signal, rec, mode, backups: [],
+            thinkingLevel: route.thinkingLevel, timeoutMs: perModelTimeout, autoMode: false
+          });   // model fixed so modes are compared on equal terms
           const tot = roundedTotals(res.items);
           tc.runs.push({ mode, ok: true, ...tot, ms: Date.now() - t0, model: res.modelUsed });
           rec.outcome = 'ok';

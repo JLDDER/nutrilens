@@ -493,10 +493,9 @@ describe('weight re-estimates', () => {
 
 describe('prompts', () => {
   test('prompt versions', () => {
-    assert.equal(fn('CONFIG').precise.promptVersion >= 11, true);
-    assert.equal(fn('CONFIG').gemini.promptVersion >= 6, true);
-    assert.equal(fn('CONFIG').suggest.promptVersion, 5);
-    assert.equal(fn('CONFIG').precise.promptVersion, 14);
+    assert.equal(fn('CONFIG').precise.promptVersion, 15);
+    assert.equal(fn('CONFIG').gemini.promptVersion, 8);
+    assert.equal(fn('CONFIG').suggest.promptVersion, 6);
   });
   test('the package rule asks for inPackage, and the schema has it', () => {
     assert.match(fn('buildPrecisePrompt')({ lang: 'zh', imageCount: 1, note: '' }).system, /inPackage = true only on the items inside that package/);
@@ -647,12 +646,14 @@ describe('Gemini calls (fake fetch)', () => {
   const response = (status, body) => ({ ok: status < 300, status, headers: { get: () => null }, json: async () => body });
   const preciseAnswer = JSON.stringify({ reasoning: 'r', name: 'n', packageKcal: 0, items: [rawItem()] });
 
-  test('a search request refused with 429 is re-sent at once without the tool, and search stays off', async () => {
+  test('a search request refused with 429 (search/free_tier/limit:0) is re-sent without the tool, while ordinary RPM 429 keeps search enabled', async () => {
     const a = loadApp();
     const bodies = [];
     a.setFetch(async (url, init) => {
       const body = JSON.parse(init.body); bodies.push(body);
-      return body.tools ? response(429, { error: { message: 'You exceeded your current quota' } }) : response(200, okBody(preciseAnswer));
+      return body.tools
+        ? response(429, { error: { message: 'Quota exceeded for search grounding free_tier requests, limit: 0' } })
+        : response(200, okBody(preciseAnswer));
     });
     const run = { attempts: [] };
     const r = await a.get('gemini').generate({ key: 'k', model: 'gemini-3.5-flash-lite', parts: [{ text: 'x' }], system: 's',
@@ -661,6 +662,16 @@ describe('Gemini calls (fake fetch)', () => {
     assert.equal(bodies.length, 2);
     assert.ok(bodies[0].tools && !bodies[1].tools);
     assert.equal(a.get('webSearch').available(), false);
+
+    // Ordinary transient RPM 429 burst must NOT turn off webSearch for 12h.
+    const b = loadApp({ storage: { nutrilens_apikey_v1: 'KEY-RPM' } });
+    b.setFetch(async () => response(429, { error: { message: 'Resource exhausted, please retry in a few seconds' } }));
+    await assert.rejects(
+      b.get('gemini').generate({ key: 'KEY-RPM', model: 'gemini-3.8-flash', parts: [{ text: 'x' }], system: 's',
+        signal: new AbortController().signal, run: { attempts: [] }, task: b.get('PRECISE_TASK') }),
+      err => err.status === 429
+    );
+    assert.equal(b.get('webSearch').available(), true, 'ordinary transient 429 must not disable webSearch');
   });
   test('a 400 naming the tool is handled the same way', async () => {
     const a = loadApp();
