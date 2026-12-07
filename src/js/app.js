@@ -528,11 +528,23 @@ function abortRefine() {
   refineCtrl = null;
   if (state.analysis) { state.analysis.refining = false; renderRefineState(); }
 }
-function clearFoodSearch(scope) {
-  const inp = $(scope === 'edit' ? '#editFoodSearch' : '#resFoodSearch');
-  if (inp) inp.value = '';
-  const box = $(scope === 'edit' ? '#editFoodResults' : '#resFoodResults');
+const FOOD_SEARCH_IDS = {
+  analysis: { inp: '#resFoodSearch', box: '#resFoodResults', empty: '#resFoodEmpty' },
+  edit: { inp: '#editFoodSearch', box: '#editFoodResults', empty: '#editFoodEmpty' }
+};
+function isFoodSearchOpen(scope) {
+  const cfg = FOOD_SEARCH_IDS[scope]; if (!cfg) return false;
+  const box = $(cfg.box), empty = $(cfg.empty);
+  return (!!box && !box.classList.contains('hidden')) || (!!empty && !empty.classList.contains('hidden'));
+}
+function clearFoodSearch(scope, { restoreFocus = false } = {}) {
+  const cfg = FOOD_SEARCH_IDS[scope]; if (!cfg) return;
+  const inp = $(cfg.inp), box = $(cfg.box), empty = $(cfg.empty);
+  const inList = restoreFocus && !!box?.contains?.(document.activeElement);
+  if (inp) { inp.value = ''; inp.setAttribute?.('aria-expanded', 'false'); }
   if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
+  if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
+  if (inList) inp?.focus?.();
 }
 
 /** Loads a finished job into the editor; saving uses the job's own date and time.
@@ -546,7 +558,8 @@ function openJobResult(id, el, { scroll = true } = {}) {
   clearFoodSearch('analysis');
   const refineInp = $('#refineInput'); if (refineInp) refineInp.value = '';
   const r = job.result;
-  const items = r.items.map(toEditableItem);
+  const noPhoto = !(job.images?.length || r.angleCount > 0 || job.imageInfo?.length);
+  const items = r.items.map(it => toEditableItem(noPhoto && it.src ? { ...it, src: { ...it.src, noPhoto: true } } : it));
   state.analysis = {
     name: r.name, reasoning: r.reasoning, summary: r.reasoning,
     angleCount: r.angleCount, refCount: r.refCount || 0, modelUsed: r.modelUsed, meta: r.meta, totalMs: r.totalMs,
@@ -721,7 +734,8 @@ async function runRefineAnalysis() {
       jobId: a.jobId, replyLang: lang, signal: ctrl.signal
     });
     if (ctrl.signal.aborted || state.analysis !== a) return;
-    const nextItems = res.items.map(toEditableItem);
+    const noPhoto = !images.length;
+    const nextItems = res.items.map(it => toEditableItem(noPhoto && it.src ? { ...it, src: { ...it.src, noPhoto: true } } : it));
     Object.assign(a, {
       name: res.name || currentName, reasoning: res.reasoning || a.reasoning, summary: res.summary || res.reasoning || a.summary || '',
       baseItems: nextItems.map(it => ({ ...it, d: { ...it.d } })), items: nextItems,
@@ -1123,6 +1137,11 @@ function setCalcDraftField(key, next) {
   if (FORMULA_TDEE_KEYS.has(key) && d.adaptiveTdee != null) d.adaptiveTdee = null;
   return true;
 }
+function markCalcInitEdit(key) {
+  if (!state.calcInit) return;
+  if (key === 'deficit') state.calcInit.deficitEdited = true;
+  else if (key === 'protein_g_kg') state.calcInit.proteinEdited = true;
+}
 function openGoalModal() {
   const latest = db.weights().filter(w => !w.demo).at(-1);
   const saved = db.calcProfile();
@@ -1134,6 +1153,10 @@ function openGoalModal() {
   // Profiles saved before a range changed (e.g. deficit 30 % when the maximum is now 25 %) are brought into range
   ALL_CALC_SLIDERS.forEach(sl => { draft[sl.key] = clamp(num(draft[sl.key], DEFAULT_CALC[sl.key]), sl.min, sl.max); });
   state.calcDraft = draft;
+  state.calcInit = {
+    goalMode: draft.goalMode, deficit: draft.deficit, protein_g_kg: draft.protein_g_kg,
+    deficitEdited: false, proteinEdited: false
+  };
   dirtyGuard.reset('goalModal', calcDraftSnapshot(draft));
   modal.open('goalModal'); renderCalc();
 }
@@ -1145,14 +1168,27 @@ function syncModeFromSliders(d) {
 }
 function applyCalcMode(mode) {
   if (!GOAL_MODES.includes(mode)) return;
-  const d = state.calcDraft;
-  if (mode === 'lose') { d.goalMode = 'lose'; d.deficit = d.activity <= 1.2 ? 12 : 15; }
-  else if (mode === 'maintain') { d.goalMode = 'maintain'; d.deficit = 0; }
-  else if (mode === 'gain') { d.goalMode = 'gain'; d.deficit = -10; }
-  else if (mode === 'recomp') { d.goalMode = 'recomp'; d.deficit = 5; d.protein_g_kg = 2.0; }
-  else if (mode === 'custom') {
-    if (!d.customGoals) d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: d.goalMode === 'custom' ? 'lose' : d.goalMode }));
+  const d = state.calcDraft, prevMode = d.goalMode, init = state.calcInit;
+  const backToInit = Boolean(init && mode === init.goalMode);
+  if (mode === 'lose') {
+    d.goalMode = 'lose';
+    d.deficit = backToInit && !init.deficitEdited ? init.deficit : (d.activity <= 1.2 ? 12 : 15);
+  } else if (mode === 'maintain') {
+    d.goalMode = 'maintain';
+    d.deficit = backToInit && !init.deficitEdited ? init.deficit : 0;
+  } else if (mode === 'gain') {
+    d.goalMode = 'gain';
+    d.deficit = backToInit && !init.deficitEdited ? init.deficit : -10;
+  } else if (mode === 'recomp') {
+    d.goalMode = 'recomp';
+    d.deficit = backToInit && !init.deficitEdited ? init.deficit : 5;
+    d.protein_g_kg = backToInit && !init.proteinEdited ? init.protein_g_kg : 2.0;
+  } else if (mode === 'custom') {
+    if (!d.customGoals) d.customGoals = goalsFromMacros(computeMacros({ ...d, goalMode: prevMode === 'custom' ? 'lose' : prevMode }));
     d.goalMode = 'custom';
+  }
+  if (mode !== 'recomp' && init && !init.proteinEdited && (backToInit || prevMode === 'recomp')) {
+    d.protein_g_kg = init.protein_g_kg;
   }
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(d));
   renderCalc();
@@ -1172,7 +1208,7 @@ function onCalcInput(el) {
   el.classList.toggle('invalid', isInvalid);
   if (isInvalid) el.setAttribute('aria-invalid', 'true'); else el.removeAttribute('aria-invalid');
   if (valid || el.type === 'range') {
-    setCalcDraftField(key, valid ? v : clamp(v, cfg.min, cfg.max));
+    if (setCalcDraftField(key, valid ? v : clamp(v, cfg.min, cfg.max))) markCalcInitEdit(key);
     if (key === 'deficit') syncModeFromSliders(state.calcDraft);
     dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
     renderCalc();
@@ -1181,7 +1217,7 @@ function onCalcInput(el) {
 /** Leaving a typed field (blur / Enter) commits it: out-of-range values snap to the nearest limit. */
 function onCalcCommit(el) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === el.dataset.calc), v = num(el.value, NaN); if (!cfg) return;
-  if (Number.isFinite(v)) setCalcDraftField(cfg.key, clamp(v, cfg.min, cfg.max));
+  if (Number.isFinite(v) && setCalcDraftField(cfg.key, clamp(v, cfg.min, cfg.max))) markCalcInitEdit(cfg.key);
   if (cfg.key === 'deficit') syncModeFromSliders(state.calcDraft);
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid'); el.value = state.calcDraft[cfg.key];
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
@@ -1209,9 +1245,10 @@ function onCalcOptCommit(el) {
   const key = el.dataset.calcOpt, cfg = CALC_OPT_BOUNDS[key]; if (!cfg) return;
   const raw = el.value.trim(), v = num(raw, NaN);
   if (!raw) setCalcDraftField(key, null);
-  else if (Number.isFinite(v)) setCalcDraftField(key, round1(clamp(v, cfg.min, cfg.max)));
+  else if (Number.isFinite(v) && v >= cfg.min && v <= cfg.max) setCalcDraftField(key, round1(v));
+  else toast(t('calcOptRange', { min: cfg.min, max: cfg.max }), 'error');
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
-  el.value = state.calcDraft[key] ?? '';
+  el.value = state.calcDraft[key] == null ? '' : String(state.calcDraft[key]);
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
   renderCalc();
 }
@@ -1252,7 +1289,9 @@ function onCalcCustomCommit(el) {
 function stepCalc(key, dir) {
   const cfg = ALL_CALC_SLIDERS.find(s => s.key === key); if (!cfg) return;
   const decimals = String(cfg.step).split('.')[1]?.length ?? 0;
-  setCalcDraftField(key, Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals)));
+  if (setCalcDraftField(key, Number(clamp(state.calcDraft[key] + dir * cfg.step, cfg.min, cfg.max).toFixed(decimals)))) {
+    markCalcInitEdit(key);
+  }
   if (key === 'deficit') syncModeFromSliders(state.calcDraft);
   const numEl = $('#calc-num-' + key);
   numEl.classList.remove('invalid'); numEl.removeAttribute('aria-invalid');
@@ -1279,6 +1318,10 @@ function applyGoals() {
 }
 function resetCalc() {
   state.calcDraft = { ...DEFAULT_CALC };
+  state.calcInit = {
+    goalMode: DEFAULT_CALC.goalMode, deficit: DEFAULT_CALC.deficit, protein_g_kg: DEFAULT_CALC.protein_g_kg,
+    deficitEdited: false, proteinEdited: false
+  };
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
   renderCalc(); toast(t('calcResetOk'));
 }
@@ -1762,17 +1805,43 @@ const CHANGE_HANDLERS = {
 };
 const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, favForm: addFavoriteFromForm, refForm: addRefFromForm };
 
-/** Closes an open FOOD_TABLE dropdown (returns true if one was open). */
-function closeOpenFoodSearch(target = null) {
+/** Closes open FOOD_TABLE dropdown(s) for `scopes` (returns true if any was open). */
+function closeOpenFoodSearch(target = null, { scopes = ['edit', 'analysis'], restoreFocus = false } = {}) {
   let closed = false;
-  for (const [scope, inpId, boxId] of [['edit', '#editFoodSearch', '#editFoodResults'], ['analysis', '#resFoodSearch', '#resFoodResults']]) {
-    const box = $(boxId);
-    if (!box || box.classList.contains('hidden')) continue;
-    if (target && (target.closest?.(boxId) || target.closest?.(inpId))) continue;
-    clearFoodSearch(scope);
+  for (const scope of scopes) {
+    const cfg = FOOD_SEARCH_IDS[scope];
+    if (!cfg || !isFoodSearchOpen(scope)) continue;
+    if (target && (target.closest?.(cfg.box) || target.closest?.(cfg.inp) || target.closest?.(cfg.empty))) continue;
+    clearFoodSearch(scope, { restoreFocus });
     closed = true;
   }
   return closed;
+}
+
+/** Moves focus with ArrowDown / ArrowUp between a food-search combobox input and its visible [role="option"] buttons. */
+function handleFoodSearchKeydown(e) {
+  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;
+  const target = e.target;
+  for (const cfg of Object.values(FOOD_SEARCH_IDS)) {
+    const inp = $(cfg.inp), box = $(cfg.box);
+    if (!inp || !box || box.classList.contains('hidden')) continue;
+    const inInput = target === inp, inList = !inInput && !!box.contains?.(target);
+    if (!inInput && !inList) continue;
+    const opts = $$('[role="option"]', box);
+    if (!opts.length) return false;
+    e.preventDefault();
+    const focusOpt = next => {
+      opts.forEach(o => o.setAttribute?.('aria-selected', String(o === next)));
+      (next || inp).focus?.();
+    };
+    if (inInput) { focusOpt(e.key === 'ArrowDown' ? opts[0] : opts.at(-1)); return true; }
+    const cur = target.closest?.('[role="option"]') || target;
+    const idx = opts.indexOf(cur);
+    if (e.key === 'ArrowDown') focusOpt(idx >= 0 && idx + 1 < opts.length ? opts[idx + 1] : null);
+    else focusOpt(idx > 0 ? opts[idx - 1] : null);
+    return true;
+  }
+  return false;
 }
 
 function bindEvents() {
@@ -1790,6 +1859,7 @@ function bindEvents() {
   document.addEventListener('keydown', e => {
     if (dialogA11y.handleTab(e)) return;
     if (appMenu.handleKeydown(e)) return;
+    if (handleFoodSearchKeydown(e)) return;
     if (e.key === 'Enter' && e.target?.id === 'refineInput' && !e.isComposing) {
       e.preventDefault();
       runRefineAnalysis();
@@ -1811,12 +1881,17 @@ function bindEvents() {
       }
     }
     if (e.key !== 'Escape') return;
-    // Closes the innermost layer; first-run onboarding closes via "Set up later" (replays allow Esc)
-    if (closeOpenFoodSearch()) return;
-    if (appMenu.isOpen()) appMenu.set(false, { restoreFocus: true });
-    else if (keyGuideOpen()) closeKeyGuide();
-    else if (onboardingOpen() && onboarding.replay) closeOnboarding();
-    else modal.requestClose();
+    // Closes the active top layer strictly; first-run onboarding closes via "Set up later" (replays allow Esc)
+    if (keyGuideOpen()) { closeKeyGuide(); return; }
+    if (onboardingOpen()) { if (onboarding.replay) closeOnboarding(); return; }
+    const topModal = modal.top();
+    if (topModal) {
+      if (topModal === 'mealModal' && closeOpenFoodSearch(null, { scopes: ['edit'], restoreFocus: true })) return;
+      modal.requestClose(topModal);
+      return;
+    }
+    if (appMenu.isOpen()) { appMenu.set(false, { restoreFocus: true }); return; }
+    closeOpenFoodSearch(null, { scopes: ['analysis'], restoreFocus: true });
   });
   document.addEventListener('input', e => {
     const el = e.target;

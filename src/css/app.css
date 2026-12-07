@@ -39,6 +39,11 @@ html.dark {
   --chart-tip-accent: #76AE98;
   --chart-tip-border: rgba(225, 232, 227, .18);
 }
+/* Render light native icons (calendar/clock) & unchecked checkboxes when OS Dark Mode is on while App is Light,
+   without touching regular text/number inputs on iOS Safari 27.3. */
+html:not(.dark) input:is([type="date"], [type="time"], [type="checkbox"]) {
+  color-scheme: light;
+}
 
 body {
   font-family: 'LXGW WenKai TC', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;

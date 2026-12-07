@@ -143,14 +143,26 @@ const cloudPhotos = {
   }
 };
 
+const ANGLE_LABELS = ['photoAngle1', 'photoAngle2', 'photoAngle3'];
 /** Loaded photos by id ([] = known to be missing), LRU-capped so re-renders stay fast without unbounded RAM growth. */
 const photoCache = new Map();
+const photoSlotsCache = new Map();
 const inFlight = new Map();
 let cacheGen = 0;
-function cachePhoto(id, images) {
+const normalizePhotoSlots = (slots, len) => (Array.isArray(slots) && slots.length === len
+  && slots.every(s => Number.isInteger(s) && s >= 0 && s < ANGLE_LABELS.length) ? [...slots] : null);
+function cachePhoto(id, images, slots = undefined) {
   photoCache.delete(id);
   photoCache.set(id, images);
-  while (photoCache.size > PHOTO_CACHE_MAX) photoCache.delete(photoCache.keys().next().value);
+  if (slots !== undefined) {
+    photoSlotsCache.delete(id);
+    photoSlotsCache.set(id, slots);
+  }
+  while (photoCache.size > PHOTO_CACHE_MAX) {
+    const oldest = photoCache.keys().next().value;
+    photoCache.delete(oldest);
+    photoSlotsCache.delete(oldest);
+  }
 }
 async function loadPhotos(id) {
   if (!id) return [];
@@ -162,8 +174,12 @@ async function loadPhotos(id) {
   if (inFlight.has(id)) return inFlight.get(id);
   const gen = cacheGen;
   const p = (async () => {
-    let images = [], idbFailed = false;
-    try { images = (await photoStore.get(id))?.images || []; } catch { idbFailed = true; }
+    let images = [], slots = null, idbFailed = false;
+    try {
+      const rec = await photoStore.get(id);
+      images = rec?.images || [];
+      slots = normalizePhotoSlots(rec?.slots, images.length);
+    } catch { idbFailed = true; }
     if (!images.length && IS_CLAUDE) {
       if (!cloud.photoCol) return [];                                  // not connected yet: try again on the next render
       const fetched = await cloudPhotos.fetch(id);
@@ -171,7 +187,7 @@ async function loadPhotos(id) {
       images = fetched;
     }
     if (!images.length && idbFailed) return [];                        // IndexedDB error + no cloud hit: never cache []
-    if (gen === cacheGen) cachePhoto(id, images);
+    if (gen === cacheGen) cachePhoto(id, images, slots);
     return images;
   })().finally(() => { if (inFlight.get(id) === p) inFlight.delete(id); });
   inFlight.set(id, p);
@@ -186,9 +202,10 @@ const photos = {
   async saveForJob(job, images = job.images) {
     if (!images.length) return;
     try {
-      cachePhoto(job.id, [...images]);
+      const slots = normalizePhotoSlots(job?.slots, images.length);
+      cachePhoto(job.id, [...images], slots);
       if (IS_CLAUDE) cloudPhotos.pending.set(job.id, [...images]);   // the cloud copy does not depend on IndexedDB
-      await photoStore.put({ id: job.id, date: job.date, savedAt: Date.now(), images: [...images] });
+      await photoStore.put({ id: job.id, date: job.date, savedAt: Date.now(), images: [...images], ...(slots ? { slots } : {}) });
       navigator.storage?.persist?.().catch(() => {});              // ask the browser not to evict the data
     } catch (err) { console.warn('[NutriLens] photos not saved', err); }
   },
@@ -246,7 +263,7 @@ const photos = {
       const ids = [...new Set([...orphans, ...expired])];
       if (!ids.length) return;
       await photoStore.remove(ids);
-      ids.forEach(id => photoCache.delete(id));
+      ids.forEach(id => { photoCache.delete(id); photoSlotsCache.delete(id); });
       renderAll();
     } catch { /* IndexedDB unavailable: nothing to prune */ }
   },
@@ -258,8 +275,10 @@ const photos = {
     // A few at a time: the Claude build reads the photos only kept in the cloud one by one over the network.
     const one = async id => {
       const rec = await photoStore.get(id).catch(() => null);
-      if (rec?.images?.length) out.push({ id, date: rec.date, images: rec.images });
-      else {
+      if (rec?.images?.length) {
+        const slots = normalizePhotoSlots(rec.slots, rec.images.length);
+        out.push({ id, date: rec.date, images: rec.images, ...(slots ? { slots } : {}) });
+      } else {
         const fromCloud = IS_CLAUDE ? (await cloudPhotos.fetch(id)) || [] : [];   // the Claude build: also the photos only in the cloud
         if (fromCloud.length) out.push({ id, date: db.meals().find(m => m.photoId === id)?.date || todayStr(), images: fromCloud });
       }
@@ -275,8 +294,10 @@ const photos = {
     const ok = p => typeof p?.id === 'string' && /^[\w-]{1,40}$/.test(p.id) && Array.isArray(p.images)
       && p.images.length && p.images.every(src => typeof src === 'string' && PHOTO_DATA_URL_RE.test(src) && src.length < 4_000_000);
     for (const p of list.filter(ok)) {
-      const rec = { id: p.id, date: DATE_RE.test(p.date) ? p.date : todayStr(), savedAt: Date.now(), images: p.images.slice(0, 3) };
-      cachePhoto(rec.id, rec.images);
+      const imgs = p.images.slice(0, 3);
+      const slots = normalizePhotoSlots(p.slots, imgs.length);
+      const rec = { id: p.id, date: DATE_RE.test(p.date) ? p.date : todayStr(), savedAt: Date.now(), images: imgs, ...(slots ? { slots } : {}) };
+      cachePhoto(rec.id, rec.images, slots);
       if (IS_CLAUDE) cloudPhotos.pending.set(rec.id, rec.images);
       await photoStore.put(rec).catch(() => {});
     }
@@ -291,7 +312,7 @@ const photos = {
 
   /** "Delete all data" (not undoable: the cloud photos go at once). */
   clear() {
-    cacheGen++; photoCache.clear(); inFlight.clear();
+    cacheGen++; photoCache.clear(); photoSlotsCache.clear(); inFlight.clear();
     if (IS_CLAUDE) { cloudPhotos.ids().forEach(id => cloudPhotos.goneSince.set(id, 0)); photos.scheduleCloudSync(); }
     return photoStore.clear().catch(() => {});
   },
@@ -315,9 +336,8 @@ const photos = {
 };
 
 /* ── P3. Photo viewer ───────────────────────────────────────────────── */
-const ANGLE_LABELS = ['photoAngle1', 'photoAngle2', 'photoAngle3'];
 const SWIPE_MIN_PX = 50;
-const viewer = { mealId: null, mealName: '', images: [], idx: 0, touchStart: null };
+const viewer = { mealId: null, mealName: '', images: [], slots: null, idx: 0, touchStart: null };
 let viewSeq = 0;
 
 function setPhotoZoom(zoomed) {
@@ -356,15 +376,22 @@ async function openPhotoViewer(mealId) {
   const images = await loadPhotos(meal.photoId);
   if (seq !== viewSeq || modal.seq !== modalSeq) return;
   if (!images.length) return toast(t(meal.photoId ? 'photoGone' : 'photoNone'), 'error');
-  Object.assign(viewer, { mealId, mealName: meal.name || '', images, idx: 0 });
+  let slots = photoSlotsCache.has(meal.photoId) ? photoSlotsCache.get(meal.photoId) : null;
+  if (meal.photoId && !photoSlotsCache.has(meal.photoId)) {
+    const rec = await photoStore.get(meal.photoId).catch(() => null);
+    if (seq !== viewSeq || modal.seq !== modalSeq) return;
+    slots = normalizePhotoSlots(rec?.slots, images.length);
+    if (slots) photoSlotsCache.set(meal.photoId, slots);
+  }
+  Object.assign(viewer, { mealId, mealName: meal.name || '', images, slots, idx: 0 });
   $('#photoTitle').textContent = meal.name;
   renderPhotoViewer();
   modal.close(); modal.open('photoModal');
 }
 function renderPhotoViewer() {
-  const { images, idx } = viewer, img = $('#photoImg');
+  const { images, slots, idx } = viewer, img = $('#photoImg');
   img.src = images[idx];
-  const angle = t(ANGLE_LABELS[idx] || ANGLE_LABELS[0]);
+  const angle = t(ANGLE_LABELS[slots?.[idx] ?? idx] || ANGLE_LABELS[0]);
   const mealName = viewer.mealName || $('#photoTitle')?.textContent || '';
   img.alt = mealName ? `${mealName} — ${angle}` : angle;
   setPhotoZoom(false);

@@ -4080,7 +4080,7 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
     assert.match(weeklySum.innerHTML, /近 7 日已記錄 7 \/ 7 天/);
     assert.match(weightStats.innerHTML, /趨勢體重/);
     assert.match(weightStats.innerHTML, /每週速率/);
-    assert.equal(weightAdaptive.classList.contains('hidden'), false);
+    assert.equal(weightAdaptive.classList.contains('hidden'), true, 'weightAdaptiveBox must not duplicate ready check-in card');
 
     // Paused state on Weight tab shows subtle 1-line progress note when real data exists
     a.get('renderAdaptiveBox')(weightAdaptive, {
@@ -4321,7 +4321,7 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
       () => a.get('stepCalc')('age', 1),
       () => a.get('onCalcCommit')(mkInp({ calc: 'height' }, '180')),
       () => a.get('onCalcOptInput')(mkInp({ calcOpt: 'bodyFatPct' }, '20')),
-      () => a.get('onCalcOptCommit')(mkInp({ calcOpt: 'bodyFatPct' }, '65'))
+      () => a.get('onCalcOptCommit')(mkInp({ calcOpt: 'bodyFatPct' }, '22.5'))
     ];
     for (const runEdit of formulaActions) {
       a.get('openGoalModal')();
@@ -5106,5 +5106,322 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
       'fresh:https://example.com/nutrilens/icons/icon.svg');
   });
 });
+
+describe('v16 QA Fixes — 13 findings regression tests', () => {
+  test('QA #1: weeklySummary excludes demo:true meals from 7-day averages and weekly budget', () => {
+    const ws = fn('weeklySummary');
+    const goals = () => ({ cal: 2000, p: 140, c: 210, f: 60 });
+    const meals = [
+      { date: '2026-12-07', cal: 1800, p: 130, c: 190, f: 55 },
+      { date: '2026-12-08', cal: 2500, p: 90, c: 300, f: 90, demo: true },
+      { date: '2026-12-09', cal: 2200, p: 150, c: 220, f: 65, demo: true }
+    ];
+    const sum = plain(ws(meals, goals, '2026-12-09'));
+    assert.equal(sum.daysLogged, 1);
+    assert.equal(sum.avgCal, 1800);
+    assert.equal(sum.avgP, 130);
+    assert.equal(sum.weekLoggedDays, 1);
+    assert.equal(sum.weekEatenCal, 1800);
+    assert.equal(sum.weekRemainingBudget, 12200);
+
+    const demoOnly = plain(ws(meals.filter(m => m.demo), goals, '2026-12-09'));
+    assert.equal(demoOnly.daysLogged, 0);
+    assert.equal(demoOnly.avgCal, 0);
+    assert.equal(demoOnly.weekLoggedDays, 0);
+    assert.equal(demoOnly.weekEatenCal, 0);
+  });
+
+  test('QA #2 & #5: onCalcOptCommit rejects/reverts invalid values without clamping; goalModal mode round-trips keep initial deficit/protein', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    a.run('renderCalc = () => {}; modal.open = () => {}; modal.close = () => {};');
+    a.run('globalThis.__qaToasts = []; toast = (m, type = "success") => { globalThis.__qaToasts.push({ m, type }); };');
+    a.get('db').saveCalcProfile({
+      ...a.get('DEFAULT_CALC'), deficit: 20, protein_g_kg: 1.8, goalMode: 'lose', bodyFatPct: null, targetWeight: 68, adaptiveTdee: 2200
+    });
+    a.get('openGoalModal')();
+
+    // QA #2: 99% bodyFatPct must NOT clamp to 60%; reverts to '' and shows localized range toast without clearing adaptiveTdee
+    const bfInp = mkEl('input', { id: 'calc-bodyFatPct', dataset: { calcOpt: 'bodyFatPct' }, value: '99' });
+    bfInp.classList.add('invalid'); bfInp.setAttribute('aria-invalid', 'true');
+    a.get('onCalcOptCommit')(bfInp);
+    assert.equal(a.get('state').calcDraft.bodyFatPct, null, '99% must NOT clamp to 60%');
+    assert.equal(bfInp.value, '');
+    assert.equal(bfInp.getAttribute('aria-invalid'), null);
+    assert.equal(bfInp.classList.contains('invalid'), false);
+    assert.equal(a.get('state').calcDraft.adaptiveTdee, 2200, 'rejected invalid bodyFatPct must not clear adaptiveTdee');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false);
+    assert.match(plain(a.get('globalThis.__qaToasts')).at(-1).m, /5–60/);
+
+    // 999 kg targetWeight must NOT clamp to 250; reverts to previous valid '68'
+    const twInp = mkEl('input', { id: 'calc-targetWeight', dataset: { calcOpt: 'targetWeight' }, value: '999' });
+    twInp.setAttribute('aria-invalid', 'true');
+    a.get('onCalcOptCommit')(twInp);
+    assert.equal(a.get('state').calcDraft.targetWeight, 68, '999 kg must NOT clamp to 250 kg');
+    assert.equal(twInp.value, '68');
+    assert.equal(twInp.getAttribute('aria-invalid'), null);
+    assert.match(plain(a.get('globalThis.__qaToasts')).at(-1).m, /25–250/);
+
+    // QA #5: lose (20%, 1.8) -> custom -> lose and lose -> recomp -> lose keep initial deficit & protein with clean dirtyGuard
+    a.get('applyCalcMode')('custom');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), true);
+    a.get('applyCalcMode')('lose');
+    assert.equal(a.get('state').calcDraft.deficit, 20);
+    assert.equal(a.get('state').calcDraft.protein_g_kg, 1.8);
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'lose (20%) -> custom -> lose must stay clean');
+
+    a.get('applyCalcMode')('recomp');
+    assert.equal(a.get('state').calcDraft.deficit, 5);
+    assert.equal(a.get('state').calcDraft.protein_g_kg, 2.0);
+    a.get('applyCalcMode')('lose');
+    assert.equal(a.get('state').calcDraft.deficit, 20, 'lose -> recomp -> lose must restore initial 20% deficit');
+    assert.equal(a.get('state').calcDraft.protein_g_kg, 1.8, 'lose -> recomp -> lose must restore initial 1.8 g/kg protein');
+    assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'lose -> recomp -> lose must not trigger false dirty prompt');
+
+    // Manual slider edit unlocks preset on subsequent mode click
+    const defEl = mkEl('input', { id: 'calc-num-deficit', type: 'text', dataset: { calc: 'deficit' }, value: '18' });
+    body.append(defEl);
+    a.get('onCalcInput')(defEl);
+    a.get('applyCalcMode')('recomp');
+    a.get('applyCalcMode')('lose');
+    assert.equal(a.get('state').calcDraft.deficit, 15, 'after manual deficit edit, lose uses activity preset 15%');
+  });
+
+  test('QA #4 & #7: Escape strictly closes active top layer, menu/modal open dismisses food search, and combobox supports ARIA + ArrowDown/Up', () => {
+    const docListeners = new Map();
+    let activeEl = null;
+    const mk = (tag = 'div', opts = {}) => {
+      const classes = new Set(opts.classes || []);
+      const attrs = new Map();
+      const el = {
+        tagName: tag.toUpperCase(), id: opts.id || '', value: opts.value ?? '', textContent: '', innerHTML: '',
+        disabled: false, dataset: { ...(opts.dataset || {}) }, children: [], parentNode: null, style: {},
+        classList: {
+          add: (...cs) => cs.forEach(c => classes.add(c)),
+          remove: (...cs) => cs.forEach(c => classes.delete(c)),
+          toggle: (c, f) => (f === undefined ? (classes.has(c) ? (classes.delete(c), false) : (classes.add(c), true))
+            : (f ? (classes.add(c), true) : (classes.delete(c), false))),
+          contains: c => classes.has(c)
+        },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        getAttribute(k) { return k === 'id' ? (el.id || null) : (attrs.has(k) ? attrs.get(k) : null); },
+        removeAttribute(k) { attrs.delete(k); },
+        focus() { activeEl = el; },
+        contains(n) { for (let c = n; c; c = c.parentNode) if (c === el) return true; return false; },
+        closest(sel) {
+          for (let c = el; c; c = c.parentNode) {
+            if (sel.startsWith('#') && c.id === sel.slice(1)) return c;
+            if (sel === '[role="option"]' && c.getAttribute('role') === 'option') return c;
+          }
+          return null;
+        },
+        append(...ns) { ns.forEach(n => { n.parentNode = el; el.children.push(n); }); return el; },
+        querySelector: sel => walk(el).find(n => match(n, sel)) || null,
+        querySelectorAll: sel => walk(el).filter(n => match(n, sel))
+      };
+      for (const [k, v] of Object.entries(opts.attrs || {})) el.setAttribute(k, v);
+      return el;
+    };
+    const walk = (r, out = []) => { for (const c of r.children) { out.push(c); walk(c, out); } return out; };
+    const match = (n, sel) => {
+      if (sel === '.modal.open') return n.classList.contains('modal') && n.classList.contains('open');
+      if (sel === '[role="option"]') return n.getAttribute('role') === 'option';
+      if (sel === '[role="menuitem"]') return n.getAttribute('role') === 'menuitem';
+      if (sel.startsWith('#')) return n.id === sel.slice(1);
+      return false;
+    };
+    const body = mk('body');
+    const menuBtn = mk('button', { id: 'menuBtn', attrs: { 'aria-expanded': 'false' } });
+    const appMenuEl = mk('div', { id: 'appMenu', classes: ['hidden'], attrs: { role: 'menu' } });
+    const menuItem = mk('button', { attrs: { role: 'menuitem' } });
+    appMenuEl.append(menuItem);
+    const resInp = mk('input', { id: 'resFoodSearch', attrs: { role: 'combobox', 'aria-expanded': 'false' } });
+    const resBox = mk('div', { id: 'resFoodResults', classes: ['hidden'], attrs: { role: 'listbox' } });
+    const resEmpty = mk('div', { id: 'resFoodEmpty', classes: ['hidden'], attrs: { role: 'status' } });
+    const editInp = mk('input', { id: 'editFoodSearch', attrs: { role: 'combobox', 'aria-expanded': 'false' } });
+    const editBox = mk('div', { id: 'editFoodResults', classes: ['hidden'], attrs: { role: 'listbox' } });
+    const editEmpty = mk('div', { id: 'editFoodEmpty', classes: ['hidden'], attrs: { role: 'status' } });
+    const goalModal = mk('div', { id: 'goalModal', classes: ['modal'] });
+    const mealModal = mk('div', { id: 'mealModal', classes: ['modal'] });
+    mealModal.append(editInp, editBox, editEmpty);
+    body.append(menuBtn, appMenuEl, resInp, resBox, resEmpty, goalModal, mealModal);
+    const doc = {
+      body, documentElement: mk('html'), hidden: false, title: 'NutriLens AI',
+      get activeElement() { return activeEl; }, set activeElement(v) { activeEl = v; },
+      querySelector: sel => body.querySelector(sel), querySelectorAll: sel => body.querySelectorAll(sel),
+      getElementById: id => body.querySelector('#' + id), createElement: tag => mk(tag),
+      addEventListener(ev, fn) { (docListeners.get(ev) || docListeners.set(ev, []).get(ev)).push(fn); },
+      removeEventListener() {},
+      dispatch(ev, init = {}) {
+        const e = { target: activeEl || body, key: '', preventDefault() {}, ...init };
+        for (const fn of docListeners.get(ev) || []) fn(e);
+      }
+    };
+    const a = loadApp({ globals: { document: doc, window: { scrollY: 0, scrollTo() {}, addEventListener() {}, removeEventListener() {} } } });
+    a.get('bindEvents')();
+
+    // Opening search sets aria-expanded="true"; zero match hides listbox and shows sibling role="status"
+    a.get('renderFoodSearchResults')('analysis', 'zzzz_no_such_food');
+    assert.equal(resBox.classList.contains('hidden'), true, 'role="listbox" must hide on 0 matches');
+    assert.equal(resBox.innerHTML, '');
+    assert.equal(resEmpty.classList.contains('hidden'), false, 'sibling #resFoodEmpty status must show on 0 matches');
+    assert.equal(resInp.getAttribute('aria-expanded'), 'false');
+
+    a.get('renderFoodSearchResults')('analysis', '鮭魚');
+    assert.equal(resBox.classList.contains('hidden'), false);
+    assert.equal(resEmpty.classList.contains('hidden'), true);
+    assert.equal(resInp.getAttribute('aria-expanded'), 'true');
+    assert.match(resBox.innerHTML, /role="option"[^>]*aria-selected="false"/);
+
+    // ArrowDown / ArrowUp moves focus cleanly between input and [role="option"] buttons
+    const opt1 = mk('button', { attrs: { role: 'option', 'aria-selected': 'false' } });
+    const opt2 = mk('button', { attrs: { role: 'option', 'aria-selected': 'false' } });
+    resBox.append(opt1, opt2);
+    resInp.focus();
+    doc.dispatch('keydown', { key: 'ArrowDown', target: resInp });
+    assert.equal(doc.activeElement, opt1);
+    assert.equal(opt1.getAttribute('aria-selected'), 'true');
+    doc.dispatch('keydown', { key: 'ArrowDown', target: opt1 });
+    assert.equal(doc.activeElement, opt2);
+    assert.equal(opt2.getAttribute('aria-selected'), 'true');
+    doc.dispatch('keydown', { key: 'ArrowUp', target: opt2 });
+    assert.equal(doc.activeElement, opt1);
+    doc.dispatch('keydown', { key: 'ArrowUp', target: opt1 });
+    assert.equal(doc.activeElement, resInp);
+
+    // Opening appMenu or modal dismisses open #resFoodResults
+    a.get('appMenu').set(true);
+    assert.equal(resBox.classList.contains('hidden'), true, 'appMenu.set(true) must close open food search');
+    a.get('appMenu').set(false);
+    a.get('renderFoodSearchResults')('analysis', '鮭魚');
+    a.get('modal').open('goalModal');
+    assert.equal(resBox.classList.contains('hidden'), true, 'modal.open() must close open food search');
+
+    // Escape with non-mealModal open + stale #resFoodResults open MUST close goalModal (never swallowed by #resFoodResults)
+    a.get('renderFoodSearchResults')('analysis', '鮭魚');
+    assert.equal(goalModal.classList.contains('open'), true);
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(goalModal.classList.contains('open'), false, 'Escape must close goalModal directly, not be swallowed by #resFoodResults');
+    assert.equal(resBox.classList.contains('hidden'), false, '#resFoodResults stayed untouched while goalModal was top layer');
+
+    // Escape with appMenu open + #resFoodResults open MUST close appMenu (never swallowed by #resFoodResults)
+    appMenuEl.classList.remove('hidden');
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(appMenuEl.classList.contains('hidden'), true, 'Escape must close appMenu directly');
+    assert.equal(resBox.classList.contains('hidden'), false);
+
+    // Escape with no overlay open closes #resFoodResults and resets aria-expanded
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(resBox.classList.contains('hidden'), true);
+    assert.equal(resInp.getAttribute('aria-expanded'), 'false');
+
+    // Escape in mealModal: closes #editFoodResults first, then closes mealModal on second Escape
+    a.get('modal').open('mealModal');
+    a.get('renderFoodSearchResults')('edit', '豆乾');
+    assert.equal(editBox.classList.contains('hidden'), false);
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(editBox.classList.contains('hidden'), true, '1st Escape in mealModal must close #editFoodResults');
+    assert.equal(mealModal.classList.contains('open'), true, 'mealModal must stay open after closing #editFoodResults');
+    doc.dispatch('keydown', { key: 'Escape' });
+    assert.equal(mealModal.classList.contains('open'), false, '2nd Escape must close mealModal');
+  });
+
+  test('QA #3, #6, #8, #9, #10, #11, #12, #13: CSS chrome, i18n/title sync, validation singular, photo slots, and photo-less refine oil source', async () => {
+    const srcDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const css = fs.readFileSync(path.join(srcDir, 'css', 'app.css'), 'utf8');
+    const html = fs.readFileSync(path.join(srcDir, 'index.html'), 'utf8');
+
+    // QA #3: date/time/checkbox color-scheme: light without touching :root or adding only light
+    assert.match(css, /html:not\(\.dark\)\s+input:is\(\[type="date"\],\s*\[type="time"\],\s*\[type="checkbox"\]\)\s*\{\s*color-scheme:\s*light;\s*\}/);
+    assert.doesNotMatch(css, /\bonly\s+light\b/i);
+
+    // QA #6 & #8: global diagnostic label & >=36px touch targets
+    assert.match(html, /id="dataPanel-advanced"[\s\S]*?data-i18n="btnCopyLatestGlobal"/);
+    assert.match(html, /id="resDiagRow"[\s\S]*?data-i18n="btnCopyLatestDiag"/);
+    assert.match(html, /id="favHalfToggle"[^>]*min-h-\[36px\]/);
+    const chipHtml = fn('itemScaleChips')('analysis', 0);
+    assert.match(chipHtml, /gap-1\.5/);
+    assert.match(chipHtml, /min-h-\[36px\]\s+min-w-\[36px\]/);
+
+    // QA #9 & #10: validation singular 1 meal + th padding & applyI18n document.title + tabTitle.base sync
+    const { app: a, doc, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'en' } });
+    const langBtnText = mkEl('span', { id: 'langBtnText' });
+    const valBody = mkEl('div', { id: 'valBody' });
+    body.append(langBtnText, valBody);
+    a.get('applyI18n')();
+    assert.equal(doc.title, a.get('I18N').en.appTitle);
+    assert.equal(a.get('tabTitle').base, a.get('I18N').en.appTitle);
+    a.run('lang = "zh";');
+    a.get('applyI18n')();
+    assert.equal(doc.title, a.get('I18N').zh.appTitle);
+    assert.equal(a.get('tabTitle').base, a.get('I18N').zh.appTitle);
+
+    a.run('lang = "en";');
+    const mkCase = id => ({
+      id, at: '2026-12-07T12:00:00Z', label: 'Bento', model: 'gemini-3.8-flash',
+      truth: { cal: 500, p: 30, c: 50, f: 15 },
+      runs: [{ mode: 'standard', ok: true, cal: 510, p: 30, c: 50, f: 15 }]
+    });
+    a.get('validation').save([mkCase('v1')]);
+    a.get('renderValidation')();
+    assert.match(valBody.innerHTML, /Results so far \(1 meal\)/);
+    assert.match(valBody.innerHTML, /<th class="font-normal pb-1 px-1 whitespace-nowrap">/);
+    a.get('validation').save([mkCase('v1'), mkCase('v2')]);
+    a.get('renderValidation')();
+    assert.match(valBody.innerHTML, /Results so far \(2 meals\)/);
+
+    // QA #12: photos.saveForJob stores slots:[0,2] and renderPhotoViewer shows photoAngle3 instead of Side when Slot 1 was skipped
+    const photoRecs = new Map();
+    const imgEl = mkEl('img', { id: 'photoImg' });
+    const titleEl = mkEl('h3', { id: 'photoTitle' });
+    const counterEl = mkEl('p', { id: 'photoCounter' });
+    const scrollerEl = mkEl('div', { id: 'photoScroller' });
+    scrollerEl.scrollTo = () => {};
+    body.append(imgEl, titleEl, counterEl, scrollerEl, mkEl('div', { id: 'photoModal', classes: ['modal'] }));
+    a.get('photoStore').put = async rec => { photoRecs.set(rec.id, rec); };
+    a.get('photoStore').get = async id => photoRecs.get(id);
+    await a.get('photos').saveForJob(
+      { id: 'job-slot02', date: '2026-12-07', slots: [0, 2] },
+      ['data:image/jpeg;base64,TOP', 'data:image/jpeg;base64,REF']
+    );
+    assert.deepEqual(plain(photoRecs.get('job-slot02').slots), [0, 2]);
+    a.get('db').saveMeals([{ id: 'm-s02', date: '2026-12-07', time: '12:00', name: 'Lunch', cal: 500, p: 30, c: 50, f: 15, items: [], photoId: 'job-slot02' }]);
+    await a.get('openPhotoViewer')('m-s02');
+    assert.match(counterEl.textContent, /1\/2 From above/);
+    a.get('stepPhoto')(1);
+    assert.match(counterEl.textContent, /2\/2 Third photo/, 'Slot 2 must display Third photo rather than Side when Slot 1 was skipped');
+
+    // QA #13: photo-less openJobResult & photo-less runRefineAnalysis omit photo attribution in itemSourceText
+    a.run('lang = "zh"; renderAnalysis = () => {}; toast = () => {};');
+    const veg = plain(a.get('combinePrecise')([{
+      name: '炒青菜', foodKey: '燙青菜', method: 'stirfry', foodType: 'veg',
+      weight: 120, weightLow: 100, weightHigh: 140, proteinPer100g: 2, carbsPer100g: 4, fatPer100g: 0.3
+    }], {}))[0];
+    a.get('state').jobs = [{
+      id: 'txt-job', date: '2026-12-07', time: '12:00', images: [], slots: [], imageInfo: [],
+      result: { name: '文字便當', reasoning: 'ok', angleCount: 0, precise: true, items: [veg] }
+    }];
+    a.get('openJobResult')('txt-job', null, { scroll: false });
+    const txtSrc = a.get('itemSourceText')(a.get('state').analysis.items[0].src);
+    assert.doesNotMatch(txtSrc, /照片判斷/, `0-photo job must omit 照片判斷, got: ${txtSrc}`);
+    assert.match(txtSrc, /炒・烹調油約/);
+
+    const refineInp = mkEl('input', { id: 'refineInput', value: '少一點油' });
+    const resNameInp = mkEl('input', { id: 'resMealName', value: '建議午餐' });
+    body.append(refineInp, resNameInp);
+    a.get('store').setStr(a.get('STORAGE_KEYS').apiKey, 'TEST-KEY');
+    a.get('state').analysis = {
+      name: '建議午餐', reasoning: 'ok', fromSuggest: true, angleCount: 0, images: [], slots: [],
+      items: [a.get('toEditableItem')(veg)], dirty: false, refining: false
+    };
+    a.get('ai').refineAnalysis = async () => ({
+      name: '建議午餐', reasoning: 'updated', items: [veg], modelUsed: 'gemini-3.8-flash', meta: { ms: 500, thoughts: 5, prompt: 50 }
+    });
+    await a.get('runRefineAnalysis')();
+    const refSrc = a.get('itemSourceText')(a.get('state').analysis.items[0].src);
+    assert.doesNotMatch(refSrc, /照片判斷/, `photo-less refine must omit 照片判斷, got: ${refSrc}`);
+    assert.match(refSrc, /炒・烹調油約/);
+  });
+});
+
 
 

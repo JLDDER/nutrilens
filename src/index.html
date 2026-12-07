@@ -524,6 +524,10 @@
           <input
             type="search"
             id="resFoodSearch"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="resFoodResults"
+            aria-expanded="false"
             autocomplete="off"
             data-food-search="analysis"
             data-i18n-placeholder="foodSearchPh"
@@ -532,7 +536,12 @@
           <div
             id="resFoodResults"
             role="listbox"
+            data-i18n-aria-label="foodSearchLabel"
             class="hidden mt-1 panel max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-night-border"></div>
+          <div
+            id="resFoodEmpty"
+            role="status"
+            class="hidden mt-1 panel px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400"></div>
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -669,7 +678,7 @@
               data-action="fav-half-toggle"
               aria-pressed="false"
               data-i18n-aria-label="favHalfAria"
-              class="inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full border text-xs mono shrink-0
+              class="inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] rounded-full border text-xs mono shrink-0
                      border-slate-200 dark:border-night-border bg-white dark:bg-night-panel text-slate-600 dark:text-slate-300
                      hover:border-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2
                      focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
@@ -1270,7 +1279,7 @@
             <button
               type="button"
               data-action="copy-latest-diag"
-              class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLatestDiag"></span></button>
+              class="btn btn-soft text-xs py-2"><span data-i18n="btnCopyLatestGlobal"></span></button>
             <button
               type="button"
               data-action="copy-log"
@@ -1677,6 +1686,10 @@
         <input
           type="search"
           id="editFoodSearch"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-controls="editFoodResults"
+          aria-expanded="false"
           autocomplete="off"
           data-food-search="edit"
           data-i18n-placeholder="foodSearchPh"
@@ -1685,7 +1698,12 @@
         <div
           id="editFoodResults"
           role="listbox"
+          data-i18n-aria-label="foodSearchLabel"
           class="hidden mt-1 panel max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-night-border"></div>
+        <div
+          id="editFoodEmpty"
+          role="status"
+          class="hidden mt-1 panel px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400"></div>
       </div>
 
       <div class="flex flex-wrap items-center justify-between gap-3">

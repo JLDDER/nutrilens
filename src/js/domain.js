@@ -256,12 +256,12 @@ function weightChange(list, days = 7, maxAgeDays = Math.max(days * 2, 14)) {
   return d && d.days >= days && d.days <= maxAgeDays ? d.delta : null;
 }
 
-/** 7-day rolling intake averages (across logged days) + current calendar week (Mon–Sun) calorie budget. Pure. */
+/** 7-day rolling intake averages (across logged non-demo days) + current calendar week (Mon–Sun) calorie budget. Pure. */
 function weeklySummary(meals, goalsForDate, endDate = todayStr()) {
   const goalAt = typeof goalsForDate === 'function' ? goalsForDate : () => goalsForDate;
   const byDate = new Map();
   for (const m of Array.isArray(meals) ? meals : []) {
-    if (!m || !DATE_RE.test(m.date)) continue;
+    if (!m || m.demo || !DATE_RE.test(m.date)) continue;
     const cur = byDate.get(m.date) || { cal: 0, p: 0, c: 0, f: 0 };
     cur.cal += num(m.cal); cur.p += num(m.p); cur.c += num(m.c); cur.f += num(m.f);
     byDate.set(m.date, cur);

@@ -9,7 +9,7 @@
 
 const I18N = {
   zh: {
-    appTitle: 'NutriLens AI 飲食紀錄',
+    appTitle: 'NutriLens AI - 多角度餐食視覺營養分析與追蹤系統',
     prevDay: '前一天',
     nextDay: '後一天',
     langSwitch: '語言',
@@ -88,7 +88,7 @@ const I18N = {
     btnImportJSON: '還原備份',
     btnRestoreDemo: '載入示範資料',
     btnClose: '關閉',
-    btnCopyLog: '複製診斷紀錄',
+    btnCopyLog: '複製全部診斷',
     btnClearLog: '清除診斷紀錄',
     logCopied: '已複製 {n} 筆診斷紀錄（不含金鑰與照片）',
     logDownloaded: '無法使用剪貼簿，已改為下載診斷紀錄檔',
@@ -198,6 +198,7 @@ const I18N = {
     valDone: '驗證完成',
     valSomeFailed: '{n} 次分析失敗：{m}',
     valSummary: '累計結果（{n} 餐）',
+    valSummaryOne: '累計結果（{n} 餐）',
     valColMode: '做法',
     valColAcc: '熱量準確率',
     valColBias: '偏差',
@@ -693,6 +694,7 @@ const I18N = {
     suggestLoaded: '已帶入「{name}」，可調整份量後儲存',
     badgeSuggest: '餐點建議・可修改',
     btnCopyLatestDiag: '複製這筆診斷',
+    btnCopyLatestGlobal: '複製最新一筆診斷',
     logLatestCopied: '已複製最新 1 筆診斷紀錄（不含金鑰與照片）',
     refineLabel: '跟 AI 補充調整這餐',
     refinePlaceholder: '例：白飯只吃一半、右邊是豆乾不是肉、雞腿去皮',
@@ -732,10 +734,11 @@ const I18N = {
     offlineQueued: '目前已離線，餐點已排入待分析佇列，連線後將自動分析',
     stillOffline: '目前仍為離線狀態，連線後會自動開始分析',
     jobOfflineQueued: '等待連線',
-    jobAnalyzeNow: '立即分析'
+    jobAnalyzeNow: '立即分析',
+    calcOptRange: '請輸入 {min}–{max} 之間的數值，已還原原本設定'
   },
   en: {
-    appTitle: 'NutriLens AI Meal Tracker',
+    appTitle: 'NutriLens AI — Multi-Angle Meal Vision & Nutrition Tracker',
     prevDay: 'Previous day',
     nextDay: 'Next day',
     langSwitch: 'Language',
@@ -814,7 +817,7 @@ const I18N = {
     btnImportJSON: 'Restore',
     btnRestoreDemo: 'Load demo data',
     btnClose: 'Close',
-    btnCopyLog: 'Copy diagnostics',
+    btnCopyLog: 'Copy all diagnostics',
     btnClearLog: 'Clear diagnostics',
     logCopied: 'Copied {n} diagnostic records (no key or photos)',
     logDownloaded: 'Clipboard unavailable; downloaded the diagnostics file instead',
@@ -923,6 +926,7 @@ const I18N = {
     valDone: 'Test finished',
     valSomeFailed: '{n} runs failed: {m}',
     valSummary: 'Results so far ({n} meals)',
+    valSummaryOne: 'Results so far (1 meal)',
     valColMode: 'Mode',
     valColAcc: 'Calorie accuracy',
     valColBias: 'Bias',
@@ -1418,6 +1422,7 @@ const I18N = {
     suggestLoaded: 'Loaded "{name}" into the meal editor',
     badgeSuggest: 'Suggestion · editable',
     btnCopyLatestDiag: 'Copy this diagnostic',
+    btnCopyLatestGlobal: 'Copy latest diagnostic',
     logLatestCopied: 'Copied the latest diagnostic record (no key or photos)',
     refineLabel: 'Refine this estimate with AI',
     refinePlaceholder: 'e.g. half the rice, right side is tofu not meat, skinless chicken',
@@ -1457,7 +1462,8 @@ const I18N = {
     offlineQueued: 'Offline — meal queued and will be analyzed automatically when back online',
     stillOffline: 'Still offline — analysis will start automatically when back online',
     jobOfflineQueued: 'Waiting for connection',
-    jobAnalyzeNow: 'Analyze now'
+    jobAnalyzeNow: 'Analyze now',
+    calcOptRange: 'Enter a value between {min} and {max} (reverted to previous value)'
   }
 };
 

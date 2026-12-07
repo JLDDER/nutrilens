@@ -170,11 +170,12 @@ function renderValidation() {
 
     ${cases.length ? `
     <div class="space-y-2">
-      <div class="text-sm font-bold">${t('valSummary', { n: cases.length })}</div>
+      <div class="text-sm font-bold">${t(cases.length === 1 ? 'valSummaryOne' : 'valSummary', { n: cases.length })}</div>
       <div class="overflow-x-auto"><table class="w-full text-xs">
         <thead class="text-slate-500"><tr>
-          <th class="text-left font-normal pb-1">${t('valColMode')}</th>
-          ${[t('valColAcc'), t('valColBias'), 'P', 'C', 'F', t('valColSpread'), t('valColCases')].map(h => `<th class="font-normal">${h}</th>`).join('')}
+          <th class="text-left font-normal pb-1 pr-2 whitespace-nowrap">${t('valColMode')}</th>
+          ${[t('valColAcc'), t('valColBias'), 'P', 'C', 'F', t('valColSpread'), t('valColCases')]
+            .map(h => `<th class="font-normal pb-1 px-1 whitespace-nowrap">${h}</th>`).join('')}
         </tr></thead>
         <tbody>${summaryRow('standard')}${summaryRow('precise')}</tbody>
       </table></div>

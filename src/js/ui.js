@@ -19,6 +19,8 @@ const state = {
   jobs: [],
   /** Calculator values while the goal modal is open; discarded on Cancel. */
   calcDraft: { ...DEFAULT_CALC },
+  /** Snapshot of initial goalMode/deficit/protein_g_kg recorded when #goalModal opens. */
+  calcInit: null,
   /** True while the selected date should follow "today" (cleared when the user picks a date). */
   followToday: true,
   weightRange: 14,                   // trailing calendar days in the weight chart; 0 = all
@@ -475,19 +477,26 @@ const modal = {
   seq: 0,
   /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
   onClose: {
+    goalModal: () => { state.calcInit = null; },
     mealModal: () => {
       const fromFavorites = !!state.editing?.favId;
       state.editing = null;
-      const inp = $('#editFoodSearch');
-      if (inp) inp.value = '';
-      const box = $('#editFoodResults');
-      if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
+      if (typeof clearFoodSearch === 'function') clearFoodSearch('edit');
+      else {
+        const inp = $('#editFoodSearch');
+        if (inp) { inp.value = ''; inp.setAttribute?.('aria-expanded', 'false'); }
+        const box = $('#editFoodResults');
+        if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
+        const empty = $('#editFoodEmpty');
+        if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
+      }
       if (fromFavorites) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true, tab: 'favs' }));
     }
   },
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
   open(id, { keepToast = false, initialFocus = null } = {}) {
     modal.seq++;
+    if (typeof closeOpenFoodSearch === 'function') closeOpenFoodSearch();
     if (!keepToast) clearToasts();                              // a stale toast must not cover the dialog
     const el = $('#' + id); if (!el) return;
     if (!el.classList.contains('open')) { el.classList.add('open'); scrollLock.lock(); }
@@ -512,6 +521,7 @@ const modal = {
     if (!target || !dirtyGuard.canClose(target.id)) return;
     modal.close();
   },
+  top: () => $$('.modal.open').at(-1)?.id || null,
   isOpen: id => !!$('#' + id)?.classList.contains('open')
 };
 
@@ -585,6 +595,10 @@ const setStatus = (el, cls, html) => { el.className = `text-xs flex items-center
 /** Shows a completion note in the tab title while the page is in the background. */
 const tabTitle = {
   base: document.title,
+  setBase(title) {
+    tabTitle.base = title;
+    if (!document.hidden) document.title = title;
+  },
   notify(text) { if (document.hidden) document.title = `${text} · NutriLens AI`; },
   reset() { document.title = tabTitle.base; }
 };

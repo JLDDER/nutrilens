@@ -8,6 +8,8 @@ const selectedDate = () => $('#selectedDate')?.value || todayStr();
 
 function applyI18n() {
   document.documentElement.lang = lang === 'zh' ? 'zh-TW' : 'en';
+  if (typeof tabTitle !== 'undefined') tabTitle.setBase(t('appTitle'));
+  else document.title = t('appTitle');
   $('#langBtnText').textContent = lang === 'zh' ? 'English' : '繁體中文';
   if ($('#apiStatusText')) updateApiDot();
   $$('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
@@ -415,9 +417,9 @@ function adaptiveCheckinCardHtml(res) {
   </div>`;
 }
 
-function renderAdaptiveBox(el, res, { showProgress = false, hasRealData = false } = {}) {
+function renderAdaptiveBox(el, res, { showCard = true, showProgress = false, hasRealData = false } = {}) {
   if (!el) return;
-  if (adaptiveCheckinDue(res)) {
+  if (showCard && adaptiveCheckinDue(res)) {
     el.innerHTML = adaptiveCheckinCardHtml(res);
     el.classList.remove('hidden');
   } else if (showProgress && res?.status === 'paused' && hasRealData) {
@@ -519,10 +521,10 @@ function renderHistory(meals) {
 }
 
 const FAV_HALF_CLS = {
-  on: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full border text-xs font-bold mono shrink-0 '
+  on: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] rounded-full border text-xs font-bold mono shrink-0 '
     + 'bg-emerald-600 border-emerald-600 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 '
     + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
-  off: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[32px] rounded-full border text-xs mono shrink-0 '
+  off: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] rounded-full border text-xs mono shrink-0 '
     + 'border-slate-200 dark:border-night-border bg-white dark:bg-night-panel text-slate-600 dark:text-slate-300 '
     + 'hover:border-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2 '
     + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
@@ -636,7 +638,8 @@ function renderWeight() {
   const adaptiveBox = $('#weightAdaptiveBox');
   if (adaptiveBox) {
     const meals = db.meals(), hasReal = list.some(w => !w.demo) || meals.some(m => !m.demo);
-    renderAdaptiveBox(adaptiveBox, estimateAdaptiveTdee(meals, list, db.calcProfile(), todayStr()), { showProgress: true, hasRealData: hasReal });
+    renderAdaptiveBox(adaptiveBox, estimateAdaptiveTdee(meals, list, db.calcProfile(), todayStr()),
+      { showCard: false, showProgress: true, hasRealData: hasReal });
   }
   const activeRange = normalizeWeightRange(state.weightRange);
   $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(normalizeWeightRange(b.dataset.range) === activeRange)));
@@ -682,20 +685,20 @@ const itemNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
     class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
            dark:text-slate-100 w-full" /></label>`;
 const itemScaleChips = (scope, i) => `
-  <div class="flex items-center gap-1 shrink-0">
+  <div class="flex items-center gap-1.5 shrink-0">
     <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="0.5"
       aria-label="${esc(t('scaleItemHalf'))}"
-      class="px-2 min-h-[28px] rounded-md border border-slate-200 dark:border-night-border
-             bg-slate-50 dark:bg-night-panel hover:bg-emerald-50 dark:hover:bg-night-hover
-             text-xs mono text-slate-600 dark:text-slate-300 transition-colors
-             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+      class="px-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md border
+             border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
+             hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
+             transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
              dark:focus-visible:ring-emerald-400">½</button>
     <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="1.5"
       aria-label="${esc(t('scaleItemMore'))}"
-      class="px-2 min-h-[28px] rounded-md border border-slate-200 dark:border-night-border
-             bg-slate-50 dark:bg-night-panel hover:bg-emerald-50 dark:hover:bg-night-hover
-             text-xs mono text-slate-600 dark:text-slate-300 transition-colors
-             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+      class="px-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md border
+             border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
+             hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
+             transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
              dark:focus-visible:ring-emerald-400">1.5×</button>
   </div>`;
 
@@ -728,18 +731,30 @@ function analysisItemTemplate(it, i) {
 
 /** Renders the clickable FOOD_TABLE match dropdown for #analysisResultBox ('analysis') or #mealModal ('edit'). */
 function renderFoodSearchResults(scope, query) {
-  const box = $(scope === 'edit' ? '#editFoodResults' : '#resFoodResults');
+  const isEdit = scope === 'edit';
+  const inp = $(isEdit ? '#editFoodSearch' : '#resFoodSearch');
+  const box = $(isEdit ? '#editFoodResults' : '#resFoodResults');
+  const empty = $(isEdit ? '#editFoodEmpty' : '#resFoodEmpty');
   if (!box) return;
   const q = String(query || '').trim();
-  if (!q) { box.innerHTML = ''; box.classList.add('hidden'); return; }
-  const hits = searchFoods(q, 8);
-  box.classList.remove('hidden');
-  if (!hits.length) {
-    box.innerHTML = `<div class="px-3 py-2.5 text-xs text-slate-500 dark:text-slate-400">${esc(t('foodSearchEmpty'))}</div>`;
+  if (!q) {
+    box.innerHTML = ''; box.classList.add('hidden');
+    if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
+    inp?.setAttribute?.('aria-expanded', 'false');
     return;
   }
+  const hits = searchFoods(q, 8);
+  if (!hits.length) {
+    box.innerHTML = ''; box.classList.add('hidden');
+    if (empty) { empty.textContent = t('foodSearchEmpty'); empty.classList.remove('hidden'); }
+    inp?.setAttribute?.('aria-expanded', 'false');
+    return;
+  }
+  if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
+  box.classList.remove('hidden');
+  inp?.setAttribute?.('aria-expanded', 'true');
   box.innerHTML = hits.map(r => `
-    <button type="button" role="option" data-action="pick-food-row" data-scope="${scope}" data-key="${esc(r.key)}"
+    <button type="button" role="option" aria-selected="false" data-action="pick-food-row" data-scope="${scope}" data-key="${esc(r.key)}"
       class="w-full text-left px-3 py-2 min-h-[40px] flex items-center justify-between gap-2 text-xs
              hover:bg-emerald-50/70 dark:hover:bg-night-hover transition-colors
              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
@@ -776,7 +791,7 @@ function itemSourceText(src) {
   else if (src.oilG > 0) {
     const method = t('method_' + src.method);
     if (src.methodSplit) parts.push(t('srcOilSplit', { g: src.oilG }));
-    else if (src.fromSuggest && !src.methodFromNote) parts.push(t('srcOilPlain', { method, g: src.oilG }));
+    else if ((src.fromSuggest || src.noPhoto) && !src.methodFromNote) parts.push(t('srcOilPlain', { method, g: src.oilG }));
     else parts.push(t('srcOil', { method, how: src.methodFromNote ? t('srcByNote') : t('srcByPhoto'), g: src.oilG }));
   }
   if (src.drizzleG > 0) parts.push(t('srcDrizzle', { g: src.drizzleG }));
@@ -1175,6 +1190,7 @@ const appMenu = {
   set(open, { focus = null, restoreFocus = false } = {}) {
     const menu = $('#appMenu'), btn = $('#menuBtn');
     if (!menu) return;
+    if (open && typeof closeOpenFoodSearch === 'function') closeOpenFoodSearch();
     menu.classList.toggle('hidden', !open);
     btn?.setAttribute('aria-expanded', String(open));
     if (open && focus) {
@@ -1287,7 +1303,7 @@ function editRowTemplate(it, i) {
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
                dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>
-    <div class="flex items-center justify-between gap-2">
+    <div class="flex flex-wrap items-center justify-between gap-2 min-w-0">
       <span class="text-xs text-slate-500 dark:text-night-muted">${esc(t('scaleItemLabel'))}</span>
       ${itemScaleChips('edit', i)}
     </div>
