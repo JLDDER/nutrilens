@@ -119,15 +119,16 @@ const dataUrlToPart = url => {
  * Attaches Gemini-only per-part mediaResolution (ULTRA_HIGH) on eligible Gemini 3/4 models; never on Claude. Pure.
  */
 function buildImageParts(images = [], slots = null, opts = {}) {
-  const list = Array.isArray(images) ? images.filter(Boolean) : [];
-  if (!list.length) return [];
+  const entries = (Array.isArray(images) ? images : [])
+    .map((url, i) => ({ url, slot: Array.isArray(slots) && Number.isInteger(slots[i]) ? slots[i] : i }))
+    .filter(e => Boolean(e.url));
+  if (!entries.length) return [];
   const { model = '', hasNutritionLabel = false, useUltraHigh = true, isClaude = IS_CLAUDE } = opts;
   const allowMediaRes = !isClaude && useUltraHigh !== false && CONFIG.gemini.mediaResModelsRe.test(String(model || ''));
   const parts = [];
-  list.forEach((url, k) => {
-    const slot = Array.isArray(slots) && Number.isInteger(slots[k]) ? slots[k] : k;
+  entries.forEach(({ url, slot }, k) => {
     const label = slot === 0
-      ? (hasNutritionLabel && list.length === 1 ? '[Photo 1 — Meal / Nutrition facts label]' : `[Photo ${k + 1} — Top-down view]`)
+      ? (hasNutritionLabel && entries.length === 1 ? '[Photo 1 — Meal / Nutrition facts label]' : `[Photo ${k + 1} — Top-down view]`)
       : slot === 1 ? `[Photo ${k + 1} — ~45° side view for thickness/height]`
       : slot === 2 ? `[Photo ${k + 1} — Scale reference / Nutrition facts label]`
       : `[Photo ${k + 1}]`;
@@ -237,7 +238,7 @@ const webSearch = {
     } catch { return true; }
   },
   turnOff(key = db.apiKey()) {
-    store.set(STORAGE_KEYS.searchOff, { hash: keyHash(key), until: Date.now() + CONFIG.gemini.searchOffHours * 3600_000 });
+    store.setStr(STORAGE_KEYS.searchOff, JSON.stringify({ hash: keyHash(key), until: Date.now() + CONFIG.gemini.searchOffHours * 3600_000 }));
   },
   reset() { store.del(STORAGE_KEYS.searchOff); }
 };
@@ -471,8 +472,11 @@ const gemini = {
       }
       if (res.status !== 400 && !(tools && (res.status === 429 || res.status === 403))) break;
       const err = await apiError(res);
-      if (isPaidOnlyModel(model) && isPaidOnlyQuotaError(err)) throw err;
-      if (res.status === 400 && !mediaResStripped && /media_resolution|mediaResolution|unknown name/i.test(err.message)) {
+      const errText = `${err.message || ''} ${err.details ? JSON.stringify(err.details) : ''}`;
+      if (isPaidOnlyModel(model) && isPaidOnlyQuotaError(err) && !(tools && /search|tool|ground/i.test(errText))) throw err;
+      const isMediaResErr = /media_resolution|mediaResolution/i.test(err.message)
+        || (/unknown name/i.test(err.message) && !/thinking|search|tool|ground/i.test(err.message));
+      if (res.status === 400 && !mediaResStripped && isMediaResErr) {
         reqParts = stripMediaResolution(reqParts);
         mediaResStripped = true;
         if (run) run.mediaResFallback = true;

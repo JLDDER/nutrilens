@@ -186,10 +186,10 @@ async function runSuggest({ more = false } = {}) {
     const routeTimeout = route.timeoutMs || CONFIG.gemini.modelTimeoutMs;
     outerTimeoutMs = Math.max(CONFIG.gemini.timeoutMs, routeTimeout * 2 + 15_000);
     timer = armTimeout(() => ctrl.abort('TIMEOUT'), outerTimeoutMs);
-    const ask = text => gemini.generateWithFallback({
-      key, model: route.model, parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec,
-      backups: route.backups, thinkingLevel: route.thinkingLevel, timeoutMs: route.timeoutMs,
-      autoMode: !!route.auto, freeModel: route.freeModel
+    const ask = (text, r = route) => gemini.generateWithFallback({
+      key, model: r.model, parts: [{ text }], system: prompt.system, signal: ctrl.signal, task: SUGGEST_TASK, rec,
+      backups: r.backups, thinkingLevel: r.thinkingLevel, timeoutMs: r.timeoutMs,
+      autoMode: !!r.auto, freeModel: r.freeModel
     });
     const first = await ask(prompt.user);
     if (suggestCacheSig() !== reqSig) { rec.outcome = 'stale'; return; }
@@ -201,7 +201,15 @@ async function runSuggest({ more = false } = {}) {
     if (misses.length) {
       s.correcting = true; renderSuggest();
       try {
-        const second = await ask(suggestCorrection(prompt.user, first.parsed, misses));
+        const round2Route = !IS_CLAUDE && first.modelUsed && first.modelUsed !== route.model
+          ? {
+            ...route, model: first.modelUsed,
+            thinkingLevel: isPaidOnlyModel(first.modelUsed) ? route.thinkingLevel : null,
+            timeoutMs: modelTimeoutFor(first.modelUsed),
+            backups: route.backups.filter(m => m !== first.modelUsed && (isPaidOnlyModel(first.modelUsed) || !isPaidOnlyModel(m)))
+          }
+          : route;
+        const second = await ask(suggestCorrection(prompt.user, first.parsed, misses), round2Route);
         const fixed = { ...parseSuggestions(second.parsed, plan), plan };
         if (fixed.meals.length === result.meals.length && suggestGap(fixed, plan) < suggestGap(result, plan)) result = fixed;
       } catch (err) {

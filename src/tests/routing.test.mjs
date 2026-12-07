@@ -1301,5 +1301,232 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     assert.equal(saved[0].hasNutritionLabel, true);
     assert.equal(saved[0].model, 'gemini-4-hydrogen');
   });
+
+  test('Paid gemini-4-neon search-grounding 403 and search-429 strip tools, retry on gemini-4-neon, and preserve paid tier cache', async () => {
+    for (const [status, msg] of [
+      [403, 'Search grounding is forbidden for this project'],
+      [429, 'Search grounding quota exceeded, limit: 0']
+    ]) {
+      const key = `PAID-SEARCH-${status}`;
+      const app = loadApp({
+        storage: {
+          nutrilens_apikey_v1: key,
+          nutrilens_apimodel_v1: 'auto',
+          nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+        }
+      });
+      const calls = [];
+      app.setFetch(async (url, init) => {
+        const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+        const body = JSON.parse(init.body);
+        calls.push({ model: m, tools: Boolean(body.tools) });
+        if (body.tools) return response(status, { error: { message: msg } });
+        return response(200, okBody(sampleStandardReply));
+      });
+      const job = { id: `j-ps-${status}`, images: [PHOTO], slots: [0], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+      const res = plain(await app.get('analyzeJob')(job, {
+        apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'standard'
+      }));
+      assert.equal(res.modelUsed, 'gemini-4-neon', `HTTP ${status} search error must succeed on gemini-4-neon`);
+      assert.deepEqual(calls, [
+        { model: 'gemini-4-neon', tools: true },
+        { model: 'gemini-4-neon', tools: false }
+      ]);
+      assert.equal(app.get('webSearch').available(key), false, `HTTP ${status} search error must turn off webSearch`);
+      assert.equal(app.get('keyTierCache').get(key)?.tier, 'paid', `HTTP ${status} search error must NOT downgrade paid tier cache`);
+    }
+  });
+
+  test('Narrowed unknown-name mediaResolution check preserves mediaResolution on thinkingLevel/google_search 400s, and sparse buildImageParts keeps slot alignment', async () => {
+    const app = loadApp();
+    const buildImageParts = app.get('buildImageParts');
+
+    // Sparse array [PHOTO, null, PHOTO] preserves slot 2 for the second photo
+    const sparse = plain(buildImageParts([PHOTO, null, PHOTO], null, { model: 'gemini-4-neon', hasNutritionLabel: false }));
+    assert.equal(sparse.length, 4);
+    assert.equal(sparse[0].text, '[Photo 1 — Top-down view]');
+    assert.equal(sparse[1].mediaResolution, undefined);
+    assert.equal(sparse[2].text, '[Photo 2 — Scale reference / Nutrition facts label]');
+    assert.deepEqual(sparse[3].mediaResolution, { level: 'MEDIA_RESOLUTION_ULTRA_HIGH' });
+
+    // 400 Unknown name "thinkingLevel" must NOT strip mediaResolution; it falls back thinkingConfig instead
+    const parts = plain(buildImageParts([PHOTO], [0], { model: 'gemini-4-hydrogen', hasNutritionLabel: true }));
+    app.get('webSearch').turnOff();
+    const bodiesThink = [];
+    app.setFetch(async (_u, init) => {
+      const b = JSON.parse(init.body);
+      bodiesThink.push(b);
+      if (b.generationConfig?.thinkingConfig?.thinkingLevel === 'high') {
+        return response(400, { error: { message: 'Invalid JSON payload: Unknown name "thinkingLevel" at generationConfig.thinkingConfig' } });
+      }
+      return response(200, okBody(sampleStandardReply));
+    });
+    const runThink = { attempts: [] };
+    await app.get('gemini').generate({
+      key: 'K-TH', model: 'gemini-4-hydrogen', parts, system: 'sys',
+      signal: new AbortController().signal, run: runThink, task: app.get('NUTRITION_TASK'), thinkingLevel: 'high'
+    });
+    assert.equal(bodiesThink.length, 2);
+    assert.equal(runThink.mediaResFallback, undefined);
+    assert.equal(bodiesThink[1].contents[0].parts.some(p => p.mediaResolution), true, 'mediaResolution must stay intact after thinkingLevel 400');
+
+    // 400 Unknown name "google_search" must NOT strip mediaResolution; it drops tools instead
+    const appSearch = loadApp({ storage: { nutrilens_apikey_v1: 'K-GS' } });
+    const bodiesSearch = [];
+    appSearch.setFetch(async (_u, init) => {
+      const b = JSON.parse(init.body);
+      bodiesSearch.push(b);
+      if (b.tools) return response(400, { error: { message: 'Invalid JSON payload: Unknown name "google_search" at tools[0]' } });
+      return response(200, okBody(sampleStandardReply));
+    });
+    const runSearch = { attempts: [] };
+    await appSearch.get('gemini').generate({
+      key: 'K-GS', model: 'gemini-4-hydrogen', parts, system: 'sys',
+      signal: new AbortController().signal, run: runSearch, task: appSearch.get('NUTRITION_TASK'), thinkingLevel: 'high'
+    });
+    assert.equal(bodiesSearch.length, 2);
+    assert.equal(runSearch.mediaResFallback, undefined);
+    assert.equal(runSearch.searchOff, 400);
+    assert.equal(bodiesSearch[1].contents[0].parts.some(p => p.mediaResolution), true, 'mediaResolution must stay intact after google_search 400');
+  });
+
+  test('webSearch.turnOff is silent when storage throws, and onboardingVerifyKey resets searchOff on key change', async () => {
+    const throwingStorage = {
+      getItem: () => null,
+      setItem: () => { throw new DOMException('Quota exceeded', 'QuotaExceededError'); },
+      removeItem: () => {}
+    };
+    const app = loadApp({ globals: { localStorage: throwingStorage } });
+    app.run('globalThis.__toasts = []; toast = (m, t) => { globalThis.__toasts.push({ m, t }); };');
+    app.get('webSearch').turnOff('KEY-SILENT');
+    assert.deepEqual(plain(app.get('globalThis.__toasts')), [], 'webSearch.turnOff must not emit storageFail toast');
+
+    // onboardingVerifyKey resets searchOff when saving a different API key
+    const mkCls = () => ({ add() {}, remove() {}, toggle() {}, contains: () => false });
+    const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', disabled: false, focus() {}, ...extra });
+    const els = { '#obKey': mkEl({ value: 'KEY-NEW' }), '#obKeyStatus': mkEl(), '#obVerifyBtn': mkEl(), '#obKeyNext': mkEl(),
+      '#apiStatusDot': mkEl(), '#apiStatusText': mkEl() };
+    const doc = { addEventListener() {}, removeEventListener() {}, documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: s => els[s] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || null,
+      createElement: () => mkEl(), hidden: false, title: '' };
+    const obApp = loadApp({
+      storage: {
+        nutrilens_apikey_v1: 'KEY-OLD',
+        nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12('KEY-OLD'), until: Date.now() + 3600_000 })
+      },
+      globals: { document: doc }
+    });
+    obApp.setFetch(async url => {
+      if (url.includes('/models?')) return response(200, { models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }] });
+      return response(429, { error: { message: 'free_tier limit: 0' } });
+    });
+    await obApp.get('onboardingVerifyKey')();
+    assert.equal(obApp.localStorage.getItem(obApp.get('STORAGE_KEYS').searchOff), null);
+    assert.equal(obApp.get('webSearch').available(), true);
+  });
+
+  test('runSuggest round 2 reuses round 1 downgraded model instead of blindly retrying paid gemini-4-neon', async () => {
+    const key = 'DOWNGRADE-SUGGEST';
+    const mkEl = () => ({ value: '', textContent: '', innerHTML: '', disabled: false,
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      querySelector: () => ({ textContent: '' }), scrollIntoView() {} });
+    const els = Object.fromEntries(['#suggestModal', '#suggestNote', '#suggestLeft', '#suggestHint', '#suggestSlots', '#suggestPlaces',
+      '#dietPrefsSummary', '#suggestRunBtn', '#suggestResult'].map(k => [k, mkEl()]));
+    const doc = { addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-TW' },
+      querySelector: s => els[s] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || mkEl(),
+      createElement: mkEl, hidden: false, title: '' };
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12(key), until: Date.now() + 3600_000 })
+      },
+      globals: { document: doc }
+    });
+    const today = app.get('todayStr')();
+    app.get('db').resetGoals({ cal: 2000, p: 130, c: 240, f: 55 }, today);
+    app.get('db').saveMeals([{ id: 'm1', date: today, time: '12:00', name: '午餐', cal: 700, p: 40, c: 80, f: 20, items: [] }]);
+    app.run('state.suggest = { slots: ["dinner"], result: null, avoid: [], busy: false, correcting: false, error: "", ctrl: null }');
+
+    // Low-kcal reply intentionally triggers round 2 correction
+    const underTargetReply = JSON.stringify({
+      meals: [{ slot: 'dinner', options: [{ title: '雞胸飯', place: '便當店', why: '輕食',
+        foods: [{ name: '雞胸', portion: '1 片', grams: 120, published: false, foodKey: '', method: 'plain', foodType: 'meat',
+          proteinPer100g: 25, carbsPer100g: 0, fatPer100g: 2 }] }] }],
+      tip: 'ok'
+    });
+    const calledModels = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calledModels.push(m);
+      if (m === 'gemini-4-neon') return response(429, { error: { message: 'Quota exceeded, free_tier limit: 0' } });
+      return response(200, okBody(underTargetReply));
+    });
+
+    await app.get('runSuggest')();
+    assert.deepEqual(calledModels, ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.8-flash'],
+      'round 2 correction must start directly on round 1 winner gemini-3.8-flash without retrying downgraded gemini-4-neon');
+  });
+
+  test('runValidation blocks re-entrancy, enters running state before resolveJobRoute, preserves inputs on cancel, and updates #valModelNote with hasNutritionLabel', async () => {
+    const key = 'PAID-VAL-CANCEL';
+    const mkCls = () => ({ add() {}, remove() {}, toggle() {}, contains: () => false });
+    const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', checked: false, ...extra });
+    const els = {
+      '#valBody': mkEl(), '#valLabel': mkEl({ value: '秤重測試餐' }), '#valNote': mkEl({ value: '飯半碗' }),
+      '#valCal': mkEl({ value: '520' }), '#valP': mkEl({ value: '35' }), '#valC': mkEl({ value: '60' }), '#valF': mkEl({ value: '14' }),
+      '#valStd': mkEl({ checked: true }), '#valPre': mkEl({ checked: false }), '#valRuns': mkEl({ value: '1' }),
+      '#valHasLabel': mkEl({ checked: false }), '#valCost': mkEl(), '#valModelNote': mkEl()
+    };
+    const doc = { addEventListener() {}, removeEventListener() {}, documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: s => els[s] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || null,
+      createElement: () => mkEl(), hidden: false, title: '' };
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+      },
+      globals: { document: doc }
+    });
+    app.run('toast = () => {};');
+
+    // #valModelNote switches between gemini-4-neon and gemini-4-hydrogen when #valHasLabel toggles
+    app.get('updateValidationCost')();
+    assert.match(els['#valModelNote'].textContent, /gemini-4-neon/);
+    els['#valHasLabel'].checked = true;
+    app.get('updateValidationCost')();
+    assert.match(els['#valModelNote'].textContent, /gemini-4-hydrogen/);
+
+    // Start runValidation with deferred resolveJobRoute; verify immediate ctrl/progress, re-entrancy guard, and form preservation on cancel
+    const val = app.get('validation');
+    val.images[0] = PHOTO; val.infos[0] = { w: 1280, h: 960, sentKB: 100 };
+    app.run(`globalThis.__routeCalls = 0;
+      resolveJobRoute = (_k, _j, { signal }) => {
+        globalThis.__routeCalls++;
+        return new Promise((_res, rej) => { signal?.addEventListener('abort', () => rej(new DOMException('Aborted', 'AbortError')), { once: true }); });
+      };`);
+
+    const p1 = app.get('runValidation')();
+    assert.ok(val.ctrl, 'validation.ctrl must be active immediately before async route probe resolves');
+    assert.match(els['#valBody'].innerHTML, /data-action="val-cancel"/, 'UI must show cancel button immediately');
+    // Double-tap while running must be ignored
+    const p2 = app.get('runValidation')();
+    await p2;
+    assert.equal(app.get('globalThis.__routeCalls'), 1, 're-entrant runValidation call must be ignored');
+
+    // Simulate DOM reset then cancel during resolveJobRoute -> inputs must be restored and ctrl/progress cleared
+    els['#valCal'].value = '';
+    els['#valLabel'].value = '';
+    val.ctrl.abort('USER');
+    await p1;
+    assert.equal(val.ctrl, null);
+    assert.equal(val.progress, '');
+    assert.equal(els['#valCal'].value, '520', 'cancel during resolveJobRoute must preserve typed truth calories');
+    assert.equal(els['#valLabel'].value, '秤重測試餐', 'cancel during resolveJobRoute must preserve typed label');
+  });
 });
+
 

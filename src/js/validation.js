@@ -159,7 +159,7 @@ function renderValidation() {
             ${VAL_RUNS.map(n => `<option value="${n}" ${n === runs ? 'selected' : ''}>${n}</option>`).join('')}
           </select></label>
       </div>
-      <p class="text-xs text-slate-500">${esc(t('valModelNote', { m: IS_CLAUDE ? claudeAI.label(db.model(), true) : db.model() }))}</p>
+      <p id="valModelNote" class="text-xs text-slate-500">${esc(t('valModelNote', { m: validationDisplayModel() }))}</p>
       <p id="valCost" class="text-xs text-slate-500"></p>
       ${running
         ? `<div class="flex items-center gap-2 text-sm">${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
@@ -189,8 +189,22 @@ function renderValidation() {
     </div>` : `<p class="text-xs text-slate-500">${t('valEmpty')}</p>`}`;
   updateValidationCost();
 }
+function validationDisplayModel() {
+  if (IS_CLAUDE) return claudeAI.label(db.model(), true);
+  const setting = db.modelSetting();
+  if (setting === AUTO_MODEL) {
+    const cached = keyTierCache.get();
+    if (cached?.tier === 'paid') {
+      return resolveAnalysisRoute({ setting, tier: cached.tier, freeFlash: cached.freeFlash,
+        hasNutritionLabel: validation.hasNutritionLabel }).model;
+    }
+  }
+  return db.model();
+}
 function updateValidationCost() {
   syncValidationOpts();
+  const noteEl = $('#valModelNote');
+  if (noteEl) noteEl.textContent = t('valModelNote', { m: validationDisplayModel() });
   const el = $('#valCost'); if (!el) return;
   const { runs, std, pre } = validation.opts;
   el.textContent = t(IS_CLAUDE ? 'claudeValCost' : 'valCost', { main: runs * ((std ? 1 : 0) + (pre ? 1 : 0)), lite: pre ? runs * 2 : 0,
@@ -217,6 +231,7 @@ function removeValidationPhoto(i) {
 }
 
 async function runValidation() {
+  if (validation.ctrl) return;
   const apiKey = db.apiKey(); if (!apiKey) return toast(t('needKey'), 'error');
   const activeSlots = validation.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
   const images = activeSlots.map(i => validation.images[i]);
@@ -224,29 +239,41 @@ async function runValidation() {
   const truth = { cal: num($('#valCal').value, NaN), p: num($('#valP').value, 0), c: num($('#valC').value, 0), f: num($('#valF').value, 0) };
   if (!images.length) return toast(t('valNeedPhoto'), 'error');
   if (!(truth.cal > 0)) return toast(t('valNeedTruth'), 'error');
-  syncValidationOpts();
-  const modes = [$('#valStd').checked && 'standard', $('#valPre').checked && 'precise'].filter(Boolean);
+  const keep = snapshotValidationForm();
+  const modes = [validation.opts.std && 'standard', validation.opts.pre && 'precise'].filter(Boolean);
   if (!modes.length) return toast(t('valPickMode'), 'error');
-  const runs = Number($('#valRuns').value) || 3, note = $('#valNote').value.trim(), label = $('#valLabel').value.trim();
+  const runs = validation.opts.runs || 3, note = keep.note.trim(), label = keep.label.trim();
   const hasNutritionLabel = Boolean(activeSlots.length && validation.hasNutritionLabel);
-  if (hasNutritionLabel) {
-    const { labelMaxDim } = CONFIG.image;
-    await Promise.all(activeSlots.map(async (slot, k) => {
-      const info = infos[k], file = validation.files[slot];
-      const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
-      if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
-      const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
-      if (upgraded) { images[k] = upgraded.data; infos[k] = { ...upgraded.info, slot }; }
-    }));
-  }
-  const cleanInfos = infos.filter(Boolean);
+
   validation.ctrl = new AbortController();
+  validation.progress = t('verifying');
+  renderValidation();
+  restoreValidationForm(keep);
+
   let route;
   try {
+    if (hasNutritionLabel) {
+      const { labelMaxDim } = CONFIG.image;
+      await Promise.all(activeSlots.map(async (slot, k) => {
+        const info = infos[k], file = validation.files[slot];
+        const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
+        if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
+        const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
+        if (upgraded) { images[k] = upgraded.data; infos[k] = { ...upgraded.info, slot }; }
+      }));
+    }
+    if (validation.ctrl.signal.aborted) {
+      validation.ctrl = null; validation.progress = '';
+      renderValidation(); restoreValidationForm(keep);
+      return;
+    }
     route = await resolveJobRoute(apiKey, { hasNutritionLabel }, { signal: validation.ctrl.signal });
   } catch {
-    validation.ctrl = null; renderValidation(); return;
+    validation.ctrl = null; validation.progress = '';
+    renderValidation(); restoreValidationForm(keep);
+    return;
   }
+  const cleanInfos = infos.filter(Boolean);
   const model = route.model;
   const tc = { id: uid(), at: new Date().toISOString(), label, note, truth, model,
     hasNutritionLabel, slots: activeSlots, imageInfo: cleanInfos, runs: [] };
@@ -256,6 +283,7 @@ async function runValidation() {
       for (let r = 0; r < runs; r++) {
         validation.progress = t('valProgress', { k: ++k, n: total, mode: t(mode === 'precise' ? 'valModePrecise' : 'valModeStandard') });
         renderValidation();
+        restoreValidationForm(keep);
         const refs = images.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [];
         const job = { id: uid().slice(0, 8), images, slots: activeSlots, imageInfo: cleanInfos, note, lang, refs, hasNutritionLabel };
         const rec = createDiagnosticRecord(job, model, 'api', mode);
@@ -284,12 +312,13 @@ async function runValidation() {
       }
     }
   } catch { /* cancelled: keep what finished */ }
-  validation.ctrl = null;
+  validation.ctrl = null; validation.progress = '';
   if (tc.runs.some(r => r.ok)) validation.save([...validation.cases(), tc]);
   const failed = tc.runs.filter(r => !r.ok);
   if (failed.length) toast(t('valSomeFailed', { n: failed.length, m: failed[0].error }), 'error');
-  else toast(t('valDone'));
+  else if (tc.runs.length) toast(t('valDone'));
   renderValidation();
+  restoreValidationForm(keep);
 }
 function validationCsv(cases) {
   const head = ['case', 'label', 'model', 'mode', 'run', 'ok', 'kcal', 'p', 'c', 'f', 'truth_kcal', 'truth_p', 'truth_c', 'truth_f', 'ms', 'error'];

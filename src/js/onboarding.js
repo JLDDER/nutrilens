@@ -265,7 +265,9 @@ async function onboardingVerifyKey() {
   status.innerHTML = `<span class="text-slate-500 flex items-center gap-1.5">${icon('loader', 'animate-spin')}${t('verifying')}</span>`;
   try {
     const models = await gemini.listModels(key);
+    const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
     store.setStr(STORAGE_KEYS.apiKey, key);
+    if (key !== prevKey) webSearch.reset?.();
     if (!store.has(STORAGE_KEYS.model)) store.setStr(STORAGE_KEYS.model, AUTO_MODEL);
     await ensureKeyTier(key, { models, force: true });
     onboarding.form.keyStatus = 'ok'; updateApiDot();
