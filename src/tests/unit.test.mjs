@@ -5409,7 +5409,7 @@ describe('v16 QA Fixes — 13 findings regression tests', () => {
     a.get('validation').save([mkCase('v1')]);
     a.get('renderValidation')();
     assert.match(valBody.innerHTML, /Results so far \(1 meal\)/);
-    assert.match(valBody.innerHTML, /<th class="font-normal pb-1 px-1 whitespace-nowrap">/);
+    assert.match(valBody.innerHTML, /<th scope="col" class="font-normal pb-1 px-1 whitespace-nowrap">/);
     a.get('validation').save([mkCase('v1'), mkCase('v2')]);
     a.get('renderValidation')();
     assert.match(valBody.innerHTML, /Results so far \(2 meals\)/);
@@ -5702,6 +5702,88 @@ describe('Golden-5 Part 1 — Offline safety, Voice guards, Sanitization, Math/R
   });
 });
 
+describe('Golden-5 Part 2 — Craft, A11y, Combobox WAI-ARIA 1.2, WIG & CJK regressions', () => {
+  test('Combobox renders canonical data-scope/id/tabindex and handles Arrow/Home/End/Tab with aria-activedescendant', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const inp = mkEl('input', { id: 'resFoodSearch', attrs: { 'data-food-search': 'analysis', 'aria-expanded': 'false' } });
+    const box = mkEl('div', { id: 'resFoodResults', classes: ['hidden'] });
+    const empty = mkEl('div', { id: 'resFoodEmpty', classes: ['hidden'] });
+    body.append(inp, box, empty);
 
+    a.get('renderFoodSearchResults')('analysis', '雞');
+    assert.match(box.innerHTML, /id="food-opt-analysis-0"\s+tabindex="-1"\s+aria-selected="false"\s+data-action="pick-food-row"\s+data-scope="analysis"/);
+    assert.equal(inp.getAttribute('aria-expanded'), 'true');
+    assert.equal(inp.getAttribute('aria-activedescendant'), null);
 
+    // Hydrate rendered option elements so querySelectorAll('[role="option"]') and box.contains() work in mock DOM
+    const opts = [0, 1, 2].map(i => mkEl('button', {
+      id: `food-opt-analysis-${i}`,
+      attrs: { role: 'option', tabindex: '-1', 'aria-selected': 'false', 'data-scope': 'analysis' }
+    }));
+    opts.forEach(o => box.append(o));
+    box.contains = n => n === box || opts.includes(n);
+    let focused = null;
+    opts.forEach(o => { o.focus = () => { focused = o; }; });
 
+    let prevented = false;
+    const mkEvt = (key, target) => {
+      prevented = false;
+      return { key, target, preventDefault() { prevented = true; } };
+    };
+
+    a.get('handleFoodSearchKeydown')(mkEvt('ArrowDown', inp));
+    assert.equal(prevented, true);
+    assert.equal(focused, opts[0]);
+    assert.equal(inp.getAttribute('aria-activedescendant'), 'food-opt-analysis-0');
+    assert.equal(opts[0].getAttribute('aria-selected'), 'true');
+
+    a.get('handleFoodSearchKeydown')(mkEvt('End', opts[0]));
+    assert.equal(prevented, true);
+    assert.equal(focused, opts[2]);
+    assert.equal(inp.getAttribute('aria-activedescendant'), 'food-opt-analysis-2');
+    assert.equal(opts[0].getAttribute('aria-selected'), 'false');
+    assert.equal(opts[2].getAttribute('aria-selected'), 'true');
+
+    a.get('handleFoodSearchKeydown')(mkEvt('Home', opts[2]));
+    assert.equal(focused, opts[0]);
+    assert.equal(inp.getAttribute('aria-activedescendant'), 'food-opt-analysis-0');
+
+    // Tab closes listbox WITHOUT preventing default focus movement
+    a.get('handleFoodSearchKeydown')(mkEvt('Tab', opts[0]));
+    assert.equal(prevented, false, 'Tab must not call preventDefault()');
+    assert.equal(box.classList.contains('hidden'), true, 'Tab must close listbox');
+    assert.equal(inp.getAttribute('aria-expanded'), 'false');
+    assert.equal(inp.getAttribute('aria-activedescendant'), null);
+  });
+
+  test('Onboarding Step 2 radio fieldsets, CSS light select/focus clearance, and HTML live status/scroll guards', () => {
+    const srcDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+    const css = fs.readFileSync(path.join(srcDir, 'css', 'app.css'), 'utf8');
+    const html = fs.readFileSync(path.join(srcDir, 'index.html'), 'utf8');
+
+    assert.match(css, /scroll-padding-top:\s*4\.5rem/);
+    assert.match(css, /#main\s*\{\s*scroll-margin-top:\s*4\.5rem;\s*\}/);
+    assert.match(css, /html:not\(\.dark\)\s+\.select-themed\s+option/);
+    assert.doesNotMatch(css, /\bonly\s+light\b/i);
+    assert.match(css, /input\[type="checkbox"\],\s*input\[type="radio"\]/);
+
+    assert.match(html, /id="apiVerifyStatus"[^>]*role="status"[^>]*aria-live="polite"/);
+    assert.match(html, /id="shareBusy"[^>]*role="status"[^>]*aria-live="polite"/);
+    assert.match(html, /id="calcLowCarbWarn"[^>]*role="status"/);
+    assert.match(html, /id="resFoodResults"[\s\S]*?overscroll-contain/);
+    assert.match(html, /id="editFoodResults"[\s\S]*?overscroll-contain/);
+    assert.match(html, /scroll-pt-20/);
+    assert.match(html, /scroll-pb-24/);
+
+    const a = loadApp();
+    const views = a.get('OB_STEP_VIEWS');
+    const step1 = views[1]();
+    assert.match(step1, /placeholder="AIzaSy…"/);
+    const step2 = views[2]();
+    assert.equal((step2.match(/<fieldset\b/g) || []).length, 4, 'Onboarding Step 2 must wrap 4 radio groups in fieldsets');
+    assert.equal((step2.match(/<legend\b/g) || []).length, 4);
+    assert.match(step2, /−10%/);
+    assert.match(step2, /−15%/);
+    assert.match(step2, /−20%/);
+  });
+});

@@ -13,9 +13,9 @@ const GOAL_PRESETS = [
   { key: 'gain', deficit: -10, label: 'goalGain', desc: 'goalGainDesc' }
 ];
 const OB_LOSE_PACES = [
-  { deficit: 10, label: 'obPaceGentle', tag: '-10%' },
-  { deficit: 15, label: 'obPaceStandard', tag: '-15%' },
-  { deficit: 20, label: 'obPaceFast', tag: '-20%' }
+  { deficit: 10, label: 'obPaceGentle', tag: '−10%' },
+  { deficit: 15, label: 'obPaceStandard', tag: '−15%' },
+  { deficit: 20, label: 'obPaceFast', tag: '−20%' }
 ];
 /** AI Studio screenshots for the key guide (personal data masked), stored next to index.html. */
 const GUIDE_IMAGE_FILES = { list: 'images/guide-list.jpg', create: 'images/guide-create.jpg', copied: 'images/guide-copied.jpg' };
@@ -60,7 +60,7 @@ function obPaceChoices(f) {
   const active = resolveOnboardingLoseDeficit(f);
   const custom = Number.isFinite(active) && active > 0 && !OB_LOSE_PACES.some(p => p.deficit === active);
   return custom
-    ? [{ deficit: active, label: 'obPaceSaved', tag: `-${active}%`, saved: true }, ...OB_LOSE_PACES]
+    ? [{ deficit: active, label: 'obPaceSaved', tag: `−${active}%`, saved: true }, ...OB_LOSE_PACES]
     : OB_LOSE_PACES;
 }
 
@@ -148,11 +148,12 @@ function showOnboardingStep(step) {
 }
 
 const obHeading = (title, sub) => `<div><h2 id="obTitle" tabindex="-1" data-ob-focus
-  class="text-xl sm:text-2xl font-bold tracking-tight text-balance focus:outline-none">${t(title)}</h2>
+  class="text-xl sm:text-2xl font-bold text-balance focus:outline-none">${t(title)}</h2>
   ${sub ? `<p class="text-sm text-slate-500 dark:text-slate-400 mt-1 text-pretty">${t(sub)}</p>` : ''}</div>`;
 const choiceCard = (name, value, checked, title, desc, iconHtml = '') => `
   <label
     class="panel flex items-start gap-3 p-3 cursor-pointer
+           focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50
            has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50
            dark:has-[:checked]:bg-emerald-950/40">
     <input type="radio" name="${name}" value="${value}" ${checked ? 'checked' : ''} class="mt-1 accent-emerald-600" />
@@ -176,7 +177,7 @@ const OB_STEP_VIEWS = {
         <span translate="no" class="text-sm font-bold text-emerald-700 dark:text-emerald-400">NutriLens AI</span>
       </div>
       <h2 id="obTitle" tabindex="-1" data-ob-focus
-        class="text-2xl font-bold tracking-tight text-balance focus:outline-none">${t('obWelcomeTitle')}</h2>
+        class="text-2xl font-bold text-balance focus:outline-none">${t('obWelcomeTitle')}</h2>
       <p class="text-sm text-slate-600 dark:text-slate-300 text-pretty">${t('obWelcomeSub')}</p>
     </div>
     <ol class="space-y-2">${[['camera', 'obFeat1'], ['sliders', 'obFeat2'], ['chart-line', 'obFeat3']].map(([ic, key]) =>
@@ -207,7 +208,7 @@ const OB_STEP_VIEWS = {
       <label for="obKey" class="text-xs font-bold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
       <div class="flex gap-2">
         <div class="relative flex-1 flex items-center">
-          <input type="password" id="obKey" autocomplete="off" spellcheck="false" placeholder="AIza..."
+          <input type="password" id="obKey" autocomplete="off" spellcheck="false" placeholder="AIzaSy…"
             value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
           <button type="button" data-action="toggle-password" data-target="obKey" aria-pressed="false"
             aria-label="${esc(t('showKey'))}" title="${esc(t('showKey'))}"
@@ -247,33 +248,33 @@ const OB_STEP_VIEWS = {
     const slider = k => CALC_SLIDERS.body.find(s => s.key === k);
     const paceCols = obPaceChoices(f).length > 3 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3';
     return `${obHeading('obGoalTitle', 'obGoalSub')}
-    <div class="space-y-1.5">
-      <div class="text-xs font-bold">${t('obGender')}</div>
+    <fieldset class="space-y-1.5">
+      <legend class="text-xs font-bold mb-1.5">${t('obGender')}</legend>
       <div class="grid grid-cols-2 gap-2">
         ${['male', 'female'].map(g => choiceCard('obGender', g, f.gender === g, t(g === 'male' ? 'genderMale' : 'genderFemale'), '')).join('')}
       </div>
-    </div>
+    </fieldset>
     <div class="grid grid-cols-3 gap-2">
       ${numField('obAge', 'obAge', t('unitYrs'), slider('age'))}
       ${numField('obHeight', 'obHeight', 'cm', slider('height'))}
       ${numField('obWeight', 'obWeight', 'kg', slider('weight'))}
     </div>
-    <div class="space-y-1.5">
-      <div class="text-xs font-bold">${t('obActivity')}</div>
+    <fieldset class="space-y-1.5">
+      <legend class="text-xs font-bold mb-1.5">${t('obActivity')}</legend>
       <div class="space-y-1.5">
         ${ACTIVITY_LEVELS.map(a => choiceCard('obActivity', a.factor, Number(f.activity) === a.factor, t(a.label), '')).join('')}
       </div>
-    </div>
-    <div class="space-y-1.5">
-      <div class="text-xs font-bold">${t('obGoal')}</div>
+    </fieldset>
+    <fieldset class="space-y-1.5">
+      <legend class="text-xs font-bold mb-1.5">${t('obGoal')}</legend>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
         ${GOAL_PRESETS.map(g => choiceCard('obGoal', g.key, f.goal === g.key, t(g.label), t(g.desc))).join('')}
       </div>
-    </div>
-    <div id="obLosePaceWrap" class="space-y-1.5 ${f.goal === 'lose' ? '' : 'hidden'}">
-      <div class="text-xs font-bold">${t('obPaceLabel')}</div>
+    </fieldset>
+    <fieldset id="obLosePaceWrap" class="space-y-1.5 ${f.goal === 'lose' ? '' : 'hidden'}">
+      <legend class="text-xs font-bold mb-1.5">${t('obPaceLabel')}</legend>
       <div id="obPaceGrid" class="grid ${paceCols} gap-2">${obPaceGridHtml(f)}</div>
-    </div>
+    </fieldset>
     <div id="obGoalResult" class="panel p-3 text-sm font-bold text-emerald-700 dark:text-emerald-400" aria-live="polite"></div>
     <p id="obGoalError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300" role="alert"></p>
 

@@ -84,8 +84,8 @@ const stepButton = (s, dir) => `<button type="button" data-action="calc-step" da
   aria-label="${esc(t(dir > 0 ? 'stepInc' : 'stepDec', { name: t(s.label) }))}">${dir > 0 ? '+' : '−'}</button>`;
 const calcSliderTemplate = s => `
   <div class="flex flex-col gap-1 ${s.wide ? 'sm:col-span-2' : ''}">
-    <div class="flex justify-between items-center gap-2 text-xs">
-      <label for="calc-num-${s.key}" class="font-bold" data-i18n="${s.label}"></label>
+    <div class="flex flex-wrap justify-between items-center gap-2 gap-y-1.5 text-xs">
+      <label for="calc-num-${s.key}" class="font-bold min-w-0" data-i18n="${s.label}"></label>
       <div class="flex items-center gap-1 shrink-0">
         ${stepButton(s, -1)}
         <input type="text" inputmode="decimal" data-numeric ${s.min < 0 ? 'data-allow-negative' : ''}
@@ -229,7 +229,7 @@ const plateTemplate = m => {
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
          class="${rimCls} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
          ${emptyPlateFace(initial)}
-         <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img class="w-full h-full object-cover" alt="" /></span>
+         <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img width="84" height="84" class="w-full h-full object-cover" alt="" /></span>
        </button>`
     : `<div class="${rimCls}" role="img" aria-label="${esc(label)}">${emptyPlateFace(initial)}</div>`;
   return `<div class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start">${face}
@@ -282,7 +282,7 @@ const mealThumbTemplate = m => !m.photoId ? '' : `
   <button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-photo-thumb="${esc(m.photoId)}"
     class="hidden w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel
            border border-slate-200 dark:border-night-border"
-    aria-label="${t('photoView')}"><img alt="" class="w-full h-full object-cover" /></button>`;
+    aria-label="${t('photoView')}"><img width="56" height="56" alt="" class="w-full h-full object-cover" /></button>`;
 
 const CHIP_CLASSES = {
   photo: 'text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border '
@@ -352,9 +352,9 @@ function mealCardTemplate(m, isFavorite) {
           ${icon('chevron-down', 'text-xs chev transition')}
         </span>` : ''}
       </summary>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
+      ${m.items.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
         ${m.items.map(mealItemTemplate).join('')}
-      </div>
+      </div>` : ''}
       <div class="flex justify-end gap-2 mt-2">
         <button type="button" data-action="log-again" data-id="${esc(m.id)}"
           class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
@@ -500,16 +500,16 @@ function renderHistory(meals) {
       over: `+${fmtNum(diff)} kcal`, under: `−${fmtNum(Math.abs(diff))} kcal` }[status];
     const w = weightByDate[date];
     return `<button type="button" data-action="jump-date" data-date="${date}"
-      class="history-row w-full text-left py-3 px-1 flex items-center gap-3 rounded-lg
+      class="history-row w-full text-left py-3 px-1 flex items-center gap-2 sm:gap-3 rounded-lg
              hover:bg-slate-50 dark:hover:bg-night-panel/50 transition-colors focus-visible:outline-none
              focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
-      <div class="w-14 shrink-0">
+      <div class="w-12 sm:w-14 shrink-0">
         <div class="font-bold mono">${date.slice(5).replace('-', '/')}</div>
         <div class="text-xs text-slate-500">${t(d.n === 1 ? 'mealsNOne' : 'mealsN', { n: d.n })}</div>
       </div>
       <div class="flex-1 min-w-0">
-        <div class="mono font-bold whitespace-nowrap">
-          ${d.n ? `${fmtNum(d.cal)} <span class="text-xs text-slate-500 font-normal">/ ${fmtNum(goals.cal)} kcal</span>` : '--'}
+        <div class="mono font-bold text-sm sm:text-base flex flex-wrap items-baseline gap-x-1">
+          ${d.n ? `<span>${fmtNum(d.cal)}</span><span class="text-xs text-slate-500 font-normal">/ ${fmtNum(goals.cal)} kcal</span>` : '--'}
         </div>
         <div class="text-xs text-slate-500 mono">${[...(d.n ? [`P ${d.p} g`, `C ${d.c} g`, `F ${d.f} g`] : []), ...(w ? [`${w.toFixed(1)} kg`] : [])]
           .map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</div>
@@ -561,7 +561,7 @@ function renderRecentMeals(meals = db.meals()) {
     <button type="button" data-action="quick-log-recent" data-id="${esc(m.id)}"
       class="btn btn-outline shrink-0 px-3 py-1.5 text-xs max-w-[220px] text-left">
       ${icon('plus', 'text-emerald-600 dark:text-emerald-400 shrink-0')}
-      <span class="truncate">${esc(m.name)}</span>
+      <span class="truncate min-w-0">${esc(m.name)}</span>
       <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0 whitespace-nowrap">${fmtNum(Math.round(m.cal))} kcal</span>
     </button>`).join('');
 }
@@ -654,7 +654,7 @@ function renderCalcExplain(cs, r) {
     w: r.proteinRefWeight, pk: cs.protein_g_kg, fp: cs.fat_pct, cal: fmtNum(r.target),
     p: r.p.g, pkcal: fmtNum(r.p.kcal), f: r.f.g, fkcal: fmtNum(r.f.kcal), c: r.c.g, ckcal: fmtNum(r.c.kcal)
   };
-  const line = (cls, key) => `<div class="flex gap-1.5"><span class="${cls} font-bold shrink-0">●</span><span class="mono">${esc(t(key, v))}</span></div>`;
+  const line = (cls, key) => `<div class="flex gap-1.5"><span class="${cls} font-bold shrink-0" aria-hidden="true">●</span><span class="mono">${esc(t(key, v))}</span></div>`;
   if (cs.goalMode === 'custom') {
     $('#calcExplain').innerHTML = `<div class="font-bold">${esc(t('calcExplainHead'))}</div>`
       + `<div class="text-slate-500 dark:text-slate-400">${esc(t('calcExplainCustom', v))}</div>`
@@ -731,7 +731,7 @@ function analysisItemTemplate(it, i) {
 
 /** Renders the clickable FOOD_TABLE match dropdown for #analysisResultBox ('analysis') or #mealModal ('edit'). */
 function renderFoodSearchResults(scope, query) {
-  const isEdit = scope === 'edit';
+  const isEdit = scope === 'edit', scopeKey = isEdit ? 'edit' : 'analysis';
   const inp = $(isEdit ? '#editFoodSearch' : '#resFoodSearch');
   const box = $(isEdit ? '#editFoodResults' : '#resFoodResults');
   const empty = $(isEdit ? '#editFoodEmpty' : '#resFoodEmpty');
@@ -741,6 +741,7 @@ function renderFoodSearchResults(scope, query) {
     box.innerHTML = ''; box.classList.add('hidden');
     if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
     inp?.setAttribute?.('aria-expanded', 'false');
+    inp?.removeAttribute?.('aria-activedescendant');
     return;
   }
   const hits = searchFoods(q, 8);
@@ -748,13 +749,16 @@ function renderFoodSearchResults(scope, query) {
     box.innerHTML = ''; box.classList.add('hidden');
     if (empty) { empty.textContent = t('foodSearchEmpty'); empty.classList.remove('hidden'); }
     inp?.setAttribute?.('aria-expanded', 'false');
+    inp?.removeAttribute?.('aria-activedescendant');
     return;
   }
   if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
   box.classList.remove('hidden');
   inp?.setAttribute?.('aria-expanded', 'true');
-  box.innerHTML = hits.map(r => `
-    <button type="button" role="option" aria-selected="false" data-action="pick-food-row" data-scope="${scope}" data-key="${esc(r.key)}"
+  inp?.removeAttribute?.('aria-activedescendant');
+  box.innerHTML = hits.map((r, idx) => `
+    <button type="button" role="option" id="food-opt-${scopeKey}-${idx}" tabindex="-1" aria-selected="false"
+      data-action="pick-food-row" data-scope="${scopeKey}" data-key="${esc(r.key)}"
       class="w-full text-left px-3 py-2 min-h-[40px] flex items-center justify-between gap-2 text-xs
              hover:bg-emerald-50/70 dark:hover:bg-night-hover transition-colors
              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
@@ -1073,7 +1077,7 @@ const JOB_VIEWS = {
                      bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300">
           ${icon('wifi-off', 'text-xs')}${t('jobOfflineQueued')}
         </span>
-        ${j.note ? `<span class="truncate text-slate-700 dark:text-slate-200 font-normal">${esc(j.note)}</span>` : ''}
+        ${j.note ? `<span class="truncate min-w-0 text-slate-700 dark:text-slate-200 font-normal">${esc(j.note)}</span>` : ''}
       </div>
       <div class="text-xs text-slate-500 dark:text-slate-400 mono mt-0.5">${esc(j.date)} ${esc(j.time)}</div>`,
     actions: jobButton('job-retry', j.id, 'jobAnalyzeNow', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
@@ -1109,7 +1113,7 @@ function renderJobs() {
     const { body, actions } = (JOB_VIEWS[j.status] || jobFailedView)(j);
     const src = j.images?.[0] || j.thumb;
     const thumb = src
-      ? `<img src="${esc(src)}" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
+      ? `<img src="${esc(src)}" width="48" height="48" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
       : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-night-track shrink-0"></div>';
     return `
       <div class="bg-slate-50 dark:bg-night-panel rounded-xl p-3 flex flex-wrap items-center gap-3">

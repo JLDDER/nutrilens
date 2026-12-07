@@ -7,8 +7,10 @@
   color-scheme: light dark;
   background-color: #EDF1EE;
   color: #1E2B27;
+  caret-color: #3F6E5E;
   --slider-active: #1E2B27;
   --slider-track: #B3C2BA;
+  --slider-thumb-ring: #FFFFFF;
   --chart-grid: rgba(30, 43, 39, .08);
   --chart-axis: #5B6C65;
   --chart-line: #3F6E5E;
@@ -25,8 +27,10 @@ html.dark {
   color-scheme: dark;
   background-color: #121A17;
   color: #E1E8E3;
+  caret-color: #76AE98;
   --slider-active: #E1E8E3;
   --slider-track: #2E3C36;
+  --slider-thumb-ring: #1A2420;
   --chart-grid: rgba(225, 232, 227, .09);
   --chart-axis: #9AABA3;
   --chart-line: #76AE98;
@@ -44,6 +48,13 @@ html.dark {
 html:not(.dark) input:is([type="date"], [type="time"], [type="checkbox"]) {
   color-scheme: light;
 }
+@media (min-width: 640px) {
+  html { scroll-padding-top: 4.5rem; }
+}
+#main { scroll-margin-top: 4.5rem; }
+
+::selection { background: rgba(63, 110, 94, .22); color: #1E2B27; }
+html.dark ::selection { background: rgba(118, 174, 152, .30); color: #E1E8E3; }
 
 body {
   font-family: 'LXGW WenKai TC', 'PingFang TC', 'Noto Sans TC', system-ui, sans-serif;
@@ -57,7 +68,8 @@ h1, h2, h3, h4 { text-wrap: balance; }
 p { text-wrap: pretty; }
 .mono { font-family: inherit; font-variant-numeric: tabular-nums; }   /* one handwritten family everywhere (theme.js) */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
-::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .4); border-radius: 9999px; }
+::-webkit-scrollbar-thumb { background: rgba(91, 108, 101, .38); border-radius: 9999px; }
+html.dark ::-webkit-scrollbar-thumb { background: rgba(154, 171, 163, .35); }
 
 /* Range sliders, styled for both WebKit and Firefox.
    Touch-friendly: 40px hit area, 24px round thumb; pan-y keeps vertical page scrolling working on phones. */
@@ -80,26 +92,30 @@ p { text-wrap: pretty; }
 .slider::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--slider-active); }
 .slider::-webkit-slider-thumb {
   -webkit-appearance: none;
+  box-sizing: border-box;
   width: 24px;
   height: 24px;
   margin-top: -9px;
   border-radius: 999px;
   background: var(--slider-active);
-  border: 3px solid #fff;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, .35);
+  border: 3px solid var(--slider-thumb-ring);
+  box-shadow: 0 1px 4px rgba(30, 43, 39, .32);
 }
 .slider::-moz-range-thumb {
-  width: 20px;
-  height: 20px;
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
   background: var(--slider-active);
-  border: 3px solid #fff;
-  box-shadow: 0 1px 4px rgba(15, 23, 42, .35);
+  border: 3px solid var(--slider-thumb-ring);
+  box-shadow: 0 1px 4px rgba(30, 43, 39, .32);
 }
 .slider:active::-webkit-slider-thumb { transform: scale(1.15); }
+.slider:active::-moz-range-thumb { transform: scale(1.15); }
 
 button, a, label, select, summary, input, textarea {
   touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 input::placeholder, textarea::placeholder { color: #5B6C65; opacity: 1; }
 html.dark input::placeholder, html.dark textarea::placeholder { color: #9AABA3; opacity: 1; }
@@ -126,6 +142,11 @@ html.dark .field.invalid { border-color: #CC6E54; box-shadow: 0 0 0 2px rgba(204
 @media (min-width: 640px) {
   .select-themed { font-size: 0.875rem; }
 }
+html:not(.dark) .select-themed option,
+html:not(.dark) select.field option {
+  background-color: #FFFFFF;
+  color: #26322E;
+}
 html.dark .select-themed {
   color: #E1E8E3;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239AABA3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
@@ -135,11 +156,11 @@ html.dark select.field option {
   background-color: #212D28;
   color: #E1E8E3;
 }
-:where(button, a, summary, [role="tab"], [role="menuitem"]):focus-visible {
+:where(button, a, summary, [role="tab"], [role="menuitem"], input[type="checkbox"], input[type="radio"]):focus-visible {
   outline: 2px solid #2E5245;
   outline-offset: 2px;
 }
-:where(html.dark) :where(button, a, summary, [role="tab"], [role="menuitem"]):focus-visible {
+:where(html.dark) :where(button, a, summary, [role="tab"], [role="menuitem"], input[type="checkbox"], input[type="radio"]):focus-visible {
   outline-color: #7AA896;
 }
 .select-themed:focus-visible,
@@ -232,7 +253,7 @@ html.dark .dark\:text-slate-400 { color: #9AABA3; }
   padding: 8px 12px;
   font-size: 12px;
   line-height: 1.5;
-  box-shadow: 0 4px 14px rgba(15, 23, 42, .22);
+  box-shadow: 0 4px 14px rgba(30, 43, 39, .22);
   white-space: nowrap;
 }
 .wc-tip-date { color: var(--chart-tip-muted); font-size: 12px; margin-bottom: 2px; }

@@ -82,21 +82,24 @@ function renderValidation() {
   const running = !!validation.ctrl, cases = validation.cases(), sum = validationSummary(cases);
   const { std, pre, runs } = validation.opts;
   const modeName = m => t(m === 'precise' ? 'valModePrecise' : 'valModeStandard');
-  const photoSlot = i => `
+  const photoSlot = i => {
+    const slotLabel = esc(t(['valPhoto1', 'valPhoto2', 'valPhoto3'][i]));
+    return `
     <div class="relative h-20">
       <label class="relative h-full w-full rounded-xl border-2 border-dashed border-slate-300 dark:border-night-border
                     flex items-center justify-center text-xs text-slate-500 cursor-pointer overflow-hidden
                     focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
-        <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" />
+        <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" aria-label="${slotLabel}" />
         ${validation.images[i]
-          ? `<img src="${validation.images[i]}" alt="" class="absolute inset-0 w-full h-full object-cover" />`
-          : esc(t(['valPhoto1', 'valPhoto2', 'valPhoto3'][i]))}
+          ? `<img src="${validation.images[i]}" alt="${slotLabel}" class="absolute inset-0 w-full h-full object-cover" />`
+          : slotLabel}
       </label>
       ${validation.images[i] && !running ? `<button type="button" data-action="val-remove-photo" data-idx="${i}"
         aria-label="${esc(t('removePhoto'))}" title="${esc(t('removePhoto'))}"
-        class="absolute top-1 right-1 w-8 h-8 bg-slate-900/75 hover:bg-rose-600 text-white rounded-full
+        class="absolute top-1 right-1 w-9 h-9 bg-slate-900/75 hover:bg-rose-600 text-white rounded-full
                inline-flex items-center justify-center">${icon('x')}</button>` : ''}
     </div>`;
+  };
   const truthField = (id, labelKey, required) => `
     <label class="flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}${required ? ' *' : ''}</span>
       <input type="text" inputmode="decimal" data-numeric id="${id}" class="field py-1.5 px-2 mono text-base sm:text-sm w-full" /></label>`;
@@ -144,7 +147,7 @@ function renderValidation() {
              placeholder="${esc(t('valLabelPh'))}" data-i18n-aria-label="valLabelPh" aria-label="${esc(t('valLabelPh'))}" />
       <input type="text" id="valNote" maxlength="120" class="field w-full text-base sm:text-sm"
              placeholder="${esc(t('valNotePh'))}" data-i18n-aria-label="valNotePh" aria-label="${esc(t('valNotePh'))}" />
-      <div class="grid grid-cols-4 gap-1.5">
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         ${truthField('valCal', 'unitKcal', true)}${truthField('valP', 'shortP')}${truthField('valC', 'shortC')}${truthField('valF', 'shortF')}
       </div>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -162,7 +165,7 @@ function renderValidation() {
       <p id="valModelNote" class="text-xs text-slate-500">${esc(t('valModelNote', { m: validationDisplayModel() }))}</p>
       <p id="valCost" class="text-xs text-slate-500"></p>
       ${running
-        ? `<div class="flex items-center gap-2 text-sm">${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
+        ? `<div class="flex items-center gap-2 text-sm" role="status" aria-live="polite">${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
              <span class="flex-1">${esc(validation.progress)}</span>
              <button type="button" data-action="val-cancel" class="btn btn-soft text-xs">${t('jobCancel')}</button></div>`
         : `<button type="button" data-action="val-run" class="btn btn-primary w-full py-2.5">${t('valRun')}</button>`}
@@ -173,9 +176,9 @@ function renderValidation() {
       <div class="text-sm font-bold">${t(cases.length === 1 ? 'valSummaryOne' : 'valSummary', { n: cases.length })}</div>
       <div class="overflow-x-auto"><table class="w-full text-xs">
         <thead class="text-slate-500"><tr>
-          <th class="text-left font-normal pb-1 pr-2 whitespace-nowrap">${t('valColMode')}</th>
+          <th scope="col" class="text-left font-normal pb-1 pr-2 whitespace-nowrap">${t('valColMode')}</th>
           ${[t('valColAcc'), t('valColBias'), 'P', 'C', 'F', t('valColSpread'), t('valColCases')]
-            .map(h => `<th class="font-normal pb-1 px-1 whitespace-nowrap">${h}</th>`).join('')}
+            .map(h => `<th scope="col" class="font-normal pb-1 px-1 whitespace-nowrap">${h}</th>`).join('')}
         </tr></thead>
         <tbody>${summaryRow('standard')}${summaryRow('precise')}</tbody>
       </table></div>
@@ -237,9 +240,15 @@ async function runValidation() {
   const activeSlots = validation.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
   const images = activeSlots.map(i => validation.images[i]);
   const infos = activeSlots.map(i => (validation.infos[i] ? { ...validation.infos[i], slot: i } : null));
-  const truth = { cal: num($('#valCal').value, NaN), p: num($('#valP').value, 0), c: num($('#valC').value, 0), f: num($('#valF').value, 0) };
+  const calEl = $('#valCal');
+  const truth = { cal: num(calEl?.value, NaN), p: num($('#valP').value, 0), c: num($('#valC').value, 0), f: num($('#valF').value, 0) };
   if (!images.length) return toast(t('valNeedPhoto'), 'error');
-  if (!(truth.cal > 0)) return toast(t('valNeedTruth'), 'error');
+  if (!(truth.cal > 0)) {
+    setFieldError(calEl, null, t('valNeedTruth'));
+    calEl?.focus?.();
+    return toast(t('valNeedTruth'), 'error');
+  }
+  setFieldError(calEl, null, '');
   const keep = snapshotValidationForm();
   const modes = [validation.opts.std && 'standard', validation.opts.pre && 'precise'].filter(Boolean);
   if (!modes.length) return toast(t('valPickMode'), 'error');

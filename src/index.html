@@ -19,7 +19,7 @@
   <link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png" />
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <title>NutriLens AI - 多角度餐食視覺營養分析與追蹤系統</title>
+  <title>NutriLens AI — 多角度餐食視覺營養分析與追蹤系統</title>
 
   <!-- Apply the saved theme before first paint to avoid a light flash. The key must match STORAGE_KEYS.theme. -->
   <script>
@@ -106,7 +106,7 @@
       .modal-panel {
         @apply bg-white dark:bg-night-card text-slate-900 dark:text-slate-100
                rounded-2xl w-full p-5 sm:p-6 shadow-2xl border border-slate-200
-               dark:border-night-border my-auto space-y-4 max-h-[94vh] overflow-y-auto overscroll-contain;
+               dark:border-night-border my-auto space-y-4 max-h-[94vh] overflow-y-auto overscroll-contain scroll-pb-24;
       }
       .tab-btn {
         @apply px-4 py-2 rounded-full text-sm font-normal text-slate-600
@@ -465,7 +465,8 @@
               class="hidden text-xs mono text-slate-600 dark:text-slate-300 bg-slate-100
                      dark:bg-night-panel border border-slate-200 dark:border-night-border
                      px-2.5 py-0.5 rounded-full"
-              id="resModelBadge"></span>
+              id="resModelBadge"
+              translate="no"></span>
             <span
               class="hidden text-xs text-sky-800 dark:text-sky-300 bg-sky-50
                      dark:bg-sky-950/60 border border-sky-200/80 dark:border-sky-800/50
@@ -478,7 +479,8 @@
             data-i18n-aria-label="mealNameLabel"
             class="block w-full mt-1.5 font-bold text-xl bg-transparent border-b border-transparent
                    hover:border-emerald-400 focus:border-emerald-600 dark:focus:border-emerald-400
-                   focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/35 rounded" />
+                   focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/35
+                   dark:focus-visible:ring-emerald-400/40 rounded" />
         </div>
 
         <!-- Portion eaten: quick choices; the slider is for fine-tuning -->
@@ -537,7 +539,7 @@
             id="resFoodResults"
             role="listbox"
             data-i18n-aria-label="foodSearchLabel"
-            class="hidden mt-1 panel max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-night-border"></div>
+            class="hidden mt-1 panel max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-night-border"></div>
           <div
             id="resFoodEmpty"
             role="status"
@@ -779,7 +781,7 @@
   <div id="goalModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
     <div class="modal-panel max-w-[640px] !pb-0">
       <div class="flex items-center justify-between gap-4">
-        <h3 id="goalModalTitle" tabindex="-1" class="text-xl font-bold tracking-tight focus:outline-none" data-i18n="calcTitle"></h3>
+        <h3 id="goalModalTitle" tabindex="-1" class="text-xl font-bold focus:outline-none" data-i18n="calcTitle"></h3>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" data-action="calc-reset" class="btn btn-soft text-xs">
             <svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
@@ -940,6 +942,7 @@
         <p id="calcLowFatWarn" class="hidden text-sm font-bold text-amber-700 dark:text-amber-400" role="alert"></p>
         <p
           id="calcLowCarbWarn"
+          role="status"
           class="hidden text-sm font-bold text-amber-700 dark:text-amber-400"
           data-i18n="calcLowCarbWarn"></p>
       </div>
@@ -1138,6 +1141,7 @@
                 id="newFavName"
                 required
                 maxlength="60"
+                autocomplete="off"
                 data-i18n-placeholder="favNamePh"
                 class="field w-full py-1.5" />
             </div>
@@ -1207,6 +1211,7 @@
               id="newRefName"
               required
               maxlength="30"
+              autocomplete="off"
               data-i18n-placeholder="refNamePh"
               data-i18n-aria-label="refNamePh"
               class="field py-1.5 min-w-0 col-span-2 sm:col-span-1" />
@@ -1373,7 +1378,7 @@
           <svg class="icon" id="verifyIcon" aria-hidden="true"><use href="#i-refresh"/></svg>
           <span data-i18n="btnVerifyKey"></span>
         </button>
-        <div id="apiVerifyStatus" class="text-xs hidden items-center gap-1.5 font-bold"></div>
+        <div id="apiVerifyStatus" role="status" aria-live="polite" class="text-xs hidden items-center gap-1.5 font-bold"></div>
         <div
           id="apiTierBox"
           class="panel p-3 flex items-center justify-between gap-2 text-xs">
@@ -1418,6 +1423,7 @@
           <label for="apiModelSelect" class="block text-xs font-bold" data-i18n="apiModelLabel"></label>
           <span
             id="currentModelTag"
+            translate="no"
             class="text-xs mono px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700
                    dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800/50"></span>
         </div>
@@ -1429,6 +1435,8 @@
           <input
             type="text"
             id="customModelInput"
+            autocomplete="off"
+            spellcheck="false"
             placeholder="gemini-…"
             data-i18n-aria-label="customModelLabel"
             class="field w-full rounded-xl mono !border-emerald-400" />
@@ -1506,13 +1514,13 @@
       <button
         type="button"
         data-action="photo-prev"
-        class="absolute left-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
+        class="absolute left-[max(0.5rem,env(safe-area-inset-left))] top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
                justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         data-i18n-aria-label="prevPhoto"><svg class="icon text-xl" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
       <button
         type="button"
         data-action="photo-next"
-        class="absolute right-2 top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
+        class="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
                justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         data-i18n-aria-label="nextPhoto"><svg class="icon text-xl" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
       <p class="text-center text-xs text-slate-300 pb-3 shrink-0" data-i18n="photoZoomHint"></p>
@@ -1587,7 +1595,7 @@
         <span data-i18n="shareShowGoals"></span>
       </label>
       <div class="rounded-xl border border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel overflow-hidden">
-        <div id="shareBusy" class="flex items-center justify-center gap-2 py-16 text-sm text-slate-500">
+        <div id="shareBusy" role="status" aria-live="polite" class="flex items-center justify-center gap-2 py-16 text-sm text-slate-500">
           <svg class="icon animate-spin text-emerald-600 dark:text-emerald-400" aria-hidden="true"><use href="#i-loader"/></svg>
           <span data-i18n="shareMaking"></span>
         </div>
@@ -1699,7 +1707,7 @@
           id="editFoodResults"
           role="listbox"
           data-i18n-aria-label="foodSearchLabel"
-          class="hidden mt-1 panel max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-night-border"></div>
+          class="hidden mt-1 panel max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-night-border"></div>
         <div
           id="editFoodEmpty"
           role="status"
@@ -1795,7 +1803,7 @@
     <div
       class="bg-white dark:bg-night-card text-slate-900 dark:text-slate-100 w-full sm:max-w-lg
              rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 pb-[calc(1.25rem_+_env(safe-area-inset-bottom))] sm:pb-6
-             max-h-[90vh] overflow-y-auto overscroll-contain space-y-4 shadow-2xl">
+             max-h-[90vh] overflow-y-auto overscroll-contain scroll-pt-20 space-y-4 shadow-2xl">
       <div
         class="sticky -top-5 sm:-top-6 z-10 -mx-5 sm:-mx-6 px-5 sm:px-6 py-3 bg-white dark:bg-night-card
                border-b border-slate-100 dark:border-night-border flex items-center justify-between">

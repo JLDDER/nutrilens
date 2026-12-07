@@ -174,9 +174,9 @@ const DEMO_CALC = {
 };
 /** Built-in favorites have fixed ids so meals quick-logged from them stay linked. */
 const DEFAULT_FAVORITES = [
-  { id: 'fav-default-1', name: '無糖豆漿＋茶葉蛋2顆', cal: 305, p: 26, c: 12, f: 17, reasoning: '400ml 無糖高纖豆漿搭配兩顆超商茶葉蛋' },
-  { id: 'fav-default-2', name: '舒肥雞胸肉健康便當', cal: 536, p: 42, c: 65, f: 12, reasoning: '標準舒肥雞胸 120g、紫米飯 150g、水煮時蔬 150g' },
-  { id: 'fav-default-3', name: '乳清蛋白飲＋一根香蕉', cal: 246, p: 27, c: 30, f: 2, reasoning: '一份分離乳清蛋白粉泡水＋中型香蕉一根 (110g)' }
+  { id: 'fav-default-1', name: '無糖豆漿＋茶葉蛋2顆', cal: 305, p: 26, c: 12, f: 17, reasoning: '400 ml 無糖高纖豆漿搭配兩顆超商茶葉蛋' },
+  { id: 'fav-default-2', name: '舒肥雞胸肉健康便當', cal: 536, p: 42, c: 65, f: 12, reasoning: '標準舒肥雞胸 120 g、紫米飯 150 g、水煮時蔬 150 g' },
+  { id: 'fav-default-3', name: '乳清蛋白飲＋一根香蕉', cal: 246, p: 27, c: 30, f: 2, reasoning: '一份分離乳清蛋白粉泡水＋中型香蕉一根（110 g）' }
 ];
 /** Fixed output of the offline demo engine (used when no API key is set). */
 const DEMO_ANALYSIS_ITEMS = {

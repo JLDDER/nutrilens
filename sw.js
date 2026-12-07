@@ -38,26 +38,30 @@ self.addEventListener('activate', event => {
   );
 });
 
-function isNavigationRequest(req, url) {
-  return req.mode === 'navigate' || url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
+const SHELL_DIR = new URL('./', self.location.href).pathname;
+const SHELL_HTML = `${SHELL_DIR}index.html`;
+
+function isShellRequest(url) {
+  return url.pathname === SHELL_DIR || url.pathname === SHELL_HTML;
 }
 
 function isStaticAsset(url) {
   return /\/(?:icons|images)\//.test(url.pathname) || /\/manifest\.webmanifest$/.test(url.pathname);
 }
 
-async function networkFirstHtml(req) {
+async function networkFirstHtml(event) {
+  const req = event.request;
   const cache = await caches.open(CACHE_NAME);
   try {
     const res = await fetch(req);
-    if (res && res.ok && res.type === 'basic') {
-      cache.put(req, res.clone()).catch(() => {});
-      cache.put('./index.html', res.clone()).catch(() => {});
+    const ctype = res?.headers?.get?.('content-type') || '';
+    if (res && res.status === 200 && res.type === 'basic' && /\btext\/html\b/i.test(ctype)) {
+      const resA = res.clone(), resB = res.clone();
+      event.waitUntil(Promise.allSettled([cache.put('./', resA), cache.put('./index.html', resB)]));
     }
     return res;
   } catch {
-    return (await cache.match(req))
-      || (await cache.match('./index.html'))
+    return (await cache.match('./index.html'))
       || (await cache.match('./'))
       || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
   }
@@ -92,8 +96,8 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/sw.js')) return;
 
-  if (isNavigationRequest(req, url)) {
-    event.respondWith(networkFirstHtml(req));
+  if (isShellRequest(url)) {
+    event.respondWith(networkFirstHtml(event));
     return;
   }
   if (isStaticAsset(url)) {

@@ -568,7 +568,11 @@ function clearFoodSearch(scope, { restoreFocus = false } = {}) {
   const cfg = FOOD_SEARCH_IDS[scope]; if (!cfg) return;
   const inp = $(cfg.inp), box = $(cfg.box), empty = $(cfg.empty);
   const inList = restoreFocus && !!box?.contains?.(document.activeElement);
-  if (inp) { inp.value = ''; inp.setAttribute?.('aria-expanded', 'false'); }
+  if (inp) {
+    inp.value = '';
+    inp.setAttribute?.('aria-expanded', 'false');
+    inp.removeAttribute?.('aria-activedescendant');
+  }
   if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
   if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
   if (inList) inp?.focus?.();
@@ -1832,6 +1836,7 @@ const INPUT_HANDLERS = {
   newFavName: el => setFieldError(el, $('#favError'), ''),
   newRefName: el => setFieldError(el, $('#refError'), ''),
   newRefSize: el => setFieldError(el, $('#refError'), ''),
+  valCal: el => setFieldError(el, null, ''),
   editMealName: syncEditDirty,
   editMealDate: syncEditDirty,
   editMealTime: syncEditDirty,
@@ -1873,27 +1878,39 @@ function closeOpenFoodSearch(target = null, { scopes = ['edit', 'analysis'], res
   return closed;
 }
 
-/** Moves focus with ArrowDown / ArrowUp between a food-search combobox input and its visible [role="option"] buttons. */
+function setFoodSearchActive(inp, opts, next) {
+  opts.forEach(o => o.setAttribute?.('aria-selected', String(o === next)));
+  if (next && next.id) inp.setAttribute?.('aria-activedescendant', next.id);
+  else inp.removeAttribute?.('aria-activedescendant');
+  (next || inp).focus?.();
+}
+
+function nextFoodSearchOption(key, opts, inInput, target) {
+  if (inInput) return key === 'ArrowDown' ? opts[0] : opts.at(-1);
+  if (key === 'Home') return opts[0];
+  if (key === 'End') return opts.at(-1);
+  const cur = target.closest ? target.closest('[role="option"]') || target : target;
+  const idx = opts.indexOf(cur);
+  if (key === 'ArrowDown') return idx >= 0 && idx + 1 < opts.length ? opts[idx + 1] : null;
+  return idx > 0 ? opts[idx - 1] : null;
+}
+
+/** Moves focus with ArrowDown / ArrowUp / Home / End in a food-search combobox, syncing aria-activedescendant, and closes on Tab. */
 function handleFoodSearchKeydown(e) {
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return false;
-  const target = e.target;
-  for (const cfg of Object.values(FOOD_SEARCH_IDS)) {
+  const k = e.key;
+  const isNav = k === 'ArrowDown' || k === 'ArrowUp' || k === 'Home' || k === 'End';
+  if (!isNav && k !== 'Tab') return false;
+  for (const [scope, cfg] of Object.entries(FOOD_SEARCH_IDS)) {
     const inp = $(cfg.inp), box = $(cfg.box);
     if (!inp || !box || box.classList.contains('hidden')) continue;
-    const inInput = target === inp, inList = !inInput && !!box.contains?.(target);
+    const inInput = e.target === inp, inList = !inInput && Boolean(box.contains?.(e.target));
     if (!inInput && !inList) continue;
+    if (k === 'Tab') { clearFoodSearch(scope); return false; }
+    if (inInput && (k === 'Home' || k === 'End')) return false;
     const opts = $$('[role="option"]', box);
     if (!opts.length) return false;
     e.preventDefault();
-    const focusOpt = next => {
-      opts.forEach(o => o.setAttribute?.('aria-selected', String(o === next)));
-      (next || inp).focus?.();
-    };
-    if (inInput) { focusOpt(e.key === 'ArrowDown' ? opts[0] : opts.at(-1)); return true; }
-    const cur = target.closest?.('[role="option"]') || target;
-    const idx = opts.indexOf(cur);
-    if (e.key === 'ArrowDown') focusOpt(idx >= 0 && idx + 1 < opts.length ? opts[idx + 1] : null);
-    else focusOpt(idx > 0 ? opts[idx - 1] : null);
+    setFoodSearchActive(inp, opts, nextFoodSearchOption(k, opts, inInput, e.target));
     return true;
   }
   return false;

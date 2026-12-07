@@ -405,13 +405,15 @@ const cloudOverlay = {
   ensure() {
     if (this.el) return this.el;
     this.el = document.createElement('div');
-    this.el.className = 'fixed inset-0 z-[80] bg-white dark:bg-night-base flex items-center justify-center p-6 text-center';
+    this.el.className = 'fixed inset-0 z-[80] bg-white dark:bg-night-base flex items-center justify-center p-6 text-center overscroll-contain';
+    this.el.setAttribute?.('role', 'dialog');
+    this.el.setAttribute?.('aria-modal', 'true');
     document.body.append(this.el);
     return this.el;
   },
   show(kind) {
     this.ensure().innerHTML = kind === 'loading'
-      ? `<div class="space-y-3 text-slate-600 dark:text-slate-300">${icon('loader', 'animate-spin text-2xl text-emerald-600 dark:text-emerald-400')}
+      ? `<div class="space-y-3 text-slate-600 dark:text-slate-300" role="status" aria-live="polite">${icon('loader', 'animate-spin text-2xl text-emerald-600 dark:text-emerald-400')}
           <p class="text-sm">${t('cloudLoading')}</p></div>` : '';
   },
   hide() {
