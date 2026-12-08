@@ -645,7 +645,36 @@ function renderWeight() {
   }
   const activeRange = normalizeWeightRange(state.weightRange);
   $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(normalizeWeightRange(b.dataset.range) === activeRange)));
+  renderWaist(date);
   renderWeightChart(list);
+}
+
+/** Renders the collapsed optional waist summary and selected-date input (independent from weight). */
+function renderWaist(date = selectedDate()) {
+  const sumEl = $('#waistSummary');
+  if (!sumEl) return;
+  const list = db.waists(), entry = list.find(w => w.date === date);
+  const label = $('#waistDateLabel');
+  if (label) label.textContent = date === todayStr() ? t('waistToday') : t('waistDate', { d: date.slice(5).replace('-', '/') });
+  $('#waistDeleteBtn')?.classList.toggle('hidden', !entry);
+  const input = $('#dailyWaistInput');
+  if (input && document.activeElement !== input) {
+    setFieldError(input, $('#waistError'), '');
+    input.value = entry ? entry.cm : '';
+    input.placeholder = list.length ? String(list.at(-1).cm) : '';
+  }
+  const detail = waistChangeDetail(list, 7, 35);
+  if (!detail) { sumEl.textContent = t('waistAddPrompt'); return; }
+  const cmStr = detail.latest.cm.toFixed(1), dateStr = detail.latest.date.slice(5).replace('-', '/');
+  if (detail.delta === null) {
+    sumEl.textContent = t('waistSummarySingle', { cm: cmStr, d: dateStr });
+    return;
+  }
+  const sign = detail.delta < 0 ? '−' : detail.delta > 0 ? '+' : '';
+  const deltaStr = `${sign}${Math.abs(detail.delta).toFixed(1)} cm`;
+  sumEl.textContent = t('waistSummaryTrend', {
+    cm: cmStr, n: detail.days, d: detail.baseDate.slice(5).replace('-', '/'), delta: deltaStr
+  });
 }
 
 /** Explains the numbers: BMR method, then protein → fat → carbs, each as grams ↔ kcal. */
@@ -1092,6 +1121,18 @@ const jobFailedView = j => ({
 });
 /** Claude build, precise mode: which of the two steps is running. */
 const jobStageKey = j => (IS_CLAUDE && j.mode === 'precise' ? (j.stage === 2 ? 'claudeStage2' : 'claudeStage1') : 'jobRunning');
+/** Calm live subtitle for running job cards: shows fallback model switch or Stage 2 cross-check on Gemini builds. */
+function jobStatusText(j) {
+  if (IS_CLAUDE) return t('claudeKeepOpen', { range: t(/opus/.test(j.model || '') ? 'claudeTimeOpus' : 'claudeTimeDefault') });
+  const st = j?.liveStatus;
+  if (st?.phase === 'fallback' && st.model) return t('jobFallbackStatus', { m: shortModel(st.model) });
+  if (st?.phase === 'stage2' && st.model) return t('jobStage2Status', { m: shortModel(st.model) });
+  return t('jobKeepOpen');
+}
+function updateJobStatusEl(id, job) {
+  const el = $$('[data-job-status]').find(n => n.dataset.jobStatus === id);
+  if (el && job) el.textContent = jobStatusText(job);
+}
 const JOB_VIEWS = {
   queued: j => ({
     body: `
@@ -1110,10 +1151,10 @@ const JOB_VIEWS = {
       <div class="flex items-center gap-1.5 text-sm font-bold">
         ${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
         <span>${t(jobStageKey(j))}</span>
-        <span class="mono text-slate-500 font-normal" data-elapsed="${esc(j.id)}">${elapsedSeconds(j)}s</span>
+        <span class="mono text-slate-500 font-normal" data-elapsed="${esc(j.id)}" aria-live="off">${elapsedSeconds(j)}s</span>
       </div>
-      <div class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">${IS_CLAUDE
-        ? t('claudeKeepOpen', { range: t(/opus/.test(j.model || '') ? 'claudeTimeOpus' : 'claudeTimeDefault') }) : t('jobKeepOpen')}</div>
+      <div class="text-xs text-slate-600 dark:text-night-muted leading-snug break-words text-pretty mt-0.5"
+        data-job-status="${esc(j.id)}" role="status" aria-live="polite">${esc(jobStatusText(j))}</div>
       <div class="${elapsedSeconds(j) > CONFIG.claude.slowSeconds && IS_CLAUDE ? '' : 'hidden'} text-xs text-amber-700 dark:text-amber-400 mt-0.5"
         data-slow="${esc(j.id)}">${t('claudeSlow')}</div>`,
     actions: jobButton('job-cancel', j.id, 'jobCancel')
@@ -1444,3 +1485,135 @@ function renderBanner() {
   el.classList.toggle('hidden', !banners.length);
   el.innerHTML = banners.map(bannerItemTemplate).join('');
 }
+
+const fmtTwd = v => (v <= 0 ? 'NT$0' : v < 1 ? `NT$${v.toFixed(2)}` : v < 100 ? `NT$${v.toFixed(1)}` : `NT$${fmtNum(Math.round(v))}`);
+const fmtUsdRef = v => (v <= 0 ? 'US$0' : v < 0.01 ? '<US$0.01' : `US$${v.toFixed(2)}`);
+const shortModel = m => String(m || '').replace(/^gemini-/i, '');
+const USAGE_KIND_LABEL = {
+  analyze: 'usageKindAnalyze', suggest: 'usageKindSuggest', refine: 'usageKindRefine', voice: 'usageKindVoice'
+};
+
+function diagTopSectionHtml(s, isPaid) {
+  const sep = lang === 'zh' ? '・' : ' · ';
+  const boxCls = 'rounded-lg bg-white dark:bg-night-card border border-slate-200 dark:border-night-border p-3 min-w-0';
+  if (isPaid) {
+    const fxDateTxt = s.fx.sourceDate ? s.fx.sourceDate.slice(5).replace('-', '/') : '';
+    const fxNote = s.fx.cached && fxDateTxt
+      ? t('usageFxLive', { rate: s.fx.rate.toFixed(2), date: fxDateTxt })
+      : t('usageFxFallback', { rate: s.fx.rate.toFixed(2) });
+    return `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div class="${boxCls}">
+          <div class="text-xs text-slate-500 dark:text-night-muted">${t('usageTodayCost')}</div>
+          <div class="text-lg font-bold tabular-nums text-slate-900 dark:text-slate-100 mt-0.5">${esc(fmtTwd(s.today.twd))}</div>
+          <div class="text-xs text-slate-500 dark:text-night-muted tabular-nums mt-0.5">${esc(fmtUsdRef(s.today.usd))}</div>
+          <div class="text-xs text-slate-500 dark:text-night-muted tabular-nums">
+            ${t('usageOpsCalls', { ops: fmtNum(s.today.ops), calls: fmtNum(s.today.calls) })}
+          </div>
+        </div>
+        <div class="${boxCls}">
+          <div class="text-xs text-slate-500 dark:text-night-muted">${t('usageMonthCost')}</div>
+          <div class="text-lg font-bold tabular-nums text-emerald-700 dark:text-emerald-300 mt-0.5">${esc(fmtTwd(s.monthTotals.twd))}</div>
+          <div class="text-xs text-slate-500 dark:text-night-muted tabular-nums mt-0.5">${esc(fmtUsdRef(s.monthTotals.usd))}</div>
+          <div class="text-xs text-slate-500 dark:text-night-muted tabular-nums">
+            ${t('usageOpsCalls', { ops: fmtNum(s.monthTotals.ops), calls: fmtNum(s.monthTotals.calls) })}
+          </div>
+        </div>
+      </div>
+      <p class="text-xs text-slate-500 dark:text-night-muted tabular-nums text-pretty">${esc(fxNote)}</p>`;
+  }
+  const todayChips = s.today.byModel.length
+    ? `<div class="flex flex-wrap gap-1.5">${s.today.byModel.map(x =>
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs tabular-nums
+         bg-slate-50 dark:bg-night-panel border border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200">
+        <span translate="no">${esc(shortModel(x.model))}</span>
+        <b class="text-emerald-700 dark:text-emerald-300">${fmtNum(x.calls)}</b></span>`).join('')}</div>`
+    : `<p class="text-xs text-slate-500 dark:text-night-muted">${t('usageFreeNoneToday')}</p>`;
+  const cdChips = s.activeCooldowns.length
+    ? `<div class="flex flex-wrap gap-1.5">${s.activeCooldowns.map(c =>
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs tabular-nums
+         bg-amber-50 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800/60
+         text-amber-800 dark:text-amber-300"><span translate="no">${esc(shortModel(c.model))}</span>${sep}${t('usageCooldownMin', { n: fmtNum(c.remainMin) })}</span>`).join('')}</div>`
+    : `<p class="text-xs text-emerald-700 dark:text-emerald-400">${t('usageCooldownAllReady')}</p>`;
+  return `
+    <div class="${boxCls} space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageFreeToday')}</span>
+        <span class="text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-300">${t('usageFreeCallsCount', { n: fmtNum(s.today.calls) })}</span>
+      </div>
+      ${todayChips}
+    </div>
+    <div class="${boxCls} space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageCooldownTitle')}</span>
+        ${s.activeCooldowns.length ? `<button type="button" data-action="clear-cooldown"
+          class="btn btn-soft text-xs px-2.5 py-1 min-h-[36px] shrink-0 whitespace-nowrap">${t('btnClearCooldown')}</button>` : ''}
+      </div>
+      ${cdChips}
+    </div>`;
+}
+
+/** Renders the local API Cost & Free-Quota mini dashboard inside #dataPanel-advanced (hidden on Claude builds). */
+function renderDiagStats() {
+  const host = $('#diagStatsCard');
+  if (!host) return;
+  if (IS_CLAUDE) { host.classList.add('hidden'); host.innerHTML = ''; return; }
+  const key = db.apiKey(), tier = (key ? keyTierCache.get(key)?.tier : null) || 'unknown', fx = fxCache.get();
+  const s = summarizeApiUsage(apiUsage.get(), {
+    today: todayStr(), tier, fx: fx ? { ...fx, live: fx.date === todayStr() } : null, cooldowns: key ? modelCooldown.get(key) : {}
+  });
+  const isPaid = tier === 'paid', sep = lang === 'zh' ? '・' : ' · ';
+  const tierKey = isPaid ? 'usageTierPaid' : tier === 'free' ? 'usageTierFree' : 'usageTierUnknown';
+  const tierTone = isPaid
+    ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-800/50'
+    : tier === 'free'
+      ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200/60 dark:border-sky-800/50'
+      : 'bg-slate-100 dark:bg-night-track text-slate-600 dark:text-slate-300 border-slate-200 dark:border-night-border';
+  const kindHtml = s.byKind.length ? `<div class="space-y-1.5">${s.byKind.map(k => `
+    <div class="space-y-0.5">
+      <div class="flex items-center justify-between gap-2 text-xs">
+        <span class="text-slate-700 dark:text-slate-200">${t(USAGE_KIND_LABEL[k.kind] || 'usageKindAnalyze')}</span>
+        <span class="tabular-nums text-slate-600 dark:text-slate-300">
+          ${fmtNum(k.ops)}${sep}${k.pct}%${isPaid ? `${sep}${esc(fmtTwd(k.twd))}` : ''}
+        </span>
+      </div>
+      <div class="h-1.5 rounded-full bg-slate-200/80 dark:bg-night-track overflow-hidden" aria-hidden="true">
+        <div class="h-full rounded-full bg-emerald-600 dark:bg-emerald-400" style="width:${Math.max(4, k.pct)}%"></div>
+      </div>
+    </div>`).join('')}</div>`
+    : `<p class="text-xs text-slate-500 dark:text-night-muted">${t('usageMonthEmpty')}</p>`;
+  const modelHtml = s.byModel.length ? `<div class="space-y-1.5">${s.byModel.map(m => {
+    const label = shortModel(m.model);
+    const stat = m.avgSec !== null
+      ? t('usageModelStat', { pct: m.ratePct, sec: m.avgSec.toFixed(1) })
+      : t('usageModelStatNoOk', { pct: m.ratePct });
+    return `
+    <div class="flex items-center justify-between gap-2 text-xs py-1 border-b border-slate-200/80 dark:border-night-border last:border-0">
+      <span class="font-bold text-slate-700 dark:text-slate-200 truncate min-w-0" translate="no" title="${esc(label)}">${esc(label)}</span>
+      <span class="tabular-nums text-slate-600 dark:text-slate-300 shrink-0">
+        ${t('usageFreeCallsCount', { n: fmtNum(m.calls) })}${sep}${stat}
+      </span>
+    </div>`;
+  }).join('')}</div>` : '';
+  host.classList.remove('hidden');
+  host.innerHTML = `<div class="panel p-4 space-y-3 text-sm">
+    <div class="flex items-center justify-between gap-2">
+      <div class="font-bold text-slate-900 dark:text-slate-100">${t('usageTitle')}</div>
+      <span class="text-xs font-bold px-2 py-0.5 rounded-full border ${tierTone}">${t(tierKey)}</span>
+    </div>
+    ${diagTopSectionHtml(s, isPaid)}
+    <div class="pt-2 border-t border-slate-200/80 dark:border-night-border space-y-2">
+      <div class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageByKindTitle', { m: s.month })}</div>
+      ${kindHtml}
+    </div>
+    ${modelHtml ? `<div class="pt-2 border-t border-slate-200/80 dark:border-night-border space-y-1.5">
+      <div class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageByModelTitle')}</div>
+      ${modelHtml}
+    </div>` : ''}
+    <div class="pt-1 flex justify-end">
+      <button type="button" data-action="reset-usage"
+        class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px] text-slate-600 dark:text-slate-300"><span data-i18n="btnResetUsage">${t('btnResetUsage')}</span></button>
+    </div>
+  </div>`;
+}
+

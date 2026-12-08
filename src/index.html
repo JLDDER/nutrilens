@@ -7,7 +7,7 @@
        Production only: `node build.mjs` activates this policy for dist/index.html.
        Left commented in source so local dev can load Tailwind Play CDN, and stripped
        in `node build.mjs --claude` so it never conflicts with the artifact host.
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://generativelanguage.googleapis.com https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'" />
        CSP:END -->
   <meta name="description" content="拍下餐點照片，AI 估算熱量與蛋白質、碳水、脂肪，搭配每日目標與體重趨勢自我管理。" />
   <!-- The app has its own light and dark themes: declaring it stops browsers (iOS Safari, Chrome) from auto-darkening
@@ -437,7 +437,7 @@
       </div>
 
       <!-- Analysis queue: one row per job (running / done / failed) -->
-      <div id="jobsPanel" class="mt-3 space-y-2" aria-live="polite"></div>
+      <div id="jobsPanel" class="mt-3 space-y-2"></div>
 
       <div
         id="analysisResultBox"
@@ -731,7 +731,7 @@
               id="dailyWeightInput"
               autocomplete="off"
               class="field w-24 pr-8 font-bold mono text-base sm:text-sm" />
-            <span class="absolute right-2.5 text-xs text-slate-400 mono">kg</span>
+            <span class="absolute right-2.5 text-xs text-slate-400 mono pointer-events-none select-none" aria-hidden="true">kg</span>
           </div>
           <button type="submit" class="btn btn-primary shrink-0 whitespace-nowrap">
             <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
@@ -742,8 +742,45 @@
       <p id="weightError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300 -mt-2 mb-3" role="alert"></p>
       <div
         class="grid grid-cols-2 sm:grid-cols-4 gap-3 border-y border-slate-100
-               dark:border-night-border py-3 mb-4"
+               dark:border-night-border py-3 mb-3"
         id="weightStats"></div>
+      <details id="waistDetails" class="group mb-4">
+        <summary
+          class="cursor-pointer min-h-[36px] flex items-center justify-between gap-2 text-xs rounded-lg
+                 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors select-none">
+          <span id="waistSummary" class="tabular-nums min-w-0 leading-snug text-pretty"></span>
+          <svg class="icon chev shrink-0 text-slate-400 transition-transform" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+        </summary>
+        <div class="pt-2">
+          <form id="waistForm" class="flex flex-wrap items-center gap-2" novalidate>
+            <label for="dailyWaistInput" class="text-xs font-bold text-slate-600 dark:text-slate-300 shrink-0">
+              <span id="waistDateLabel" class="inline-block whitespace-nowrap"></span>
+            </label>
+            <button
+              type="button"
+              id="waistDeleteBtn"
+              data-action="delete-waist"
+              class="hidden icon-btn shrink-0 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+              data-i18n-title="waistDelete"
+              data-i18n-aria-label="waistDelete"><svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg></button>
+            <div class="relative flex items-center shrink-0">
+              <input
+                type="text"
+                inputmode="decimal"
+                data-numeric
+                id="dailyWaistInput"
+                autocomplete="off"
+                class="field w-24 pr-8 font-bold mono text-base sm:text-sm" />
+              <span class="absolute right-2.5 text-xs text-slate-400 mono pointer-events-none select-none" aria-hidden="true">cm</span>
+            </div>
+            <button type="submit" class="btn btn-soft shrink-0 whitespace-nowrap text-xs">
+              <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+              <span data-i18n="btnLogWaist"></span>
+            </button>
+          </form>
+          <p id="waistError" class="hidden text-xs font-bold text-rose-600 dark:text-rose-300 mt-1.5" role="alert"></p>
+        </div>
+      </details>
       <div id="weightAdaptiveBox" class="hidden mb-4"></div>
       <div class="pt-1">
         <div class="flex flex-wrap items-center justify-end gap-1 mb-2" role="group" data-i18n-aria-label="weightRangeLabel">
@@ -1300,6 +1337,7 @@
 
       <!-- Tab 3: Advanced tools, diagnostics, demo data & destructive reset -->
       <div id="dataPanel-advanced" class="hidden space-y-3" role="tabpanel" aria-labelledby="dataTab-advanced">
+        <div id="diagStatsCard" class="hidden"></div>
         <div class="panel p-4 space-y-2.5 text-sm">
           <div class="font-bold" data-i18n="advancedTitle"></div>
           <p class="text-xs text-slate-500 text-pretty" data-i18n="diagDesc"></p>
@@ -1873,6 +1911,8 @@
 <script src="js/onboarding.js"></script>
 <script src="js/validation.js"></script>
 <script src="js/suggest.js"></script>
+<script src="js/jobs.js"></script>
+<script src="js/voice.js"></script>
 <script src="js/app.js"></script>
 <script src="js/photos.js"></script>
 </body>

@@ -13,6 +13,8 @@
   "js/onboarding.js",
   "js/validation.js",
   "js/suggest.js",
+  "js/jobs.js",
+  "js/voice.js",
   "js/app.js",
   "js/photos.js"
 ]

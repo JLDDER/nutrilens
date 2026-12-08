@@ -6,10 +6,10 @@
 // github.com/tailwindlabs/tailwindcss/releases/tag/v3.4.17) is used if present, otherwise npx.
 //
 // Source layout                      Output (upload everything inside dist/ to GitHub)
-//   index.html   markup              dist/index.html   one file: CSS and scripts inlined
+//   index.html   markup              dist/index.html   one file: minified CSS and scripts inlined
 //   scripts.json ordered js/* list   dist/images/      key-guide screenshots
 //   css/app.css  plain CSS           dist/icons/       favicon and home-screen icon
-//   js/*.js      16 ordered scripts  dist/manifest.webmanifest  "Add to Home Screen" as an app
+//   js/*.js      18 ordered scripts  dist/manifest.webmanifest  "Add to Home Screen" as an app
 //   sw.js        PWA service worker  dist/sw.js                 offline shell cache (standard build only)
 //   images/, icons/
 //
@@ -18,23 +18,27 @@
 //      component classes live in one place; only classes used in index.html and js/ are compiled.
 //   2. Everything between <!-- TAILWIND:BEGIN and <!-- TAILWIND:END --> (Play CDN + that block)
 //      is replaced by the compiled CSS.
-//   3. <link rel="stylesheet" href="css/…"> and <script src="js/…"> are inlined, so a browser
-//      never mixes a new index.html with cached old scripts.
+//   3. <link rel="stylesheet" href="css/…"> and <script src="js/…"> are minified (unless SKIP_MINIFY=1)
+//      and inlined in exact scripts.json order, stamped with a SHA-256 fingerprint of src/.
 import { execSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 /** `node build.mjs --claude` builds the Claude artifact version into dist-claude/: Claude answers through the artifact
  *  runtime on the viewer's own account (window.NUTRILENS_PROVIDER = 'claude'); no key, no home-screen manifest or SW. */
 const CLAUDE = process.argv.includes('--claude');
+const MINIFY = !process.env.SKIP_MINIFY;
 const OUT_DIR = CLAUDE ? 'dist-claude' : 'dist';
 const TMP_IN = 'tailwind.in.css';
 const TMP_OUT = 'tailwind.out.css';
 const COPY_DIRS = ['images', 'icons'];
 /** Files served next to index.html as they are (standard build only; never copied to dist-claude/). */
 const COPY_FILES = ['manifest.webmanifest', 'sw.js'];
-/** A standalone Tailwind binary in this folder takes precedence over npx. */
+/** A standalone Tailwind or esbuild binary in this folder takes precedence over npx. */
 const standalone = fs.readdirSync('.').find(f => /^tailwindcss(-[\w-]+)?(\.exe)?$/i.test(f) && fs.statSync(f).isFile());
+const standaloneEsbuild = fs.readdirSync('.').find(f => /^esbuild(-[\w-]+)?(\.exe)?$/i.test(f) && fs.statSync(f).isFile());
 const fail = msg => { console.error(`\n✖ ${msg}\n`); process.exit(1); };
 const read = file => {
   if (!fs.existsSync(file)) fail(`${file} not found — run build.mjs from the project folder. (找不到 ${file}，請在專案資料夾執行)`);
@@ -53,8 +57,21 @@ const replaceRequired = (str, pattern, replacer, label, { expected } = {}) => {
   }
   return out;
 };
+/** Deterministic SHA-256 over all source inputs so checks.test.mjs can verify minified root/index.html sync offline. */
+const computeBuildSha = (scripts, minified) => {
+  const h = crypto.createHash('sha256');
+  h.update(`minify=${minified ? 1 : 0}\n`);
+  for (const file of ['index.html', 'css/app.css', 'scripts.json', ...scripts]) {
+    h.update(`\0${file}\0`);
+    h.update(read(file));
+  }
+  return h.digest('hex');
+};
 
 let html = read('index.html');
+const scripts = JSON.parse(read('scripts.json'));
+if (!Array.isArray(scripts) || scripts.length === 0) fail('scripts.json must be a non-empty array of js/* paths.');
+const buildSha = computeBuildSha(scripts, MINIFY);
 
 // 0. Content-Security-Policy (active in dist/index.html; omitted in dev for Tailwind Play CDN and in --claude for the artifact host)
 const cspBlock = /[ \t]*<!-- CSP:BEGIN[\s\S]*?CSP:END -->\r?\n?/g;
@@ -63,6 +80,8 @@ if (!cspMatches) fail('CSP:BEGIN / CSP:END markers not found. (找不到 CSP 標
 const cspMeta = cspMatches[0].match(/^[ \t]*<meta\s+http-equiv="Content-Security-Policy"[^>]*>/m)?.[0]?.trim();
 if (!cspMeta) fail('CSP <meta> tag not found inside CSP markers. (CSP 標記中找不到 meta 標籤)');
 html = replaceRequired(html, cspBlock, () => (CLAUDE ? '' : `  ${cspMeta}\n`), 'CSP block', { expected: 1 });
+html = replaceRequired(html, /<meta\s+charset="UTF-8"\s*\/?>/i,
+  m => `${m}\n  <!-- nutrilens-build-sha256:${buildSha} -->`, 'build fingerprint stamp', { expected: 1 });
 
 // 1–2. Tailwind
 const block = /[ \t]*<!-- TAILWIND:BEGIN[\s\S]*?<!-- TAILWIND:END -->\r?\n?/g;
@@ -91,36 +110,59 @@ try {
 if (/<\/style/i.test(css)) fail('Compiled Tailwind CSS contains "</style", which cannot be inlined.');
 html = replaceRequired(html, block, () => `  <style>${css}</style>\n`, 'TAILWIND block', { expected: 1 });
 
-// 3. Inline local stylesheets (a "</style" inside CSS would end the tag early)
+// 3–5. Validate stylesheet & script order, minify once with esbuild (classic script mode preserves all globals), and inline
 const cssLinkRe = /<link rel="stylesheet" href="(css\/[^"]+)"\s*\/?>/g;
 const cssLinks = [...html.matchAll(cssLinkRe)].map(m => m[1]);
 if (!cssLinks.includes('css/app.css')) fail('index.html is missing <link rel="stylesheet" href="css/app.css" />.');
-html = replaceRequired(html, cssLinkRe, (_, file) => {
-  const styles = read(file);
-  if (/<\/style/i.test(styles)) fail(`${file} contains "</style", which cannot be inlined.`);
-  return `<style>\n${styles}</style>`;
-}, 'local stylesheet <link href="css/...">', { expected: cssLinks.length });
-
-// 4. Claude artifact adjustments (before inlining JS so anchors can never collide with script strings)
-if (CLAUDE) {
-  html = replaceRequired(html, /[ \t]*<link rel="manifest"[^>]*>\r?\n?/g, '', 'manifest <link> removal (--claude)', { expected: 1 });
-  html = replaceRequired(html, /<\/head>/gi, () => "  <script>window.NUTRILENS_PROVIDER = 'claude';</script>\n</head>",
-    'NUTRILENS_PROVIDER injection (--claude)', { expected: 1 });
-}
-
-// 5. Inline local scripts in exact scripts.json order (a "</script" inside JS would end the tag early)
-const scripts = JSON.parse(read('scripts.json'));
-if (!Array.isArray(scripts) || scripts.length === 0) fail('scripts.json must be a non-empty array of js/* paths.');
 const scriptTagRe = /<script src="(js\/[^"]+)"><\/script>/g;
 const htmlScripts = [...html.matchAll(scriptTagRe)].map(m => m[1]);
 if (JSON.stringify(htmlScripts) !== JSON.stringify(scripts)) {
   fail(`index.html <script src="js/..."> order does not match scripts.json.\n  index.html:   ${htmlScripts.join(', ')}\n  scripts.json: ${scripts.join(', ')}`);
 }
-html = replaceRequired(html, scriptTagRe, (_, file) => {
-  const code = read(file);
-  if (/<\/script/i.test(code)) fail(`${file} contains "</script", which cannot be inlined.`);
-  return `<script>\n${code}</script>`;
-}, 'local scripts <script src="js/...">', { expected: scripts.length });
+// Validate raw sources first so any missing file or raw </script|</style error surfaces clearly
+for (const file of cssLinks) {
+  if (/<\/style/i.test(read(file))) fail(`${file} contains "</style", which cannot be inlined.`);
+}
+for (const file of scripts) {
+  if (/<\/script/i.test(read(file))) fail(`${file} contains "</script", which cannot be inlined.`);
+}
+
+let tmpMin = null;
+const cleanupTmpMin = () => { if (tmpMin) { fs.rmSync(tmpMin, { recursive: true, force: true }); tmpMin = null; } };
+try {
+  if (MINIFY) {
+    tmpMin = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-min-'));
+    const esCli = standaloneEsbuild ? `"./${standaloneEsbuild}"` : 'npx --yes esbuild@0.24.2';
+    const inputs = [...cssLinks, ...scripts].map(f => `"${f}"`).join(' ');
+    console.log(`Minifying CSS & ${scripts.length} scripts with ${standaloneEsbuild || 'esbuild'} …`);
+    execSync(`${esCli} ${inputs} --minify --charset=utf8 --target=es2020 --outbase=. --outdir="${tmpMin}"`, { stdio: 'inherit' });
+  }
+  const readBuilt = file => fs.readFileSync(tmpMin ? path.join(tmpMin, file) : file, 'utf8');
+
+  html = replaceRequired(html, cssLinkRe, (_, file) => {
+    const styles = readBuilt(file);
+    if (/<\/style/i.test(styles)) { cleanupTmpMin(); fail(`${file} contains "</style", which cannot be inlined.`); }
+    return `<style>\n${styles}</style>`;
+  }, 'local stylesheet <link href="css/...">', { expected: cssLinks.length });
+
+  if (CLAUDE) {
+    html = replaceRequired(html, /[ \t]*<link rel="manifest"[^>]*>\r?\n?/g, '', 'manifest <link> removal (--claude)', { expected: 1 });
+    html = replaceRequired(html, /<\/head>/gi, () => "  <script>window.NUTRILENS_PROVIDER = 'claude';</script>\n</head>",
+      'NUTRILENS_PROVIDER injection (--claude)', { expected: 1 });
+  }
+
+  html = replaceRequired(html, scriptTagRe, (_, file) => {
+    const code = readBuilt(file);
+    if (/<\/script/i.test(code)) { cleanupTmpMin(); fail(`${file} contains "</script", which cannot be inlined.`); }
+    return `<script>\n${code}</script>`;
+  }, 'local scripts <script src="js/...">', { expected: scripts.length });
+} catch (e) {
+  cleanupTmpMin();
+  if (e?.status || e?.cmd) fail(`Minification failed: ${e.message}`);
+  throw e;
+} finally {
+  cleanupTmpMin();
+}
 
 if (/<!--\s*(?:TAILWIND|CSP):(?:BEGIN|END)\b/.test(html)) {
   fail('Unreplaced build markers remain in compiled HTML.');

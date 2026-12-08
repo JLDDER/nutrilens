@@ -1864,6 +1864,89 @@ describe('11. Free-tier timeout resilience, model circuit breaker & background-d
   });
 });
 
+describe('15. Unit 3: live status subtitle (onStatus, jobStatusText, persistJobs)', () => {
+  const mealReply = JSON.stringify({
+    reasoning: '估算', name: '嫩煎雞胸便當', packageKcal: 0,
+    items: [{
+      name: '雞胸肉', fromLabel: false, inPackage: false, published: false, foodKey: '',
+      method: 'panfry', foodType: 'protein', fatSource: 'ingredient', portionText: '一份',
+      count: 0, weightLow: 110, weight: 120, weightHigh: 130,
+      proteinPer100g: 30, carbsPer100g: 0, fatPer100g: 3,
+      oilSheen: 'none', separatedOil: false, soupOil: 'none', bowlDiameterCm: 0,
+      storePackaging: true, diningSetting: 'store'
+    }]
+  });
+  const weightReply = JSON.stringify({
+    estimates: [{ index: 1, geo: '12x7x2cm', weight: 125, method: 'plain', oilSheen: 'none', separatedOil: false, soupOil: 'none' }]
+  });
 
+  test('emits fallback and stage2 events on primary 503 and on cooldown skip; formats zh/en and strips liveStatus on persist', async () => {
+    const key = 'LIVE-STATUS-KEY';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+      }
+    });
+    const events1 = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      if (m === 'gemini-4-hydrogen') return response(503, { error: { message: 'Overloaded' } });
+      if (m === 'gemini-3.8-flash') return response(200, okBody(mealReply));
+      if (m === 'gemini-3.6-flash') return response(200, okBody(weightReply));
+      throw new Error(`Unexpected model: ${m}`);
+    });
+    const job = { id: 'j-live1', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    await app.get('analyzeJob')(job, {
+      apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise',
+      onStatus: st => events1.push(st)
+    });
+    assert.deepEqual(plain(events1), [
+      { phase: 'fallback', model: 'gemini-3.8-flash' },
+      { phase: 'stage2', model: 'gemini-3.6-flash' }
+    ]);
 
+    // Second call skips cooled gemini-4-hydrogen and immediately emits fallback for 3.8-flash + stage2 for 3.6-flash
+    const events2 = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      if (m === 'gemini-3.8-flash') return response(200, okBody(mealReply));
+      if (m === 'gemini-3.6-flash') return response(200, okBody(weightReply));
+      throw new Error(`Should have skipped cooled model: ${m}`);
+    });
+    await app.get('analyzeJob')(job, {
+      apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise',
+      onStatus: st => events2.push(st)
+    });
+    assert.deepEqual(plain(events2), [
+      { phase: 'fallback', model: 'gemini-3.8-flash' },
+      { phase: 'stage2', model: 'gemini-3.6-flash' }
+    ]);
 
+    // jobStatusText renders zh/en liveStatus or default background copy
+    const jobStatusText = app.get('jobStatusText');
+    assert.match(jobStatusText({ liveStatus: { phase: 'fallback', model: 'gemini-3.8-flash' } }), /3\.8-flash/);
+    assert.match(jobStatusText({ liveStatus: { phase: 'stage2', model: 'gemini-3.6-flash' } }), /3\.6-flash/);
+    assert.equal(jobStatusText({ liveStatus: null }), app.get('t')('jobKeepOpen'));
+
+    // JOB_VIEWS.running includes accessible data-job-status subtitle
+    const html = app.get('JOB_VIEWS').running({ id: 'j-live1', startedAt: Date.now(), liveStatus: { phase: 'stage2', model: 'gemini-3.6-flash' } }).body;
+    assert.match(html, /data-job-status="j-live1"/);
+    assert.match(html, /role="status"/);
+    assert.match(html, /aria-live="polite"/);
+    assert.match(html, /3\.6-flash/);
+
+    // persistJobs strips transient liveStatus from localStorage
+    app.run('state.jobs = [{ id: "j-live1", status: "running", date: "2026-12-08", time: "12:00", note: "", liveStatus: { phase: "fallback", model: "gemini-3.8-flash" }, images: [], imageInfo: [] }]; persistJobs();');
+    const persisted = JSON.parse(app.localStorage.getItem(app.get('STORAGE_KEYS').jobs));
+    assert.equal(persisted.length, 1);
+    assert.equal('liveStatus' in persisted[0], false, 'liveStatus must not be persisted');
+  });
+
+  test('Claude mode ignores liveStatus in jobStatusText', () => {
+    const app = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude' } });
+    const txt = app.get('jobStatusText')({ liveStatus: { phase: 'fallback', model: 'gemini-3.8-flash' } });
+    assert.equal(txt, app.get('t')('claudeKeepOpen', { range: app.get('t')('claudeTimeDefault') }));
+  });
+});

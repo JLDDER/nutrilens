@@ -85,7 +85,8 @@ const cloud = {
   where: new Map(),              // meal id → id of the cloud document that holds it (or its tombstone)
   meta: null,
   skip: () => new Set([STORAGE_KEYS.jobs, STORAGE_KEYS.perfLog, STORAGE_KEYS.apiKey, STORAGE_KEYS.model,
-    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff, STORAGE_KEYS.modelCooldown]),
+    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff, STORAGE_KEYS.modelCooldown,
+    STORAGE_KEYS.apiUsage, STORAGE_KEYS.fxRate]),
   syncs(key) { return key.startsWith('nutrilens_') && !key.startsWith('nutrilens_cloud') && !this.skip().has(key); },
 
   /** { keys: {key: ts}, meals: {id: ts}, dels: {id: ts}, pend: [key], pendMeals: [id], seen } */
@@ -550,6 +551,8 @@ const sanitizeSuggestPrefs = v => ({
   diet: cleanText(v?.diet, CONFIG.suggest.dietMax)
 });
 const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.weight, NaN));
+const isValidWaistEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.cm, NaN))
+  && num(w?.cm, NaN) >= CONFIG.waist.min && num(w?.cm, NaN) <= CONFIG.waist.max;
 const JOB_STATUSES = new Set(['queued', 'running', 'done', 'error', 'cancelled', 'interrupted']);
 const VALID_THUMB_RE = /^data:image\/(jpeg|png|webp);base64,/i;
 function sanitizeJob(j) {
@@ -618,6 +621,20 @@ const db = {
     if (entry) { entry.weight = weight; delete entry.demo; } else list.push({ date, weight });   // a real entry replaces a demo one
     return db.saveWeights(list);
   },
+
+  waists: () => {
+    const v = store.get(STORAGE_KEYS.waists, []);
+    return (Array.isArray(v) ? v : []).filter(isValidWaistEntry)
+      .map(w => ({ date: w.date, cm: round1(num(w.cm)) }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+  },
+  saveWaists: list => store.set(STORAGE_KEYS.waists, list),
+  upsertWaist(date, cm) {
+    const list = db.waists(), entry = list.find(w => w.date === date);
+    if (entry) entry.cm = round1(cm); else list.push({ date, cm: round1(cm) });
+    return db.saveWaists(list);
+  },
+  deleteWaist: date => db.saveWaists(db.waists().filter(w => w.date !== date)),
 
   /** Current goals: what the calculator shows and today is measured against. */
   goals: () => sanitizeGoals(store.get(STORAGE_KEYS.goals, {})),
@@ -692,8 +709,60 @@ const isAutoModel = () => !IS_CLAUDE && db.modelSetting() === AUTO_MODEL;
 /** Local-only diagnostics, one record per analysis. Never contains the API key, photos or note text. */
 const perfLog = {
   all: () => { const v = store.get(STORAGE_KEYS.perfLog, []); return Array.isArray(v) ? v : []; },
-  push(record) { store.set(STORAGE_KEYS.perfLog, [...perfLog.all(), record].slice(-CONFIG.perfLog.maxRecords)); },
+  push(record) {
+    if (!IS_CLAUDE) apiUsage.record(record);
+    store.set(STORAGE_KEYS.perfLog, [...perfLog.all(), record].slice(-CONFIG.perfLog.maxRecords));
+  },
   clear: () => store.del(STORAGE_KEYS.perfLog)
+};
+
+/** Local-only 6-month daily API usage & cost ledger, auto-seeded once from existing perfLog records. */
+const apiUsage = {
+  get() {
+    if (IS_CLAUDE) return { v: 1, seeded: true, byDate: {} };
+    const saved = store.get(STORAGE_KEYS.apiUsage, null);
+    if (saved && typeof saved === 'object' && !Array.isArray(saved)
+      && saved.byDate && typeof saved.byDate === 'object' && !Array.isArray(saved.byDate)) return saved;
+    let ledger = { v: 1, seeded: true, byDate: {} };
+    if (typeof foldPerfIntoUsage === 'function') {
+      const existing = perfLog.all();
+      if (existing.length) {
+        for (const rec of existing) ledger = foldPerfIntoUsage(ledger, rec);
+        store.set(STORAGE_KEYS.apiUsage, ledger);
+      }
+    }
+    return ledger;
+  },
+  record(rec) {
+    if (IS_CLAUDE || typeof foldPerfIntoUsage !== 'function') return;
+    const next = foldPerfIntoUsage(this.get(), rec);
+    store.set(STORAGE_KEYS.apiUsage, next);
+  },
+  clear() {
+    store.set(STORAGE_KEYS.apiUsage, { v: 1, seeded: true, byDate: {} });
+  }
+};
+
+/** Local-only daily cached USD->TWD exchange rate ({ date, rate, sourceDate, fetchedAt }). */
+const fxCache = {
+  get() {
+    if (IS_CLAUDE) return null;
+    const raw = store.get(STORAGE_KEYS.fxRate, null);
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const rate = Number(raw.rate);
+    if (!Number.isFinite(rate) || rate < 10 || rate > 100) return null;
+    return {
+      date: typeof raw.date === 'string' && DATE_RE.test(raw.date) ? raw.date : null,
+      rate,
+      sourceDate: typeof raw.sourceDate === 'string' && DATE_RE.test(raw.sourceDate) ? raw.sourceDate : null,
+      fetchedAt: Number(raw.fetchedAt) || 0
+    };
+  },
+  set(entry) {
+    store.set(STORAGE_KEYS.fxRate, entry);
+    return entry;
+  },
+  clear() { store.del(STORAGE_KEYS.fxRate); }
 };
 
 /**
@@ -825,7 +894,7 @@ function persistJobs() {
     state.jobs.splice(i, 1);
   }
   // Keep full-size Base64 images out of localStorage (originals live in IndexedDB photoStore) to prevent quota deadlocks.
-  const slim = state.jobs.map(({ images, thumb, ...meta }) => ({
+  const slim = state.jobs.map(({ images, thumb, liveStatus: _ls, ...meta }) => ({
     ...meta,
     images: [],
     ...(typeof thumb === 'string' && thumb.length <= 12_000 ? { thumb } : {})
@@ -855,7 +924,7 @@ async function exportJSON() {
     const ids = meals.filter(m => !m.demo).map(m => m.photoId);
     toast(t('backupPreparing', { i: 0, n: new Set(ids.filter(Boolean)).size }));    // answer the tap at once
     const data = {
-      goals: db.goals(), goalHistory: db.goalHistory(), calcProfile: db.calcProfile(), weights: db.weights(), meals,
+      goals: db.goals(), goalHistory: db.goalHistory(), calcProfile: db.calcProfile(), weights: db.weights(), waists: db.waists(), meals,
       favorites: db.favs(), scaleRefs: db.scaleRefs(), scaleRefsOn: db.scaleRefsOn(), suggestPrefs: suggestPrefs(), exportedAt: new Date().toISOString(),
       photos: await photoHooks.exportFor(ids, (i, n) => toast(t('backupPreparing', { i, n })))
     };
@@ -871,7 +940,7 @@ async function exportJSON() {
     else toast(t('backupReady'), 'success', { label: t('backupSave'), run: save, sticky: true });
   } finally { exportJSON.busy = false; }
 }
-const IMPORT_KEYS = ['goals', 'goalHistory', 'calcProfile', 'weights', 'meals', 'favorites', 'scaleRefs', 'suggestPrefs', 'photos'];
+const IMPORT_KEYS = ['goals', 'goalHistory', 'calcProfile', 'weights', 'waists', 'meals', 'favorites', 'scaleRefs', 'suggestPrefs', 'photos'];
 /** Restores a backup made by exportJSON. Each section is optional and sanitized. */
 function importJSON(file, onDone = null) {
   if (!file) return;
@@ -906,6 +975,8 @@ function importJSON(file, onDone = null) {
       if (Array.isArray(d.weights)) db.saveWeights(d.weights.filter(w => w && typeof w === 'object')
         .map(w => ({ date: w.date, weight: num(w.weight) }))
         .filter(w => DATE_RE.test(w.date) && w.weight >= CONFIG.weight.min && w.weight <= CONFIG.weight.max));
+      if (Array.isArray(d.waists)) db.saveWaists(d.waists.filter(isValidWaistEntry)
+        .map(w => ({ date: w.date, cm: round1(num(w.cm)) })));
       if (Array.isArray(d.favorites)) db.saveFavs(d.favorites.map(sanitizeFavorite).filter(f => f.name));
       if (d.suggestPrefs && typeof d.suggestPrefs === 'object' && !Array.isArray(d.suggestPrefs)) {
         store.set(STORAGE_KEYS.suggestPrefs, sanitizeSuggestPrefs(d.suggestPrefs));

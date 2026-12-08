@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check service worker syntax
+        run: node --check src/sw.js && node --check sw.js
+
+      - name: Run full test suite
+        run: node --test "src/tests/*.test.mjs"
+
+      - name: Build standard and Claude bundles
+        working-directory: src
+        run: node build.mjs && node build.mjs --claude

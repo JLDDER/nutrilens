@@ -4,9 +4,11 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { loadApp } from './load.mjs';
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,7 +31,7 @@ test('index.html <script src="js/..."> order matches scripts.json 100%', () => {
   const htmlScripts = matches(html, /<script\s+src="(js\/[^"]+)"><\/script>/g);
   assert.deepEqual(htmlScripts, JS_FILES);
   assert.equal(new Set(JS_FILES).size, JS_FILES.length, 'scripts.json must not contain duplicates');
-  assert.equal(JS_FILES.length, 16, 'scripts.json should define the 16 ordered modules');
+  assert.equal(JS_FILES.length, 18, 'scripts.json should define the 18 ordered modules');
 });
 
 test('non-photos modules never directly reference photos.* or photoStore.* (use photoHooks)', () => {
@@ -403,18 +405,26 @@ test('root production artifacts stay in sync with src/ (index.html, manifest.web
   assert.doesNotMatch(rootHtml, /window\.NUTRILENS_PROVIDER\s*=\s*'claude'/,
     'root index.html must be the standard GitHub Pages build, not the Claude artifact build');
 
-  // Inlined css/app.css must match src/css/app.css verbatim
-  const expectedCssBlock = `<style>\n${read('css/app.css')}</style>`;
-  assert.ok(rootHtml.includes(expectedCssBlock), 'root index.html inlined app.css is out of sync with src/css/app.css');
-
-  // Every script in src/scripts.json must be inlined verbatim in exact order
-  let prevIdx = -1;
-  for (const file of JS_FILES) {
-    const expectedScriptBlock = `<script>\n${js[file]}</script>`;
-    const idx = rootHtml.indexOf(expectedScriptBlock, prevIdx + 1);
-    assert.ok(idx > prevIdx, `root index.html is missing or out of sync with ${file} (run cd src && node build.mjs and sync dist/)`);
-    prevIdx = idx;
+  // Deterministic SHA-256 fingerprint verifies root index.html was built (minified) from exact current src/ files
+  const h = createHash('sha256');
+  h.update('minify=1\n');
+  for (const f of ['index.html', 'css/app.css', 'scripts.json', ...JS_FILES]) {
+    h.update(`\0${f}\0`);
+    h.update(read(f));
   }
+  const expectedSha = h.digest('hex');
+  assert.ok(rootHtml.includes(`<!-- nutrilens-build-sha256:${expectedSha} -->`),
+    'root index.html is out of sync with src/ (run cd src && node build.mjs and sync dist/)');
+
+  // Every inlined <script> in minified root index.html must match expected count (boot + 18 modules) and parse cleanly
+  const inlineScripts = [...rootHtml.matchAll(/<script>\r?\n?([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  assert.equal(inlineScripts.length, 1 + JS_FILES.length,
+    `expected ${1 + JS_FILES.length} inlined <script> blocks in root index.html, got ${inlineScripts.length}`);
+  for (let i = 0; i < inlineScripts.length; i++) {
+    assert.doesNotThrow(() => new vm.Script(inlineScripts[i]), `inlined <script> #${i} in root index.html failed syntax parse`);
+  }
+  assert.ok(Buffer.byteLength(rootHtml, 'utf8') < 780 * 1024,
+    `minified root index.html should stay < 780 KB, got ${Math.round(Buffer.byteLength(rootHtml, 'utf8') / 1024)} KB`);
 
   // manifest.webmanifest and icons/icon.svg (plus all icons/* and images/*) must match src/
   assert.equal(readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'), read('manifest.webmanifest'),

@@ -190,7 +190,7 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
   const baseHtml = fs.readFileSync(path.join(srcDir, 'index.html'), 'utf8');
   const baseCss = fs.readFileSync(path.join(srcDir, 'css', 'app.css'), 'utf8');
 
-  function runIsolatedBuild({ html = baseHtml, appCss = baseCss, tailwindCss = '/* tw */', jsPatch = null, args = [] } = {}) {
+  function runIsolatedBuild({ html = baseHtml, appCss = baseCss, tailwindCss = '/* tw */', jsPatch = null, args = [], minify = false } = {}) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-build-'));
     try {
       fs.writeFileSync(path.join(tmp, 'index.html'), html);
@@ -212,8 +212,10 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
       } else {
         fs.symlinkSync(path.join(srcDir, 'js'), path.join(tmp, 'js'));
       }
+      const env = { ...process.env, SKIP_TAILWIND: '1', ...(minify ? {} : { SKIP_MINIFY: '1' }) };
+      if (minify) delete env.SKIP_MINIFY;
       const res = spawnSync(process.execPath, [buildScript, ...args], {
-        cwd: tmp, env: { ...process.env, SKIP_TAILWIND: '1' }, encoding: 'utf8'
+        cwd: tmp, env, encoding: 'utf8'
       });
       const outDir = args.includes('--claude') ? 'dist-claude' : 'dist';
       const outHtmlPath = path.join(tmp, outDir, 'index.html');
@@ -294,6 +296,13 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
     assert.match(stdRes.stdout, /\bsw\.js\b/);
     assert.doesNotMatch(stdRes.outHtml, /window\.NUTRILENS_PROVIDER = 'claude'/);
 
+    // Minified build shrinks output significantly and stamps nutrilens-build-sha256
+    const minRes = runIsolatedBuild({ args: [], minify: true });
+    assert.equal(minRes.status, 0, minRes.stderr);
+    assert.match(minRes.outHtml, /<!-- nutrilens-build-sha256:[0-9a-f]{64} -->/);
+    assert.ok(minRes.outHtml.length < stdRes.outHtml.length * 0.72,
+      `minified HTML (${minRes.outHtml.length}) must be < 72% of unminified (${stdRes.outHtml.length})`);
+
     // Missing required COPY_FILES must fail standard build loudly
     const tmpMiss = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-miss-sw-'));
     try {
@@ -302,7 +311,7 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
       }
       fs.writeFileSync(path.join(tmpMiss, 'tailwind.out.css'), '/* tw */');
       const missRes = spawnSync(process.execPath, [buildScript], {
-        cwd: tmpMiss, env: { ...process.env, SKIP_TAILWIND: '1' }, encoding: 'utf8'
+        cwd: tmpMiss, env: { ...process.env, SKIP_TAILWIND: '1', SKIP_MINIFY: '1' }, encoding: 'utf8'
       });
       assert.notEqual(missRes.status, 0, 'standard build must fail when sw.js is missing');
       assert.match(missRes.stderr, /sw\.js/);

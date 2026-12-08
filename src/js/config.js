@@ -15,6 +15,7 @@ const armTimeout = (fn, ms) => (IS_CLAUDE ? null : setTimeout(fn, ms));
 const STORAGE_KEYS = {
   meals: 'nutrilens_meals_v1',
   weights: 'nutrilens_weights_v1',
+  waists: 'nutrilens_waists_v1',             // [{ date: 'YYYY-MM-DD', cm }]: optional independent waist tracking
   goals: 'nutrilens_goals_v1',              // current daily goals (also the latest goal-history entry)
   goalHistory: 'nutrilens_goal_history_v1',  // [{ from: 'YYYY-MM-DD', cal, p, c, f }]: the goals in force from each date
   calc: 'nutrilens_calc_profile_v1',
@@ -43,7 +44,9 @@ const STORAGE_KEYS = {
   suggestPrefs: 'nutrilens_suggest_prefs_v1', // { places: [SUGGEST_PLACES id], diet: 'restrictions' } for meal suggestions
   suggestCache: 'nutrilens_suggest_cache_v1', // today's last suggestion: { v, date, sig, slots, note, result, avoid }
   searchOff: 'nutrilens_search_off_until_v1', // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
-  modelCooldown: 'nutrilens_model_cooldown_v1' // { hash, until: { [model]: ms } }: per-key short-term circuit breaker
+  modelCooldown: 'nutrilens_model_cooldown_v1', // { hash, until: { [model]: ms } }: per-key short-term circuit breaker
+  apiUsage: 'nutrilens_api_usage_v1',          // { v, seeded, byDate }: 6-month local daily API usage & cost ledger
+  fxRate: 'nutrilens_fx_usd_twd_v1'            // { date, rate, sourceDate, fetchedAt }: cached daily USD->TWD rate
 };
 
 const AUTO_MODEL = 'auto';
@@ -95,7 +98,23 @@ const CONFIG = {
     /** After a key could not use Google Search (free keys often cannot), it is not offered again for this long. */
     searchOffHours: 12,
     /** Auto-mode per-model circuit breaker cooldowns (ms): busy = 5xx/timeout, quota = 429, dailyQuota = PerDay 429. */
-    cooldown: { busyMs: 10 * 60_000, quotaMs: 15 * 60_000, dailyQuotaMs: 60 * 60_000 }
+    cooldown: { busyMs: 10 * 60_000, quotaMs: 15 * 60_000, dailyQuotaMs: 60 * 60_000 },
+    /** Paid-tier list prices (USD per 1M tokens: input, output incl. thoughts, cached input). */
+    pricing: {
+      'gemini-4-neon': { in: 3.0, out: 15.0, cached: 0.3 },
+      'gemini-4-hydrogen': { in: 1.5, out: 7.5, cached: 0.15 },
+      'gemini-3.8-flash': { in: 0.75, out: 3.75, cached: 0.075 },
+      'gemini-3.6-flash': { in: 0.75, out: 3.75, cached: 0.075 },
+      'gemini-3.5-flash-lite': { in: 0.3, out: 2.5, cached: 0.03 },
+      'gemini-3.1-flash-lite': { in: 0.3, out: 2.5, cached: 0.03 },
+      'gemini-3-flash-preview': { in: 0.5, out: 3.0, cached: 0.05 },
+      'gemini-2.5-flash': { in: 0.3, out: 2.5, cached: 0.03 },
+      'gemini-2.5-flash-lite': { in: 0.1, out: 0.4, cached: 0.01 }
+    },
+    /** Open-source zero-key daily USD->TWD FX endpoint (Frankfurter v2) with offline fallback. */
+    fx: { url: 'https://api.frankfurter.dev/v2/rate/USD/TWD', fallbackTwd: 32, timeoutMs: 4_000 },
+    /** Local daily usage ledger retention window (days). */
+    usageRetentionDays: 180
   },
   /** The Claude artifact build (build.mjs --claude): the viewer's own Claude account answers through the artifact
    *  runtime's `sample`, so there is no key, no fallback chain and no page-side timeout (the platform ends long calls). */
@@ -136,6 +155,7 @@ const CONFIG = {
   jobs: { maxStored: 6, maxAutoResumes: 1, autoResumeMaxAgeMs: 15 * 60_000 },
   perfLog: { maxRecords: 50 },
   weight: { min: 25, max: 250 },
+  waist: { min: 40, max: 200 },
   /** Reminder banners: back up after this many days; recalculate goals after this weight change; "Later" waits this long. */
   reminders: { backupDays: 14, backupSnoozeDays: 7, recalcKg: 2 },
   /** Measured scale references (see PORTION_GUIDE): list size and text lengths. */

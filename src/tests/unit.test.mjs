@@ -826,7 +826,7 @@ describe('security', () => {
       }
       fs.writeFileSync(path.join(tmp, 'tailwind.out.css'), '/* test */');
       const runBuild = args => execFileSync(process.execPath, [path.join(srcDir, 'build.mjs'), ...args], {
-        cwd: tmp, env: { ...process.env, SKIP_TAILWIND: '1' }, stdio: 'pipe'
+        cwd: tmp, env: { ...process.env, SKIP_TAILWIND: '1', SKIP_MINIFY: '1' }, stdio: 'pipe'
       });
 
       runBuild([]);
@@ -842,7 +842,7 @@ describe('security', () => {
       assert.match(csp, /style-src 'self' 'unsafe-inline' https:\/\/fonts\.googleapis\.com/);
       assert.match(csp, /font-src 'self' https:\/\/fonts\.gstatic\.com/);
       assert.match(csp, /img-src 'self' data: blob:/);
-      assert.match(csp, /connect-src 'self' https:\/\/generativelanguage\.googleapis\.com/);
+      assert.match(csp, /connect-src 'self' https:\/\/generativelanguage\.googleapis\.com https:\/\/api\.frankfurter\.dev;/);
       assert.match(csp, /object-src 'none'/);
       assert.match(csp, /base-uri 'self'/);
       assert.match(csp, /form-action 'self'/);
@@ -5095,14 +5095,14 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     handlers.install({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(skipped, true);
-    assert.ok(cacheBuckets.get('nutrilens-v16-1').has('https://example.com/nutrilens/index.html'));
+    assert.ok(cacheBuckets.get('nutrilens-v16-2').has('https://example.com/nutrilens/index.html'));
 
     // activate: removes old nutrilens-* caches only, preserves unrelated caches, calls clients.claim
     handlers.activate({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(claimed, true);
     assert.equal(cacheBuckets.has('nutrilens-v15-old'), false);
-    assert.equal(cacheBuckets.has('nutrilens-v16-1'), true);
+    assert.equal(cacheBuckets.has('nutrilens-v16-2'), true);
     assert.equal(cacheBuckets.has('other-app-v1'), true);
 
     const dispatchFetch = req => {
@@ -5124,7 +5124,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     const freshHtml = await navOnline.responded;
     await Promise.all(navOnline.waits);
     assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
-    const bucket = cacheBuckets.get('nutrilens-v16-1');
+    const bucket = cacheBuckets.get('nutrilens-v16-2');
     assert.equal(bucket.has('https://example.com/nutrilens/?date=2026-12-07&tab=history'), false,
       'SW must never cache query-stringed shell URLs as separate keys');
     assert.equal(bucket.get('https://example.com/nutrilens/index.html').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
@@ -5951,4 +5951,324 @@ describe('Free-tier Resilience — Screen Wake Lock, Bounded Auto-Resume & Cloud
     assert.equal(plain(a.get('__arToasts')).length, 0, 'background pause must not fire red error toast');
   });
 });
+
+describe('Unit 4: API Cost & Free-Quota mini dashboard, 6-month ledger & daily Frankfurter FX', () => {
+  test('estimateRunCostUsd computes non-cached in + cached in + output + thoughts accurately', () => {
+    const a = loadApp();
+    const est = a.get('estimateRunCostUsd');
+    // gemini-4-hydrogen: in 1.5, out 7.5, cached 0.15 per 1M
+    const cost = est({
+      model: 'gemini-4-hydrogen',
+      usage: { promptTokenCount: 2000, cachedContentTokenCount: 500, candidatesTokenCount: 400, thoughtsTokenCount: 600 }
+    });
+    const expected = (1500 * 1.5 + 500 * 0.15 + 1000 * 7.5) / 1_000_000;
+    assert.ok(Math.abs(cost - expected) < 1e-12);
+    assert.equal(est({ model: 'gemini-3.8-flash', usage: null }), 0);
+    // Prefix fallback for future flash-lite model
+    const liteCost = est({ model: 'gemini-4.1-flash-lite', usage: { promptTokenCount: 1_000_000, candidatesTokenCount: 0 } });
+    assert.ok(Math.abs(liteCost - 0.3) < 1e-12);
+  });
+
+  test('foldPerfIntoUsage & summarizeApiUsage aggregate today/month, prune >180d, auto-seed from perfLog, and honor clear()', () => {
+    const today = '2026-12-08';
+    const seedPerf = [
+      {
+        at: '2026-12-08T12:00:00', mode: 'api', analysisMode: 'precise',
+        runs: [
+          { model: 'gemini-4-hydrogen', result: 'ok', startMs: 0, endMs: 5000,
+            usage: { promptTokenCount: 2000, candidatesTokenCount: 500, thoughtsTokenCount: 500 } },
+          { model: 'gemini-3.8-flash', result: 'timeout', startMs: 5000, endMs: 8000 }
+        ]
+      },
+      {
+        at: '2026-12-01T09:00:00', mode: 'api', analysisMode: 'suggest',
+        runs: [{ model: 'gemini-3.5-flash-lite', result: 'ok', startMs: 0, endMs: 2000,
+          usage: { promptTokenCount: 1000, candidatesTokenCount: 300 } }]
+      },
+      {
+        at: '2026-11-20T12:00:00', mode: 'api', analysisMode: 'refine',
+        runs: [{ model: 'gemini-3.8-flash', result: 'ok', startMs: 0, endMs: 3000,
+          usage: { promptTokenCount: 1000, candidatesTokenCount: 200 } }]
+      },
+      { at: '2026-12-08T13:00:00', mode: 'demo', analysisMode: 'standard', runs: [{ model: 'demo', result: 'ok' }] }
+    ];
+    const a = loadApp({ storage: { nutrilens_perf_log_v1: JSON.stringify(seedPerf) } });
+    const ledger = plain(a.get('apiUsage').get());
+    assert.ok(ledger.byDate['2026-12-08'], 'auto-seeded today from perfLog');
+    assert.ok(ledger.byDate['2026-12-01'], 'auto-seeded earlier this month');
+    assert.ok(ledger.byDate['2026-11-20'], 'retains prior month within 180d');
+    assert.equal(ledger.byDate['2026-12-08'].ops, 1, 'demo record must be ignored');
+
+    // Recording a new voice perf entry via perfLog.push updates apiUsage automatically
+    a.get('perfLog').push({
+      at: '2026-12-08T18:00:00', mode: 'voice', analysisMode: 'voice',
+      runs: [{ model: 'gemini-3.5-flash-lite', result: 'ok', startMs: 0, endMs: 1500,
+        usage: { promptTokenCount: 500, candidatesTokenCount: 100 } }]
+    });
+
+    const summary = plain(a.get('summarizeApiUsage')(a.get('apiUsage').get(), {
+      today, tier: 'paid', fx: { rate: 33.0, sourceDate: '2026-12-08', date: today, live: true },
+      cooldowns: { 'gemini-4-hydrogen': Date.now() + 9 * 60_000 }, now: Date.now()
+    }));
+    assert.equal(summary.today.ops, 2);
+    assert.equal(summary.today.calls, 3);
+    assert.equal(summary.monthTotals.ops, 3, 'November record must not be included in December totals');
+    assert.equal(summary.monthTotals.calls, 4);
+    assert.ok(summary.monthTotals.twd > summary.today.twd);
+    assert.equal(summary.fx.rate, 33.0);
+    assert.equal(summary.activeCooldowns.length, 1);
+    assert.equal(summary.activeCooldowns[0].model, 'gemini-4-hydrogen');
+    assert.deepEqual(summary.byKind.map(k => k.kind).sort(), ['analyze', 'suggest', 'voice']);
+    const liteModel = summary.byModel.find(m => m.model === 'gemini-3.5-flash-lite');
+    assert.equal(liteModel.ratePct, 100);
+    assert.equal(liteModel.avgSec, 1.8); // (2000 + 1500) / 2 = 1750ms -> 1.8s
+    const flashModel = summary.byModel.find(m => m.model === 'gemini-3.8-flash');
+    assert.equal(flashModel.ratePct, 0);
+    assert.equal(flashModel.avgSec, null);
+
+    // Pruning entries older than maxDays
+    const pruned = plain(a.get('foldPerfIntoUsage')(
+      { v: 1, seeded: true, byDate: { '2025-01-01': { usd: 1, ops: 1, calls: 1, byKind: {}, byModel: {} } } },
+      seedPerf[0], 180, today
+    ));
+    assert.equal(pruned.byDate['2025-01-01'], undefined, 'entries older than 180 days must be pruned');
+
+    // apiUsage.clear() resets to empty seeded ledger without re-seeding old perfLog
+    a.get('apiUsage').clear();
+    assert.deepEqual(plain(a.get('apiUsage').get().byDate), {});
+  });
+
+  test('ensureUsdTwdRate caches daily Frankfurter v2 rate, degrades on failure, and is no-op on Claude', async () => {
+    let calls = 0;
+    const a = loadApp();
+    a.setFetch(async url => {
+      calls++;
+      assert.equal(url, 'https://api.frankfurter.dev/v2/rate/USD/TWD');
+      return { ok: true, status: 200, json: async () => ({ date: '2026-12-08', base: 'USD', quote: 'TWD', rate: 32.85 }) };
+    });
+    const r1 = plain(await a.get('ensureUsdTwdRate')());
+    assert.equal(r1.rate, 32.85);
+    assert.equal(r1.live, true);
+    assert.equal(calls, 1);
+
+    // Second call on the same day hits fxCache with zero network fetch
+    const r2 = plain(await a.get('ensureUsdTwdRate')());
+    assert.equal(r2.rate, 32.85);
+    assert.equal(calls, 1);
+
+    // Forced refresh failure falls back cleanly to last cached rate (32.85)
+    a.setFetch(async () => { throw new TypeError('offline'); });
+    const r3 = plain(await a.get('ensureUsdTwdRate')({ force: true }));
+    assert.equal(r3.rate, 32.85);
+    assert.equal(r3.live, false);
+
+    // No cache + failure falls back to CONFIG.gemini.fx.fallbackTwd (32)
+    a.get('fxCache').clear();
+    const r4 = plain(await a.get('ensureUsdTwdRate')());
+    assert.equal(r4.rate, 32);
+
+    // Claude mode: zero fetch, cloud skips both apiUsage and fxRate
+    let claudeFetch = 0;
+    const cl = loadApp({
+      globals: { NUTRILENS_PROVIDER: 'claude' },
+      fetch: async () => { claudeFetch++; throw new Error('must not fetch'); }
+    });
+    const rCl = plain(await cl.get('ensureUsdTwdRate')());
+    assert.equal(rCl.rate, 32);
+    assert.equal(claudeFetch, 0);
+    assert.equal(cl.get('cloud').syncs(cl.get('STORAGE_KEYS').apiUsage), false);
+    assert.equal(cl.get('cloud').syncs(cl.get('STORAGE_KEYS').fxRate), false);
+  });
+
+  test('transcribeMealAudio records voice perfLog/apiUsage and renderDiagStats switches Paid vs Free cleanly', async () => {
+    const key = 'TEST-VOICE-DIAG-KEY';
+    const mkCls = () => {
+      const s = new Set(['hidden']);
+      return { add: (...x) => x.forEach(k => s.add(k)), remove: (...x) => x.forEach(k => s.delete(k)), contains: k => s.has(k) };
+    };
+    const card = { classList: mkCls(), innerHTML: '' };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: sel => (sel === '#diagStatsCard' ? card : null),
+      querySelectorAll: () => [], getElementById: id => (id === 'diagStatsCard' ? card : null), createElement: () => ({})
+    };
+    const a = loadApp({
+      storage: { nutrilens_apikey_v1: key, nutrilens_apimodel_v1: 'auto' },
+      globals: { document: doc, navigator: { onLine: true, userAgent: 'test' } }
+    });
+    a.get('keyTierCache').set(key, { tier: 'paid', freeFlash: 'gemini-3.8-flash' });
+    a.setFetch(async () => ({
+      ok: true, status: 200, headers: { get: () => null },
+      json: async () => ({
+        candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ transcript: '一碗雞肉飯' }) }] } }],
+        usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 40 }
+      })
+    }));
+    const text = await a.get('transcribeMealAudio')('AAAA', 'audio/webm', new AbortController().signal);
+    assert.equal(text, '一碗雞肉飯');
+    const rec = plain(a.get('perfLog').all()).at(-1);
+    assert.equal(rec.analysisMode, 'voice');
+    assert.equal(rec.outcome, 'ok');
+
+    // Paid view renders today + month NT$ + voice feature share + confirmTwice data-i18n span
+    a.get('renderDiagStats')();
+    assert.equal(card.classList.contains('hidden'), false);
+    assert.match(card.innerHTML, /今日估算費用/);
+    assert.match(card.innerHTML, /本月累計總額/);
+    assert.match(card.innerHTML, /語音輸入/);
+    assert.match(card.innerHTML, /data-action="reset-usage"[\s\S]*data-i18n="btnResetUsage"/, 'reset-usage must include data-i18n for confirmTwice');
+    // C1 regression: single first voice call on fresh storage must count exactly 1 op and 1 call (never 2x!)
+    const voiceSummary = plain(a.get('summarizeApiUsage')(a.get('apiUsage').get(), { today: a.get('todayStr')(), tier: 'paid' }));
+    assert.equal(voiceSummary.today.ops, 1, 'first call on fresh storage must not double-count ops');
+    assert.equal(voiceSummary.today.calls, 1, 'first call on fresh storage must not double-count calls');
+
+    // Switch tier to free + add cooldown -> renders today free calls + clear-cooldown button
+    a.get('keyTierCache').set(key, { tier: 'free', freeFlash: 'gemini-3.8-flash' });
+    a.get('modelCooldown').trip(key, 'gemini-4-hydrogen', { status: 503 });
+    a.get('renderDiagStats')();
+    assert.match(card.innerHTML, /今日免費呼叫/);
+    assert.match(card.innerHTML, /data-action="clear-cooldown"/);
+    assert.match(card.innerHTML, /語音輸入/);
+
+    // C1 upgrade path: pre-existing unseeded perfLog + new push must count 1 + 1 = 2 (never 3!)
+    const upg = loadApp({
+      storage: {
+        nutrilens_perf_log_v1: JSON.stringify([{
+          at: '2026-12-08T08:00:00', mode: 'api', analysisMode: 'standard',
+          runs: [{ model: 'gemini-3.8-flash', result: 'ok', startMs: 0, endMs: 1000 }]
+        }])
+      }
+    });
+    upg.get('perfLog').push({
+      at: '2026-12-08T12:00:00', mode: 'api', analysisMode: 'suggest',
+      runs: [{ model: 'gemini-3.5-flash-lite', result: 'ok', startMs: 0, endMs: 1000 }]
+    });
+    const upgSum = plain(upg.get('summarizeApiUsage')(upg.get('apiUsage').get(), { today: '2026-12-08', tier: 'free' }));
+    assert.equal(upgSum.today.ops, 2, 'upgrade seed + first push must equal 2 ops, not 3');
+    assert.equal(upgSum.today.calls, 2);
+
+    // I1 prototype-key & corrupt storage safety + I2 concurrent FX dedup
+    const protoLed = plain(upg.get('foldPerfIntoUsage')(
+      { v: 1, seeded: true, byDate: { '2026-12-08': { usd: null, ops: 1, calls: 1, byKind: { analyze: null }, byModel: {} } } },
+      { at: '2026-12-08T13:00:00', mode: 'api', analysisMode: 'standard',
+        runs: [{ model: 'constructor', result: 'ok', startMs: 0, endMs: 500, usage: { promptTokenCount: 1000, candidatesTokenCount: 100 } }] },
+      180, '2026-12-08'
+    ));
+    assert.equal(Number.isFinite(protoLed.byDate['2026-12-08'].usd), true);
+    assert.equal(protoLed.byDate['2026-12-08'].byModel.constructor.calls, 1);
+
+    let concurrentFxCalls = 0;
+    const fxApp = loadApp();
+    fxApp.setFetch(async () => {
+      concurrentFxCalls++;
+      await new Promise(r => setTimeout(r, 20));
+      return { ok: true, status: 200, json: async () => ({ date: '2026-12-08', rate: 32.7 }) };
+    });
+    const [fxA, fxB] = await Promise.all([fxApp.get('ensureUsdTwdRate')(), fxApp.get('ensureUsdTwdRate')()]);
+    assert.equal(concurrentFxCalls, 1, 'concurrent ensureUsdTwdRate calls must share one in-flight request');
+    assert.equal(fxA.rate, 32.7);
+    assert.equal(fxB.rate, 32.7);
+  });
+});
+
+describe('Unit 5: Independent optional waist (cm) tracking, trend, Undo & backup', () => {
+  test('waistChangeDetail prefers 14-35d baseline, falls back cleanly, and handles empty/single lists', () => {
+    const a = loadApp();
+    const fn = a.get('waistChangeDetail');
+    assert.equal(fn([]), null);
+    assert.deepEqual(plain(fn([{ date: '2026-12-08', cm: 86.5 }])), {
+      latest: { date: '2026-12-08', cm: 86.5 }, delta: null, days: null, baseDate: null
+    });
+    // Has 7d, 14d, and 28d ago -> picks nearest within 14-35d window (14d ago)
+    const d14 = plain(fn([
+      { date: '2026-11-10', cm: 89.0 },
+      { date: '2026-11-24', cm: 88.0 },
+      { date: '2026-12-01', cm: 87.2 },
+      { date: '2026-12-08', cm: 86.5 }
+    ]));
+    assert.equal(d14.delta, -1.5);
+    assert.equal(d14.days, 14);
+    assert.equal(d14.baseDate, '2026-11-24');
+    // Only 10d ago -> falls back to 7-35d window
+    const d10 = plain(fn([{ date: '2026-11-28', cm: 87.0 }, { date: '2026-12-08', cm: 86.0 }]));
+    assert.equal(d10.delta, -1.0);
+    assert.equal(d10.days, 10);
+  });
+
+  test('waists stay independent from weights, support Undo on delete, sync to Claude cloud, and round-trip JSON backups', async () => {
+    const mkCls = () => {
+      const s = new Set();
+      return { add: (...x) => x.forEach(k => s.add(k)), remove: (...x) => x.forEach(k => s.delete(k)),
+        toggle: (k, f) => (f === undefined ? (s.has(k) ? s.delete(k) : s.add(k)) : (f ? s.add(k) : s.delete(k))),
+        contains: k => s.has(k) };
+    };
+    const els = {
+      '#selectedDate': { value: '2026-12-08' },
+      '#waistSummary': { textContent: '' },
+      '#waistDateLabel': { textContent: '' },
+      '#waistDeleteBtn': { classList: mkCls() },
+      '#dailyWaistInput': { value: '', placeholder: '', classList: mkCls(), setAttribute() {}, removeAttribute() {} },
+      '#waistError': { textContent: '', classList: mkCls() }
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: mkCls(), lang: 'zh-TW' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [],
+      getElementById: id => els['#' + id] || null, createElement: () => ({ classList: mkCls() })
+    };
+    const a = loadApp({ globals: { document: doc } });
+    a.run('globalThis.__wToasts = []; toast = (msg, type, act) => globalThis.__wToasts.push({ msg, type, act }); renderWeight = () => renderWaist("2026-12-08");');
+
+    assert.equal(a.get('cloud').syncs(a.get('STORAGE_KEYS').waists), true, 'waists must sync to Claude cloud');
+    // Bounds validation
+    assert.equal(a.get('saveWaist')('35', '2026-12-08'), false);
+    assert.equal(a.get('saveWaist')('210', '2026-12-08'), false);
+    assert.equal(a.get('saveWaist')('88.0', '2026-11-24'), 88);
+    assert.equal(a.get('saveWaist')('86.5', '2026-12-08'), 86.5);
+    assert.equal(plain(a.get('db').waists()).length, 2);
+
+    // Deleting a weight entry does NOT affect waists
+    a.get('db').upsertWeight('2026-12-08', 72.0);
+    a.run('renderAll = () => {};');
+    a.get('deleteWeightForDate')('2026-12-08');
+    assert.equal(plain(a.get('db').weights()).length, 0);
+    assert.equal(plain(a.get('db').waists()).length, 2, 'deleting weight must not touch waists');
+
+    // renderWaist formats typographic minus trend summary
+    a.get('renderWaist')('2026-12-08');
+    assert.match(els['#waistSummary'].textContent, /86\.5 cm/);
+    assert.match(els['#waistSummary'].textContent, /−1\.5 cm/);
+    assert.equal(els['#waistDeleteBtn'].classList.contains('hidden'), false);
+
+    // Delete waist + Undo restores it cleanly
+    a.run('globalThis.__wToasts = [];');
+    a.get('deleteWaistForDate')('2026-12-08');
+    assert.equal(plain(a.get('db').waists()).length, 1);
+    const undoAct = a.get('__wToasts').at(-1)?.act;
+    assert.ok(undoAct && typeof undoAct.run === 'function');
+    undoAct.run();
+    assert.equal(plain(a.get('db').waists()).length, 2);
+
+    // JSON import supports waists (filtering out-of-range) AND stays backward-compatible with old backups lacking waists
+    class FakeFileReader {
+      readAsText(file) { this.onload({ target: { result: file.text } }); }
+    }
+    const b = loadApp({ globals: { document: doc, FileReader: FakeFileReader } });
+    b.run('toast = () => {}; modal.close = () => {}; renderAll = () => {};');
+    b.get('importJSON')({
+      text: JSON.stringify({
+        weights: [{ date: '2026-12-08', weight: 70 }],
+        waists: [{ date: '2026-12-08', cm: 84.3 }, { date: '2026-12-07', cm: 999 }]
+      })
+    });
+    assert.deepEqual(plain(b.get('db').waists()), [{ date: '2026-12-08', cm: 84.3 }]);
+    // Legacy backup without waists does not throw or corrupt existing waists
+    b.get('importJSON')({ text: JSON.stringify({ weights: [{ date: '2026-12-08', weight: 69.5 }] }) });
+    assert.equal(plain(b.get('db').weights())[0].weight, 69.5);
+    assert.deepEqual(plain(b.get('db').waists()), [{ date: '2026-12-08', cm: 84.3 }]);
+  });
+});
+
+
 

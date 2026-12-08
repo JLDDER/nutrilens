@@ -246,6 +246,23 @@ function weightChangeDetail(list, days = 7, maxAgeDays = 14) {
   };
 }
 
+/**
+ * Summarizes the latest waist measurement and its change against a baseline 2-4 weeks earlier
+ * (falls back to >= minDays, then earliest available). Pure.
+ */
+function waistChangeDetail(list, minDays = 7, maxDays = 35) {
+  if (!Array.isArray(list) || !list.length) return null;
+  const sorted = [...list].sort((a, b) => a.date.localeCompare(b.date));
+  const latest = sorted.at(-1);
+  const earlier = sorted.slice(0, -1).filter(w => w.date < latest.date);
+  if (!earlier.length) return { latest, delta: null, days: null, baseDate: null };
+  const withAge = earlier.map(w => ({ w, age: daysBetween(w.date, latest.date) }));
+  const ideal = withAge.filter(x => x.age >= 14 && x.age <= maxDays).at(-1)
+    || withAge.filter(x => x.age >= minDays && x.age <= maxDays).at(-1)
+    || withAge.at(-1);
+  return { latest, delta: round1(latest.cm - ideal.w.cm), days: ideal.age, baseDate: ideal.w.date };
+}
+
 /** Latest weight minus the last entry `days`..`maxAgeDays` days earlier; null when none falls in that window. */
 function weightChange(list, days = 7, maxAgeDays = Math.max(days * 2, 14)) {
   const d = weightChangeDetail(list, days, maxAgeDays);
@@ -649,3 +666,146 @@ const looksUnderLogged = (nowHHMM, eatenCal, goalCal, mealCount) =>
 
 /** The ticked references that still exist, in list order, as sent to the model: "筷子 長 22.5 cm". Pure. */
 const refTexts = (refs, onIds) => refs.filter(r => onIds.includes(r.id)).map(r => `${r.name} ${r.size}`);
+
+/* ── API usage & cost ledger helpers (pure) ─────────────────────────── */
+const USAGE_KINDS = ['analyze', 'suggest', 'refine', 'voice'];
+
+/** Looks up list pricing (USD per 1M tokens) for a Gemini model id. Pure. */
+function pricingForModel(model) {
+  const table = CONFIG.gemini.pricing, id = String(model || '').toLowerCase();
+  if (Object.hasOwn(table, id)) return table[id];
+  if (/flash-lite/i.test(id)) return table['gemini-3.5-flash-lite'];
+  if (/neon|pro/i.test(id)) return table['gemini-4-neon'];
+  if (/hydrogen/i.test(id)) return table['gemini-4-hydrogen'];
+  return table['gemini-3.8-flash'];
+}
+
+/** Estimates USD cost of one Gemini run from its usageMetadata (non-cached in + cached in + out + thoughts). Pure. */
+function estimateRunCostUsd(run) {
+  const u = run?.usage;
+  if (!u || typeof u !== 'object') return 0;
+  const p = pricingForModel(run.model);
+  const prompt = Math.max(0, num(u.promptTokenCount, 0));
+  const cached = Math.min(prompt, Math.max(0, num(u.cachedContentTokenCount, 0)));
+  const nonCached = Math.max(0, prompt - cached);
+  const out = Math.max(0, num(u.candidatesTokenCount, 0));
+  const thoughts = Math.max(0, num(u.thoughtsTokenCount, 0));
+  return (nonCached * p.in + cached * p.cached + (out + thoughts) * p.out) / 1_000_000;
+}
+
+/** Maps an ISO timestamp to local YYYY-MM-DD (matching todayStr()). Pure. */
+function localDateFromIso(iso, fallback = todayStr()) {
+  if (!iso) return fallback;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? fallback : fmtDate(d);
+}
+
+/** Maps a perfLog record to one of USAGE_KINDS ('analyze' | 'suggest' | 'refine' | 'voice'). Pure. */
+function usageKindOf(rec) {
+  const am = rec?.analysisMode, m = rec?.mode;
+  if (am === 'suggest') return 'suggest';
+  if (am === 'refine' || m === 'refine') return 'refine';
+  if (am === 'voice' || m === 'voice') return 'voice';
+  return 'analyze';
+}
+
+const isPlainObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+const ownObj = (map, key) => (isPlainObj(map) && Object.hasOwn(map, key) && isPlainObj(map[key]) ? map[key] : null);
+
+/**
+ * Folds one diagnostics record into a compact daily ledger ({ v: 1, seeded: true, byDate: { [YYYY-MM-DD]: day } })
+ * and prunes days older than maxDays. Ignores demo runs and records without non-aborted API runs. Pure.
+ */
+function foldPerfIntoUsage(ledger, rec, maxDays = CONFIG.gemini.usageRetentionDays, today = todayStr()) {
+  const base = isPlainObj(ledger) && isPlainObj(ledger.byDate) ? ledger : { v: 1, seeded: true, byDate: {} };
+  if (!rec || rec.mode === 'demo' || !Array.isArray(rec.runs)) return base;
+  const runs = rec.runs.filter(r => r && typeof r.model === 'string' && r.model && r.result !== 'aborted');
+  if (!runs.length) return base;
+  const date = localDateFromIso(rec.at, today);
+  const rawPrev = ownObj(base.byDate, date) || {};
+  const byKind = { ...(isPlainObj(rawPrev.byKind) ? rawPrev.byKind : {}) };
+  const byModel = { ...(isPlainObj(rawPrev.byModel) ? rawPrev.byModel : {}) };
+  let recUsd = 0;
+  for (const r of runs) {
+    const usd = estimateRunCostUsd(r), ok = r.result === 'ok' ? 1 : 0;
+    const ms = ok ? Math.max(0, num(r.endMs, 0) - num(r.startMs, 0)) : 0;
+    recUsd += usd;
+    const cur = ownObj(byModel, r.model) || {};
+    byModel[r.model] = {
+      calls: num(cur.calls, 0) + 1, ok: num(cur.ok, 0) + ok,
+      okMs: num(cur.okMs, 0) + ms, usd: num(cur.usd, 0) + usd
+    };
+  }
+  const kind = usageKindOf(rec), prevK = ownObj(byKind, kind) || {};
+  byKind[kind] = { ops: num(prevK.ops, 0) + 1, usd: num(prevK.usd, 0) + recUsd };
+  const nextByDate = {
+    ...base.byDate,
+    [date]: {
+      usd: num(rawPrev.usd, 0) + recUsd, ops: num(rawPrev.ops, 0) + 1, calls: num(rawPrev.calls, 0) + runs.length, byKind, byModel
+    }
+  };
+  const cutoff = shiftDate(today, -(Math.max(1, maxDays) - 1));
+  for (const k of Object.keys(nextByDate)) if (k < cutoff) delete nextByDate[k];
+  return { v: 1, seeded: true, byDate: nextByDate };
+}
+
+function accumulateMonthUsage(byDate, monthPrefix) {
+  const kindTotals = Object.create(null), modelTotals = Object.create(null);
+  let usd = 0, ops = 0, calls = 0;
+  for (const [d, day] of Object.entries(byDate)) {
+    if (!d.startsWith(monthPrefix) || !isPlainObj(day)) continue;
+    usd += num(day.usd, 0); ops += num(day.ops, 0); calls += num(day.calls, 0);
+    for (const [k, v] of Object.entries(isPlainObj(day.byKind) ? day.byKind : {})) {
+      if (!isPlainObj(v)) continue;
+      const cur = kindTotals[k] || { ops: 0, usd: 0 };
+      kindTotals[k] = { ops: cur.ops + num(v.ops, 0), usd: cur.usd + num(v.usd, 0) };
+    }
+    for (const [m, v] of Object.entries(isPlainObj(day.byModel) ? day.byModel : {})) {
+      if (!isPlainObj(v)) continue;
+      const cur = modelTotals[m] || { calls: 0, ok: 0, okMs: 0, usd: 0 };
+      modelTotals[m] = {
+        calls: cur.calls + num(v.calls, 0), ok: cur.ok + num(v.ok, 0),
+        okMs: cur.okMs + num(v.okMs, 0), usd: cur.usd + num(v.usd, 0)
+      };
+    }
+  }
+  return { usd, ops, calls, kindTotals, modelTotals };
+}
+
+/**
+ * Summarizes the local usage ledger for the API Cost & Free-Quota mini dashboard.
+ * Returns Paid metrics (today + current month), Free metrics (today calls + cooldowns), and shared monthly breakdowns. Pure.
+ */
+function summarizeApiUsage(ledger, { today = todayStr(), tier = 'unknown', fx = null, cooldowns = null, now = Date.now() } = {}) {
+  const byDate = isPlainObj(ledger?.byDate) ? ledger.byDate : {};
+  const monthPrefix = String(today).slice(0, 7);
+  const fxNum = Number(fx?.rate);
+  const rate = Number.isFinite(fxNum) && fxNum > 0 ? fxNum : CONFIG.gemini.fx.fallbackTwd;
+  const todayDay = ownObj(byDate, today) || {};
+  const mTot = accumulateMonthUsage(byDate, monthPrefix);
+  const todayByModel = Object.entries(isPlainObj(todayDay.byModel) ? todayDay.byModel : {})
+    .filter(([, v]) => isPlainObj(v)).map(([model, v]) => ({ model, calls: num(v.calls, 0) }))
+    .filter(x => x.calls > 0).sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model));
+  const activeCooldowns = Object.entries(cooldowns || {})
+    .map(([model, until]) => ({ model, until: num(until, 0), remainMin: Math.max(1, Math.ceil((num(until, 0) - now) / 60_000)) }))
+    .filter(x => x.until > now).sort((a, b) => a.until - b.until);
+  const byKind = USAGE_KINDS.map(kind => {
+    const v = mTot.kindTotals[kind] || { ops: 0, usd: 0 };
+    return { kind, ops: v.ops, pct: mTot.ops > 0 ? Math.round((v.ops / mTot.ops) * 100) : 0, usd: v.usd, twd: v.usd * rate };
+  }).filter(x => x.ops > 0).sort((a, b) => b.ops - a.ops);
+  const byModel = Object.entries(mTot.modelTotals).map(([model, v]) => ({
+    model, calls: v.calls, ok: v.ok,
+    ratePct: v.calls > 0 ? Math.round((v.ok / v.calls) * 100) : 0,
+    avgSec: v.ok > 0 ? round1(v.okMs / v.ok / 1000) : null,
+    usd: v.usd, twd: v.usd * rate
+  })).filter(x => x.calls > 0).sort((a, b) => b.calls - a.calls || a.model.localeCompare(b.model));
+  const todayUsd = num(todayDay.usd, 0);
+  return {
+    tier, month: monthPrefix,
+    fx: { rate, sourceDate: fx?.sourceDate || null, live: Boolean(fx?.live), cached: Boolean(fx?.date) },
+    today: { usd: todayUsd, twd: todayUsd * rate, ops: num(todayDay.ops, 0), calls: num(todayDay.calls, 0), byModel: todayByModel },
+    monthTotals: { usd: mTot.usd, twd: mTot.usd * rate, ops: mTot.ops, calls: mTot.calls },
+    activeCooldowns, byKind, byModel
+  };
+}
+

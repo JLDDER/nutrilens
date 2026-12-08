@@ -625,7 +625,7 @@ const gemini = {
    * Rejects with the first error if every model fails.
    */
   async generateWithFallback({ key, model, parts, system, signal, rec, task, backups = CONFIG.gemini.backupModels,
-    thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null }) {
+    thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null, onStatus = null }) {
     if (IS_CLAUDE) {                       // one call: a named model already falls back to its tier inside the platform
       const run = { model, startMs: 0, attempts: [] };
       rec?.runs.push(run);
@@ -652,6 +652,7 @@ const gemini = {
       if (tried.has(m)) continue;
       tried.add(m);
       const isPrimary = m === model;
+      if (!isPrimary || tried.size > 1) onStatus?.({ phase: 'fallback', model: m });
       const perModelTimeout = isPrimary && timeoutMs > 0 ? timeoutMs : modelTimeoutFor(m);
       const modelThinking = isPrimary ? thinkingLevel : null;
       const run = { model: m, startMs: Date.now() - startedAt, attempts: [] };
@@ -879,12 +880,14 @@ async function runStage2Weights(plan, ctx) {
     const { ordered: queue } = ctx.autoMode
       ? orderQueueWithCooldown(rawQueue, modelCooldown.get(ctx.key)) : { ordered: rawQueue };
     for (const m of queue) {
+      ctx.onStatus?.({ phase: 'stage2', model: m });
       const res = await runOneWeightModel({ ...ctx, m, timeoutMs: plan.timeoutMs, thinkingLevel: plan.thinkingLevel, started });
       if (res.ok) return res.opinion ? [res.opinion] : [];
       if ((res.err?.bgInterrupted && res.hiddenNow) || !isRetryableError(res.err)) return [];
     }
     return [];
   }
+  if (!IS_CLAUDE && plan.models[0]) ctx.onStatus?.({ phase: 'stage2', model: plan.models[0] });
   const settled = await Promise.allSettled(plan.models.map(m => runOneWeightModel({
     ...ctx, m, timeoutMs: plan.timeoutMs, thinkingLevel: plan.thinkingLevel, started
   })));
@@ -893,7 +896,7 @@ async function runStage2Weights(plan, ctx) {
 }
 
 /** Precise pipeline: main analysis (with fallback), then Stage 2 weight cross-check(s). */
-async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, thinkingLevel = null, timeoutMs = null,
+async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, onStatus = null, thinkingLevel = null, timeoutMs = null,
   autoMode = false, freeModel = null, routeKind = null }) {
   const hasNutritionLabel = Boolean(job.hasNutritionLabel);
   const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
@@ -902,7 +905,7 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
   const stage1Images = buildImageParts(job.images, slots, { model, hasNutritionLabel });
   const main = await gemini.generateWithFallback({
     key, model, parts: [{ text: prompt.user }, ...stage1Images], system: prompt.system, signal, rec, task: PRECISE_TASK, backups,
-    thinkingLevel, timeoutMs, autoMode, freeModel
+    thinkingLevel, timeoutMs, autoMode, freeModel, onStatus
   });
 
   // Skip Stage 2 if there are no photos OR every item already came straight from a visible nutrition label.
@@ -924,7 +927,7 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
     });
     opinions = await runStage2Weights(plan, {
       key, wp, job, slots, hasNutritionLabel, unlabeledCount: unlabeledItems.length,
-      unlabeledIdx, totalItems: main.rawItems.length, signal, rec, autoMode
+      unlabeledIdx, totalItems: main.rawItems.length, signal, rec, autoMode, onStatus
     });
   }
   const weightSets = opinions.map(o => o.weights), methodSets = opinions.map(o => o.methods);
@@ -992,7 +995,7 @@ function createDiagnosticRecord(job, model, mode, analysisMode = 'standard') {
   };
 }
 
-async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', backups, onStage,
+async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', backups, onStage, onStatus = null,
   thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null, routeKind = null }) {
   if (!apiKey) {
     await abortableDelay(650, signal);
@@ -1011,7 +1014,7 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
     timeoutMs = modelTimeoutFor(model);
   }
   if (mode === 'precise') {
-    return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, thinkingLevel, timeoutMs, autoMode, freeModel, routeKind });
+    return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, onStatus, thinkingLevel, timeoutMs, autoMode, freeModel, routeKind });
   }
   const hasNutritionLabel = Boolean(job.hasNutritionLabel);
   const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
@@ -1019,7 +1022,7 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
     hasNutritionLabel, slots });
   const parts = [{ text: prompt.user }, ...buildImageParts(job.images, slots, { model, hasNutritionLabel })];
   return gemini.generateWithFallback({ key: apiKey, model, parts, system: prompt.system, signal, rec, backups,
-    thinkingLevel, timeoutMs, autoMode, freeModel });
+    thinkingLevel, timeoutMs, autoMode, freeModel, onStatus });
 }
 /** Whole-job timeout: precise mode adds the weight step; Gemini 4 or medium/high thinking expands overall limit to 210 s. */
 const jobTimeoutMs = (mode, thinkingLevel = null, modelTimeoutMs = 0) => {
@@ -1244,24 +1247,73 @@ async function transcribeMealAudio(base64Data, mimeType, signal, opts = {}) {
   else signal?.addEventListener('abort', forward, { once: true });
   const outerTimeoutMs = Math.max(CONFIG.voice.timeoutMs, 35_000);
   const timer = armTimeout(() => ctrl.abort('VOICE_TIMEOUT'), outerTimeoutMs);
+  const startedAt = Date.now();
+  const rec = {
+    id: uid().slice(0, 8), at: new Date().toISOString(), mode: 'voice', analysisMode: 'voice',
+    model: target.model, lang: replyLang, runs: [], outcome: 'unknown'
+  };
   try {
     const prompt = buildVoicePrompt(replyLang);
     const parts = [{ text: prompt.user }, { inline_data: { mime_type: cleanMime, data: cleanData } }];
     const res = await gemini.generateWithFallback({
-      key: apiKey, model: target.model, parts, system: prompt.system, signal: ctrl.signal,
+      key: apiKey, model: target.model, parts, system: prompt.system, signal: ctrl.signal, rec,
       task: VOICE_TASK, backups: target.backups, thinkingLevel: target.thinkingLevel,
       timeoutMs: target.timeoutMs, autoMode: target.autoMode, freeModel: target.freeModel
     });
+    rec.outcome = 'ok'; rec.totalMs = Date.now() - startedAt;
     return res.transcript;
   } catch (err) {
-    if (ctrl.signal.aborted && ctrl.signal.reason === 'VOICE_TIMEOUT') {
-      throw Object.assign(new Error(t('voiceError')), { status: 'timeout' });
-    }
+    const timedOut = ctrl.signal.aborted && ctrl.signal.reason === 'VOICE_TIMEOUT';
+    rec.outcome = signal?.aborted ? 'aborted' : timedOut ? 'timeout' : 'error';
+    rec.totalMs = Date.now() - startedAt;
+    if (timedOut) throw Object.assign(new Error(t('voiceError')), { status: 'timeout' });
     throw err;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', forward);
+    db.recordPerf(rec);
   }
+}
+
+let fxInflight = null;
+/**
+ * Fetches today's USD->TWD exchange rate once per day from Frankfurter v2 (open CORS, zero key),
+ * cached in fxCache. Never runs on IS_CLAUDE or offline; degrades silently to cached rate -> fallbackTwd.
+ */
+async function ensureUsdTwdRate({ force = false, signal = null } = {}) {
+  const fallback = { rate: CONFIG.gemini.fx.fallbackTwd, date: null, sourceDate: null, live: false };
+  if (IS_CLAUDE) return fallback;
+  const cached = fxCache.get(), today = todayStr();
+  if (!force && cached && cached.date === today) return { ...cached, live: true };
+  if (isOffline() || typeof fetch !== 'function') return cached ? { ...cached, live: false } : fallback;
+  if (!force && !signal && fxInflight) return fxInflight;
+  const run = (async () => {
+    const ctrl = new AbortController();
+    const forward = () => ctrl.abort(signal.reason);
+    if (signal?.aborted) forward();
+    else signal?.addEventListener('abort', forward, { once: true });
+    const timer = armTimeout(() => ctrl.abort('FX_TIMEOUT'), CONFIG.gemini.fx.timeoutMs);
+    try {
+      const res = await fetch(CONFIG.gemini.fx.url, { signal: ctrl.signal, cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      const rate = Number(data?.rate);
+      if (!Number.isFinite(rate) || rate < 10 || rate > 100) throw new Error('invalid fx rate');
+      const sourceDate = typeof data?.date === 'string' && DATE_RE.test(data.date) ? data.date : today;
+      const saved = fxCache.set({ date: today, rate, sourceDate, fetchedAt: Date.now() });
+      return { ...saved, live: true };
+    } catch {
+      return cached ? { ...cached, live: false } : fallback;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', forward);
+    }
+  })();
+  if (!force && !signal) {
+    fxInflight = run;
+    try { return await run; } finally { fxInflight = null; }
+  }
+  return run;
 }
 
 const ai = IS_CLAUDE ? { refineAnalysis } : { refineAnalysis, transcribeMealAudio };

@@ -10,7 +10,7 @@
  *   (e.g. generativelanguage.googleapis.com / fonts).
  * ===================================================================== */
 
-const CACHE_NAME = 'nutrilens-v16-1';
+const CACHE_NAME = 'nutrilens-v16-2';
 const PRECACHE = [
   './',
   './index.html',
