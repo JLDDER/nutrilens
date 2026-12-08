@@ -85,7 +85,7 @@ const cloud = {
   where: new Map(),              // meal id → id of the cloud document that holds it (or its tombstone)
   meta: null,
   skip: () => new Set([STORAGE_KEYS.jobs, STORAGE_KEYS.perfLog, STORAGE_KEYS.apiKey, STORAGE_KEYS.model,
-    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff]),
+    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff, STORAGE_KEYS.modelCooldown]),
   syncs(key) { return key.startsWith('nutrilens_') && !key.startsWith('nutrilens_cloud') && !this.skip().has(key); },
 
   /** { keys: {key: ts}, meals: {id: ts}, dels: {id: ts}, pend: [key], pendMeals: [id], seen } */
@@ -833,8 +833,10 @@ function persistJobs() {
   return db.saveJobs(slim);
 }
 function restoreJobs() {
-  state.jobs = db.jobs()
-    .map(j => (j.status === 'running' ? { ...j, status: 'interrupted', error: t('jobInterrupted') } : j));
+  state.jobs = db.jobs().map(j => (j.status === 'running'
+    ? { ...j, status: 'interrupted', error: t('jobInterrupted'),
+      autoResumePending: !IS_CLAUDE && (j.autoResumeCount || 0) < CONFIG.jobs.maxAutoResumes }
+    : j));
 }
 
 function exportCSV() {

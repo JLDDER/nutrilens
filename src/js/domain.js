@@ -362,11 +362,12 @@ function dampAdaptiveRecommendation(prof, currentTdee, impliedTdee) {
   return { recommendedTdee, recommendedMacros, hitFloor };
 }
 
-/** Gathers 21-day valid meal counts and 28-day EWMA weight series for Adaptive TDEE. Pure. */
+/** Gathers 21 completed days of valid meals (excluding in-progress `today`) and 28-day EWMA weights for Adaptive TDEE. Pure. */
 function collectAdaptiveSeries(meals, weights, today, minDayCal) {
-  const foodFrom = shiftDate(today, -20), weightFrom = shiftDate(today, -27);
-  const dayCals = aggregateDailyCals(meals, weightFrom, today);
-  const valid21Count = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= today && cal >= minDayCal).length;
+  const foodTo = shiftDate(today, -1);
+  const foodFrom = shiftDate(today, -21), weightFrom = shiftDate(today, -27);
+  const dayCals = aggregateDailyCals(meals, weightFrom, foodTo);
+  const valid21Count = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= foodTo && cal >= minDayCal).length;
   const realWeights = (Array.isArray(weights) ? weights : [])
     .filter(w => w && !w.demo && DATE_RE.test(w.date) && Number.isFinite(num(w.weight, NaN)));
   const ewmaInWin = ewmaWeightTrend(realWeights).filter(w => w.date >= weightFrom && w.date <= today);

@@ -182,6 +182,31 @@ async function submitAnalysis() {
   }
 }
 
+/** Keeps the mobile screen awake while any Gemini analysis job is running; released as soon as the queue empties. */
+const screenWakeLock = {
+  sentinel: null,
+  pending: false,
+  async sync() {
+    if (IS_CLAUDE || typeof navigator === 'undefined' || !navigator.wakeLock?.request) return;
+    const need = liveJobs.size > 0 && typeof document !== 'undefined' && document.visibilityState === 'visible';
+    if (need) {
+      if (this.sentinel || this.pending) return;
+      this.pending = true;
+      try {
+        const s = await navigator.wakeLock.request('screen');
+        if (liveJobs.size === 0 || document.visibilityState !== 'visible') { s.release?.().catch(() => {}); return; }
+        this.sentinel = s;
+        s.addEventListener?.('release', () => { if (this.sentinel === s) this.sentinel = null; }, { once: true });
+      } catch { /* unsupported, low-power mode, or hidden tab */ }
+      finally { this.pending = false; }
+    } else if (this.sentinel) {
+      const s = this.sentinel;
+      this.sentinel = null;
+      s.release?.().catch(() => {});
+    }
+  }
+};
+
 function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
   const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
   const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
@@ -192,6 +217,17 @@ function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
     rec.error = String(err.message || err).slice(0, 300);
     return;
   }
+  const canBgResume = !IS_CLAUDE && !aborted && Boolean(err?.bgInterrupted)
+    && (job.autoResumeCount || 0) < CONFIG.jobs.maxAutoResumes;
+  if (canBgResume) {
+    job.status = 'interrupted';
+    job.error = t('jobBgPaused');
+    job.autoResumePending = true;
+    rec.outcome = 'interrupted';
+    rec.error = String(err.message || err).slice(0, 300);
+    return;
+  }
+  job.autoResumePending = false;
   job.status = aborted && !timedOut ? 'cancelled' : 'error';
   job.error = timedOut ? t('analysisTimeout', { n: totalTimeoutMs / 1000 })
     : aborted ? t('analysisCancelled') : friendlyError(err);
@@ -204,7 +240,7 @@ async function runJob(job) {
   const apiKey = db.apiKey(), mode = db.analysisMode();
   const wasQueued = job.status === 'queued';
   let model = db.model(), totalTimeoutMs = jobTimeoutMs(mode, null, IS_CLAUDE ? 0 : modelTimeoutFor(model)), timeout = null;
-  Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode });
+  Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode, autoResumePending: false });
   persistJobs(); renderJobs();
 
   const startedAt = Date.now();
@@ -212,6 +248,7 @@ async function runJob(job) {
   const onVisibility = () => rec.visibility.push({ atMs: Date.now() - startedAt, state: document.visibilityState });
   document.addEventListener('visibilitychange', onVisibility);
   const ctrl = new AbortController(); liveJobs.set(job.id, ctrl);
+  screenWakeLock.sync();
 
   try {
     const route = apiKey ? await resolveJobRoute(apiKey, job, { signal: ctrl.signal }) : null;
@@ -245,10 +282,14 @@ async function runJob(job) {
     handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs });
   } finally {
     clearTimeout(timeout); liveJobs.delete(job.id);
+    screenWakeLock.sync();
     document.removeEventListener('visibilitychange', onVisibility);
     rec.totalMs = Date.now() - startedAt;
     if (rec.mode === 'api') { perfLog.push(rec); console.info('[NutriLens][perf]', rec); }
     persistJobs(); renderJobs();
+    if (job.status === 'interrupted' && job.autoResumePending && !document.hidden && !isOffline()) {
+      resumeInterruptedJobs();
+    }
   }
 }
 const cancelJob = id => liveJobs.get(id)?.abort('USER');
@@ -259,6 +300,7 @@ async function retryJob(id) {
     toast(t('stillOffline'), 'error');
     return;
   }
+  job.autoResumePending = false;
   retryingJobs.add(id);
   try {
     const expectsPhotos = (job.angleCount || 0) > 0 || (job.imageInfo?.length || 0) > 0;
@@ -296,6 +338,32 @@ async function flushOfflineQueue() {
     }
   } finally {
     state.flushingQueue = false;
+  }
+}
+
+/** Auto-resumes fresh interrupted jobs at most once when online & visible (both free and paid keys; never on Claude). */
+async function resumeInterruptedJobs() {
+  if (IS_CLAUDE || isOffline() || state.resumingInterrupted || !db.apiKey()) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const now = Date.now(), maxAge = CONFIG.jobs.autoResumeMaxAgeMs, maxTries = CONFIG.jobs.maxAutoResumes;
+  const eligible = state.jobs.filter(j =>
+    j.status === 'interrupted' && j.autoResumePending === true
+    && (j.autoResumeCount || 0) < maxTries
+    && (now - (j.startedAt || j.at || 0)) <= maxAge);
+  if (!eligible.length) return;
+  state.resumingInterrupted = true;
+  try {
+    for (const job of eligible) {
+      if (isOffline() || (typeof document !== 'undefined' && document.hidden)) break;
+      if (findJob(job.id) !== job || job.status !== 'interrupted' || !job.autoResumePending) continue;
+      job.autoResumeCount = (job.autoResumeCount || 0) + 1;
+      job.autoResumePending = false;
+      persistJobs();
+      toast(t('jobAutoResuming'));
+      await retryJob(job.id);
+    }
+  } finally {
+    state.resumingInterrupted = false;
   }
 }
 
@@ -1566,14 +1634,14 @@ function saveApiSettings() {
   const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
   const key = $('#apiKeyInput').value.trim();
   store.setStr(STORAGE_KEYS.apiKey, key); store.setStr(STORAGE_KEYS.model, model);
-  if (key !== prevKey) webSearch.reset();
+  if (key !== prevKey) { webSearch.reset(); modelCooldown.reset(); }
   store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
   if (key && !keyTierCache.get(key)) ensureKeyTier(key).then(() => renderTierStatus()).catch(() => {});
   updateApiDot(); modal.close(); renderBanner();
   toast(t('keySaved', { m: model === AUTO_MODEL ? t('modelAutoTag') : model }));
 }
 function clearApiKey() {
-  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear(); webSearch.reset();
+  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear(); webSearch.reset(); modelCooldown.reset();
   $('#apiKeyInput').value = ''; $('#apiVerifyStatus').classList.add('hidden');
   dirtyGuard.clear('apiModal');
   renderTierStatus();
@@ -1976,10 +2044,13 @@ function bindEvents() {
     const handler = SUBMIT_HANDLERS[e.target.id];
     if (handler) { e.preventDefault(); handler(); }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tabTitle.reset(); });
+  document.addEventListener('visibilitychange', () => {
+    screenWakeLock.sync();
+    if (!document.hidden) { tabTitle.reset(); resumeInterruptedJobs(); }
+  });
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', cancelVoiceRecording);
-  window.addEventListener('online', () => { renderOfflineBadge(); flushOfflineQueue(); });
+  window.addEventListener('online', () => { renderOfflineBadge(); flushOfflineQueue(); resumeInterruptedJobs(); });
   window.addEventListener('offline', renderOfflineBadge);
 }
 
@@ -2013,5 +2084,5 @@ window.addEventListener('DOMContentLoaded', async () => {
   else if (ob.status === 'setup') openOnboarding(ob.step || 1);   // resume after leaving for AI Studio or a reload
   setInterval(clockTick, 1000);
   appReady();
-  if (!IS_CLAUDE && !isOffline()) flushOfflineQueue();
+  if (!IS_CLAUDE && !isOffline()) { flushOfflineQueue(); resumeInterruptedJobs(); }
 });

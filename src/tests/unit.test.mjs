@@ -4437,20 +4437,29 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
     a.get('CHANGE_HANDLERS').calcWeekendFlex({ checked: false });
     assert.equal(a.get('dirtyGuard').isDirty('goalModal'), false, 'weekendFlex on -> boost -> off must stay clean');
 
-    // Fix 7: estimateAdaptiveTdee reports minFoodDays = 10 when pausing on aligned.length < 10
+    // Fix 7: estimateAdaptiveTdee excludes in-progress `today` food intake and reports minFoodDays = 10 when aligned < 10
     const est = fn('estimateAdaptiveTdee'), shift = fn('shiftDate');
     const today = '2026-12-21';
     const prof = { ...fn('DEFAULT_CALC'), gender: 'male', weight: 75, height: 175, age: 30, activity: 1.55, deficit: 15 };
-    // 12 valid food days in last 21d: 3 before weight window + 9 inside [today-12..today]
+    // 12 completed valid food days in [today-21..today-1]: 3 before weight window + 9 inside [today-12..today-1]
+    // Plus an in-progress meal logged on `today` (1300 kcal >= 50% target) which must be ignored!
     const mealsAligned9 = [
       ...[-19, -18, -17].map(d => ({ date: shift(today, d), cal: 2000 })),
-      ...[-12, -11, -10, -8, -7, -5, -4, -2, 0].map(d => ({ date: shift(today, d), cal: 2000 }))
+      ...[-12, -11, -10, -8, -7, -5, -4, -2, -1].map(d => ({ date: shift(today, d), cal: 2000 })),
+      { date: today, cal: 1300 }
     ];
     const weights12d = [-12, -9, -6, -3, 0].map(d => ({ date: shift(today, d), weight: 75.0 }));
     const paused = plain(est(mealsAligned9, weights12d, prof, today));
     assert.equal(paused.status, 'paused');
-    assert.equal(paused.validFoodDays, 9);
+    assert.equal(paused.validFoodDays, 9, 'in-progress today meal must not count toward aligned completed days');
     assert.equal(paused.minFoodDays, 10, 'aligned-days pause must report minFoodDays=10 (e.g. 9/10)');
+
+    // Adding a 10th completed day makes it ready, and partial `today` (1300 kcal) must not drag down avgIntake (2000)
+    const readyRes = plain(est([...mealsAligned9, { date: shift(today, -3), cal: 2000 }], weights12d, prof, today));
+    assert.equal(readyRes.status, 'ready');
+    assert.equal(readyRes.validFoodDays, 10);
+    assert.equal(readyRes.avgIntake, 2000);
+    assert.equal(readyRes.impliedTdee, 2000);
   });
 });
 
@@ -5797,3 +5806,149 @@ describe('Golden-5 Part 2 — Craft, A11y, Combobox WAI-ARIA 1.2, WIG & CJK regr
     assert.match(step2, /−20%/);
   });
 });
+
+describe('Free-tier Resilience — Screen Wake Lock, Bounded Auto-Resume & Cloud Skip', () => {
+  test('screenWakeLock acquires on visible running job, releases when idle, ignores rejection, and skips Claude build', async () => {
+    let reqCount = 0, releaseCount = 0;
+    const mkDoc = (vis = 'visible') => ({
+      visibilityState: vis, hidden: vis === 'hidden',
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-TW' },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({})
+    });
+    const doc = mkDoc('visible');
+    const a = loadApp({
+      globals: {
+        document: doc,
+        navigator: {
+          onLine: true, userAgent: 'test',
+          wakeLock: {
+            request: async () => {
+              reqCount++;
+              return { release: async () => { releaseCount++; }, addEventListener() {} };
+            }
+          }
+        }
+      }
+    });
+    const wl = a.get('screenWakeLock'), live = a.get('liveJobs');
+    await wl.sync();
+    assert.equal(reqCount, 0, 'must not acquire Wake Lock when no jobs are running');
+
+    live.set('j1', new AbortController());
+    await wl.sync();
+    assert.equal(reqCount, 1);
+    assert.equal(releaseCount, 0);
+
+    // Calling sync again while sentinel is held does not double-request
+    await wl.sync();
+    assert.equal(reqCount, 1);
+
+    // Job finishes -> Wake Lock released immediately
+    live.delete('j1');
+    await wl.sync();
+    assert.equal(releaseCount, 1);
+
+    // Rejected wakeLock (e.g. Low Power Mode) fails silently
+    const aFail = loadApp({
+      globals: {
+        document: mkDoc('visible'),
+        navigator: { onLine: true, userAgent: 'test', wakeLock: { request: async () => { throw new Error('Low power'); } } }
+      }
+    });
+    aFail.get('liveJobs').set('j2', new AbortController());
+    await aFail.get('screenWakeLock').sync();
+    assert.equal(aFail.get('screenWakeLock').sentinel, null);
+
+    // Claude build never calls wakeLock and excludes modelCooldown from cloud.skip()
+    let claudeReq = 0;
+    const aClaude = loadApp({
+      globals: {
+        NUTRILENS_PROVIDER: 'claude',
+        document: mkDoc('visible'),
+        navigator: { onLine: true, userAgent: 'test', wakeLock: { request: async () => { claudeReq++; return { release: async () => {} }; } } }
+      }
+    });
+    aClaude.get('liveJobs').set('j3', new AbortController());
+    await aClaude.get('screenWakeLock').sync();
+    assert.equal(claudeReq, 0);
+    assert.equal(aClaude.get('cloud').skip().has(aClaude.get('STORAGE_KEYS').modelCooldown), true);
+  });
+
+  test('restoreJobs & resumeInterruptedJobs auto-resume fresh (<15m) interrupted jobs once, skip stale/cancelled, and pause background drops', async () => {
+    const key = 'AUTO-RESUME-TEST-KEY';
+    const now = Date.now();
+    const doc = {
+      visibilityState: 'visible', hidden: false,
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-TW' },
+      querySelector: sel => (sel === '#jobsPanel' ? { innerHTML: '' } : null),
+      querySelectorAll: () => [], getElementById: () => null, createElement: () => ({})
+    };
+    const storedJobs = [
+      { id: 'fresh-1', at: now - 60_000, startedAt: now - 60_000, date: '2026-12-08', time: '12:00',
+        note: '雞胸便當', images: [], slots: [], imageInfo: [], angleCount: 0, lang: 'zh', mode: 'standard', status: 'running', refs: [] },
+      { id: 'stale-1', at: now - 30 * 60_000, startedAt: now - 30 * 60_000, date: '2026-12-08', time: '10:00',
+        note: '舊早餐', images: [], slots: [], imageInfo: [], angleCount: 0, lang: 'zh', mode: 'standard', status: 'running', refs: [] },
+      { id: 'cancel-1', at: now - 30_000, startedAt: now - 30_000, date: '2026-12-08', time: '12:01',
+        note: '已取消', images: [], slots: [], imageInfo: [], angleCount: 0, lang: 'zh', mode: 'standard', status: 'cancelled', refs: [] }
+    ];
+    const a = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'gemini-3.6-flash',
+        nutrilens_jobs_v1: JSON.stringify(storedJobs)
+      },
+      globals: { document: doc, navigator: { onLine: true, userAgent: 'test' } }
+    });
+    a.run('toast = (msg, type = "success") => { globalThis.__arToasts.push({ msg, type }); }; globalThis.__arToasts = [];');
+    a.run('renderJobs = () => {}; openJobResult = () => {};');
+    a.get('restoreJobs')();
+
+    const jobsAfterRestore = plain(a.get('state').jobs);
+    assert.equal(jobsAfterRestore[0].status, 'interrupted');
+    assert.equal(jobsAfterRestore[0].autoResumePending, true);
+    assert.equal(jobsAfterRestore[2].status, 'cancelled');
+
+    const retriedIds = [];
+    a.setFetch(async () => {
+      retriedIds.push('fetch');
+      return {
+        ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({
+          candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({
+            name: '雞胸便當', reasoning: 'ok',
+            items: [{ name: '雞胸', weight: 150, proteinPer100g: 25, carbsPer100g: 0, fatPer100g: 2 }]
+          }) }] } }]
+        })
+      };
+    });
+
+    await a.get('resumeInterruptedJobs')();
+    const afterResume = plain(a.get('state').jobs);
+    assert.equal(afterResume[0].status, 'done', 'fresh interrupted job must auto-resume and complete');
+    assert.equal(afterResume[0].autoResumeCount, 1);
+    assert.equal(afterResume[1].status, 'interrupted', 'stale (>15m) interrupted job must NOT auto-resume');
+    assert.equal(afterResume[2].status, 'cancelled', 'cancelled job must NOT auto-resume');
+    assert.equal(retriedIds.length, 1);
+
+    // Calling resumeInterruptedJobs again does NOT re-run a job that already used its 1 auto-resume
+    const job0 = a.get('state').jobs[0];
+    job0.status = 'interrupted'; job0.autoResumePending = true;
+    await a.get('resumeInterruptedJobs')();
+    assert.equal(retriedIds.length, 1, 'autoResumeCount cap (=1) must prevent a 2nd auto-resume');
+
+    // Background-interrupted error in handleRunJobError parks as interrupted + autoResumePending without error toast
+    const bgJob = { id: 'bg-1', at: Date.now(), startedAt: Date.now(), status: 'running', autoResumeCount: 0 };
+    const bgRec = { outcome: 'unknown' };
+    a.run('globalThis.__arToasts = [];');
+    a.get('handleRunJobError')(bgJob, bgRec, Object.assign(new Error('Failed to fetch'), { bgInterrupted: true }), {
+      ctrl: new AbortController(), wasQueued: false, totalTimeoutMs: 125_000
+    });
+    assert.equal(bgJob.status, 'interrupted');
+    assert.equal(bgJob.autoResumePending, true);
+    assert.equal(bgRec.outcome, 'interrupted');
+    assert.equal(plain(a.get('__arToasts')).length, 0, 'background pause must not fire red error toast');
+  });
+});
+

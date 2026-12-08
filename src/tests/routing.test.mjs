@@ -184,11 +184,14 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     const rUnknown = plain(resolve({ setting: 'auto', tier: 'unknown', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: true }));
     assert.equal(rWithLabel.model, 'gemini-3.8-flash');
     assert.equal(rWithLabel.thinkingLevel, 'low');
+    assert.equal(rWithLabel.timeoutMs, 30_000);
     assert.equal(rWithLabel.routeKind, 'freeWithLabel');
     assert.equal(rNoLabel.model, 'gemini-4-hydrogen');
     assert.equal(rNoLabel.thinkingLevel, 'medium');
+    assert.equal(rNoLabel.timeoutMs, 50_000);
     assert.equal(rNoLabel.routeKind, 'freeNoLabel');
     assert.equal(rNoLabel.backups[0], 'gemini-3.8-flash');
+    assert.equal(app.get('CONFIG').precise.freeWeightTimeoutMs, 25_000);
     assert.equal(rUnknown.model, 'gemini-3.8-flash');
 
     // Refine: paid -> 4-hydrogen low, free -> 3.8-flash low (conserves free Hydrogen quota)
@@ -863,6 +866,7 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
     assert.equal(rec2.precise.weightStrategy, 'free-cascade');
 
     // 3. Stage 2 gemini-3.8-flash exhausted (429) -> Stage 2 cascades to gemini-3.6-flash (low)
+    app.get('modelCooldown').reset();
     const calls3 = [];
     app.setFetch(async url => {
       const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
@@ -1727,6 +1731,139 @@ describe('Golden-5 Part 1 — Free-Tier bare 429 search fix, thinking dedup, unk
     assert.ok(vtFree.timeoutMs <= 15_000 && vtPaid.timeoutMs <= 15_000 && vtPin.timeoutMs <= 15_000);
   });
 });
+
+describe('11. Free-tier timeout resilience, model circuit breaker & background-drop isolation', () => {
+  const cbMealReply = JSON.stringify({
+    name: '雞胸便當', reasoning: '雞胸配白飯', packageKcal: 0,
+    items: [{ name: '雞胸肉', weight: 150, weightLow: 130, weightHigh: 170, proteinPer100g: 25, carbsPer100g: 0, fatPer100g: 2,
+      foodKey: '', method: 'plain', foodType: 'meat', fromLabel: false, published: false }]
+  });
+  const cbWeightReply = JSON.stringify({
+    estimates: [{ index: 0, weight: 120, method: 'plain', geo: '1 piece' }]
+  });
+
+  test('orderQueueWithCooldown & cooldownMsForError prioritize healthy models, keep cooled tail sorted, and honor error durations', () => {
+    const app = loadApp();
+    const order = app.get('orderQueueWithCooldown');
+    const cdMs = app.get('cooldownMsForError');
+    const now = 1_000_000;
+
+    assert.equal(cdMs({ status: 503 }), 10 * 60_000);
+    assert.equal(cdMs({ status: 'timeout' }), 10 * 60_000);
+    assert.equal(cdMs({ status: 429, message: 'Rate limit exceeded' }), 15 * 60_000);
+    assert.equal(cdMs({ status: 429, message: 'Quota exceeded: GenerateRequestsPerDayPerProjectPerModel' }), 60 * 60_000);
+    assert.equal(cdMs({ status: 400 }), 0);
+    assert.equal(cdMs({ status: 'timeout', bgInterrupted: true }), 0);
+
+    const q = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+    const r1 = plain(order(q, { 'gemini-4-hydrogen': now + 600_000, 'gemini-3.8-flash': now + 120_000 }, now));
+    assert.deepEqual(r1.ordered, ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-4-hydrogen']);
+    assert.deepEqual(r1.skipped, ['gemini-3.8-flash', 'gemini-4-hydrogen']);
+
+    // When ALL models are cooled, never returns empty: tries earliest-expiring first
+    const rAll = plain(order(['m1', 'm2'], { m1: now + 300_000, m2: now + 60_000 }, now));
+    assert.deepEqual(rAll.ordered, ['m2', 'm1']);
+  });
+
+  test('Circuit breaker skips cooled models across meals & Stage 2, clears on recovery, ignores pinned mode, and isolates by keyHash', async () => {
+    const keyA = 'FREE-CB-KEY-A';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: keyA,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(keyA), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+      }
+    });
+    const job = { id: 'j-cb', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+
+    // Meal 1: 4-hydrogen returns 503 -> falls back to 3.8-flash (Stage 1) + 3.6-flash (Stage 2)
+    const calls1 = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls1.push(m);
+      if (m === 'gemini-4-hydrogen') return response(503, { error: { message: 'High demand' } });
+      if (m === 'gemini-3.8-flash') return response(200, okBody(cbMealReply));
+      if (m === 'gemini-3.6-flash') return response(200, okBody(cbWeightReply));
+      throw new Error(`Unexpected: ${m}`);
+    });
+    const rec1 = { runs: [] };
+    await app.get('analyzeJob')(job, { apiKey: keyA, signal: new AbortController().signal, rec: rec1, mode: 'precise' });
+    assert.deepEqual(calls1, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+    assert.ok(rec1.runs[0].cooledMs === 10 * 60_000);
+
+    // Meal 2 immediately skips cooled gemini-4-hydrogen and succeeds directly on 3.8 + 3.6
+    const calls2 = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls2.push(m);
+      if (m === 'gemini-3.8-flash') return response(200, okBody(cbMealReply));
+      if (m === 'gemini-3.6-flash') return response(200, okBody(cbWeightReply));
+      throw new Error(`Should have skipped cooled model: ${m}`);
+    });
+    const rec2 = { runs: [] };
+    await app.get('analyzeJob')(job, { apiKey: keyA, signal: new AbortController().signal, rec: rec2, mode: 'precise' });
+    assert.deepEqual(calls2, ['gemini-3.8-flash', 'gemini-3.6-flash']);
+    assert.deepEqual(plain(rec2.skippedCooled), ['gemini-4-hydrogen']);
+
+    // Pinned model ignores cooldown completely
+    const pinnedCalls = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      pinnedCalls.push(m);
+      return response(200, okBody(cbMealReply));
+    });
+    await app.get('analyzeJob')(job, { apiKey: keyA, model: 'gemini-4-hydrogen', signal: new AbortController().signal, mode: 'standard' });
+    assert.deepEqual(pinnedCalls, ['gemini-4-hydrogen']);
+
+    // Different API key is isolated from keyA's cooldown map
+    assert.deepEqual(plain(app.get('modelCooldown').get('OTHER-PAID-KEY-B')), {});
+
+    // Half-open recovery: clearing after 200 OK removes cooled model
+    app.get('modelCooldown').clearModel(keyA, 'gemini-4-hydrogen');
+    assert.deepEqual(plain(app.get('modelCooldown').get(keyA)), {});
+  });
+
+  test('unknown-tier Auto route skips google_search, and hidden-tab network drop marks bgInterrupted without tripping cooldown', async () => {
+    const keyU = 'UNKNOWN-TIER-KEY';
+    const doc = {
+      visibilityState: 'visible', hidden: false,
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-TW' },
+      querySelector: () => null, querySelectorAll: () => [], getElementById: () => null, createElement: () => ({})
+    };
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: keyU,
+        nutrilens_apimodel_v1: 'auto',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(keyU), tier: 'unknown', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+      },
+      globals: { document: doc, navigator: { onLine: true, userAgent: 'test' } }
+    });
+    let sentTools = 'unset';
+    app.setFetch(async (_url, init) => {
+      sentTools = JSON.parse(init.body).tools ?? null;
+      return response(200, okBody(cbMealReply));
+    });
+    const job = { id: 'j-unk', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    await app.get('analyzeJob')(job, { apiKey: keyU, signal: new AbortController().signal, mode: 'standard' });
+    assert.equal(sentTools, null, 'Auto route with cached unknown tier must skip google_search upfront');
+
+    // Background drop (hidden tab + Failed to fetch): marks err.bgInterrupted, does NOT trip cooldown, stops loop immediately
+    doc.visibilityState = 'hidden'; doc.hidden = true;
+    let hiddenAttempts = 0;
+    app.setFetch(async () => {
+      hiddenAttempts++;
+      throw new TypeError('Failed to fetch');
+    });
+    await assert.rejects(
+      () => app.get('analyzeJob')(job, { apiKey: keyU, signal: new AbortController().signal, mode: 'standard' }),
+      err => Boolean(err.bgInterrupted)
+    );
+    assert.equal(hiddenAttempts, 2, 'single model request retries header->?key= once, then stops loop immediately while hidden');
+    assert.deepEqual(plain(app.get('modelCooldown').get(keyU)), {}, 'background socket drop must NOT trip modelCooldown');
+  });
+});
+
 
 
 

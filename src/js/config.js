@@ -42,7 +42,8 @@ const STORAGE_KEYS = {
   scaleRefsOn: 'nutrilens_scale_refs_on_v1', // ids ticked in the photo area; kept between meals (same table, same chopsticks)
   suggestPrefs: 'nutrilens_suggest_prefs_v1', // { places: [SUGGEST_PLACES id], diet: 'restrictions' } for meal suggestions
   suggestCache: 'nutrilens_suggest_cache_v1', // today's last suggestion: { v, date, sig, slots, note, result, avoid }
-  searchOff: 'nutrilens_search_off_until_v1'  // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
+  searchOff: 'nutrilens_search_off_until_v1', // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
+  modelCooldown: 'nutrilens_model_cooldown_v1' // { hash, until: { [model]: ms } }: per-key short-term circuit breaker
 };
 
 const AUTO_MODEL = 'auto';
@@ -58,8 +59,8 @@ const CONFIG = {
       probeModel: 'gemini-4-neon',
       paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 120_000 },
       paidNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 120_000 },
-      freeWithLabel: { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 45_000 },
-      freeNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 120_000 },
+      freeWithLabel: { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 30_000 },
+      freeNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 50_000 },
       suggest: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 30_000 },
       voice: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 15_000 },
       freeFlashPattern: /^gemini-(\d+(?:\.\d+)?)-flash$/
@@ -92,7 +93,9 @@ const CONFIG = {
      *  CORS/CSP block, so retrying with ?key= would only waste more time. */
     stallMs: 5_000,
     /** After a key could not use Google Search (free keys often cannot), it is not offered again for this long. */
-    searchOffHours: 12
+    searchOffHours: 12,
+    /** Auto-mode per-model circuit breaker cooldowns (ms): busy = 5xx/timeout, quota = 429, dailyQuota = PerDay 429. */
+    cooldown: { busyMs: 10 * 60_000, quotaMs: 15 * 60_000, dailyQuotaMs: 60 * 60_000 }
   },
   /** The Claude artifact build (build.mjs --claude): the viewer's own Claude account answers through the artifact
    *  runtime's `sample`, so there is no key, no fallback chain and no page-side timeout (the platform ends long calls). */
@@ -112,7 +115,7 @@ const CONFIG = {
     weightTimeoutMs: 30_000,
     paidWeightModels: ['gemini-4-hydrogen'],
     paidWeightTimeoutMs: 45_000,
-    freeWeightTimeoutMs: 45_000,
+    freeWeightTimeoutMs: 25_000,
     promptVersion: 15,
     /** A re-estimate outside main ÷ 3 … main × 3 is treated as a misread and ignored. */
     maxWeightRatio: 3,
@@ -130,7 +133,7 @@ const CONFIG = {
   photos: { dbName: 'nutrilens_photos', retentionDays: 90, cloudPx: 512 },
   /** Share images: 1080 px wide; maxPixels keeps long day images under mobile canvas limits. */
   share: { maxPixels: 16_000_000, maxItems: 6, jpegQuality: 0.9 },
-  jobs: { maxStored: 6 },
+  jobs: { maxStored: 6, maxAutoResumes: 1, autoResumeMaxAgeMs: 15 * 60_000 },
   perfLog: { maxRecords: 50 },
   weight: { min: 25, max: 250 },
   /** Reminder banners: back up after this many days; recalculate goals after this weight change; "Later" waits this long. */

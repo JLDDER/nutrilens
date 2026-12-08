@@ -2420,6 +2420,8 @@ const I18N = {
     jobCancel: '取消',
     jobDismiss: '移除',
     jobInterrupted: '分頁被重新整理或關閉，分析已中斷。照片已保留，可一鍵重試',
+    jobAutoResuming: '偵測到回到畫面，正自動續跑剛才的分析',
+    jobBgPaused: '切到背景時連線中斷，回到畫面將自動續跑一次；也可手動重試',
     quotaExceeded: '今日免費額度已用完或請求太頻繁（已嘗試備援模型）。額度於太平洋時間午夜重置（台灣約 15:00–16:00），或改用額度較高的模型。',
     overloaded: 'Google 伺服器目前繁忙（已嘗試備援模型），請稍後重試',
     titleDone: '分析完成',
@@ -3151,6 +3153,8 @@ const I18N = {
     jobCancel: 'Cancel',
     jobDismiss: 'Dismiss',
     jobInterrupted: 'The tab was reloaded or closed, so the analysis was interrupted. Photos are kept; retry with one click',
+    jobAutoResuming: 'Back in view — automatically resuming your interrupted analysis',
+    jobBgPaused: 'Connection dropped in the background; will auto-resume once when you return, or tap Retry',
     quotaExceeded: 'Free quota used up or too many requests (backup models tried). The daily quota resets at midnight Pacific time, or switch to a model with a higher limit.',
     overloaded: 'Google servers are busy (backup models tried). Please retry shortly.',
     titleDone: 'Analysis done',
@@ -4529,7 +4533,8 @@ const STORAGE_KEYS = {
   scaleRefsOn: 'nutrilens_scale_refs_on_v1', // ids ticked in the photo area; kept between meals (same table, same chopsticks)
   suggestPrefs: 'nutrilens_suggest_prefs_v1', // { places: [SUGGEST_PLACES id], diet: 'restrictions' } for meal suggestions
   suggestCache: 'nutrilens_suggest_cache_v1', // today's last suggestion: { v, date, sig, slots, note, result, avoid }
-  searchOff: 'nutrilens_search_off_until_v1'  // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
+  searchOff: 'nutrilens_search_off_until_v1', // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
+  modelCooldown: 'nutrilens_model_cooldown_v1' // { hash, until: { [model]: ms } }: per-key short-term circuit breaker
 };
 
 const AUTO_MODEL = 'auto';
@@ -4545,8 +4550,8 @@ const CONFIG = {
       probeModel: 'gemini-4-neon',
       paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 120_000 },
       paidNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 120_000 },
-      freeWithLabel: { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 45_000 },
-      freeNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 120_000 },
+      freeWithLabel: { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 30_000 },
+      freeNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 50_000 },
       suggest: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 30_000 },
       voice: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 15_000 },
       freeFlashPattern: /^gemini-(\d+(?:\.\d+)?)-flash$/
@@ -4579,7 +4584,9 @@ const CONFIG = {
      *  CORS/CSP block, so retrying with ?key= would only waste more time. */
     stallMs: 5_000,
     /** After a key could not use Google Search (free keys often cannot), it is not offered again for this long. */
-    searchOffHours: 12
+    searchOffHours: 12,
+    /** Auto-mode per-model circuit breaker cooldowns (ms): busy = 5xx/timeout, quota = 429, dailyQuota = PerDay 429. */
+    cooldown: { busyMs: 10 * 60_000, quotaMs: 15 * 60_000, dailyQuotaMs: 60 * 60_000 }
   },
   /** The Claude artifact build (build.mjs --claude): the viewer's own Claude account answers through the artifact
    *  runtime's `sample`, so there is no key, no fallback chain and no page-side timeout (the platform ends long calls). */
@@ -4599,7 +4606,7 @@ const CONFIG = {
     weightTimeoutMs: 30_000,
     paidWeightModels: ['gemini-4-hydrogen'],
     paidWeightTimeoutMs: 45_000,
-    freeWeightTimeoutMs: 45_000,
+    freeWeightTimeoutMs: 25_000,
     promptVersion: 15,
     /** A re-estimate outside main ÷ 3 … main × 3 is treated as a misread and ignored. */
     maxWeightRatio: 3,
@@ -4617,7 +4624,7 @@ const CONFIG = {
   photos: { dbName: 'nutrilens_photos', retentionDays: 90, cloudPx: 512 },
   /** Share images: 1080 px wide; maxPixels keeps long day images under mobile canvas limits. */
   share: { maxPixels: 16_000_000, maxItems: 6, jpegQuality: 0.9 },
-  jobs: { maxStored: 6 },
+  jobs: { maxStored: 6, maxAutoResumes: 1, autoResumeMaxAgeMs: 15 * 60_000 },
   perfLog: { maxRecords: 50 },
   weight: { min: 25, max: 250 },
   /** Reminder banners: back up after this many days; recalculate goals after this weight change; "Later" waits this long. */
@@ -5050,7 +5057,7 @@ const cloud = {
   where: new Map(),              // meal id → id of the cloud document that holds it (or its tombstone)
   meta: null,
   skip: () => new Set([STORAGE_KEYS.jobs, STORAGE_KEYS.perfLog, STORAGE_KEYS.apiKey, STORAGE_KEYS.model,
-    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff]),
+    STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff, STORAGE_KEYS.modelCooldown]),
   syncs(key) { return key.startsWith('nutrilens_') && !key.startsWith('nutrilens_cloud') && !this.skip().has(key); },
 
   /** { keys: {key: ts}, meals: {id: ts}, dels: {id: ts}, pend: [key], pendMeals: [id], seen } */
@@ -5798,8 +5805,10 @@ function persistJobs() {
   return db.saveJobs(slim);
 }
 function restoreJobs() {
-  state.jobs = db.jobs()
-    .map(j => (j.status === 'running' ? { ...j, status: 'interrupted', error: t('jobInterrupted') } : j));
+  state.jobs = db.jobs().map(j => (j.status === 'running'
+    ? { ...j, status: 'interrupted', error: t('jobInterrupted'),
+      autoResumePending: !IS_CLAUDE && (j.autoResumeCount || 0) < CONFIG.jobs.maxAutoResumes }
+    : j));
 }
 
 function exportCSV() {
@@ -6278,11 +6287,12 @@ function dampAdaptiveRecommendation(prof, currentTdee, impliedTdee) {
   return { recommendedTdee, recommendedMacros, hitFloor };
 }
 
-/** Gathers 21-day valid meal counts and 28-day EWMA weight series for Adaptive TDEE. Pure. */
+/** Gathers 21 completed days of valid meals (excluding in-progress `today`) and 28-day EWMA weights for Adaptive TDEE. Pure. */
 function collectAdaptiveSeries(meals, weights, today, minDayCal) {
-  const foodFrom = shiftDate(today, -20), weightFrom = shiftDate(today, -27);
-  const dayCals = aggregateDailyCals(meals, weightFrom, today);
-  const valid21Count = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= today && cal >= minDayCal).length;
+  const foodTo = shiftDate(today, -1);
+  const foodFrom = shiftDate(today, -21), weightFrom = shiftDate(today, -27);
+  const dayCals = aggregateDailyCals(meals, weightFrom, foodTo);
+  const valid21Count = [...dayCals.entries()].filter(([d, cal]) => d >= foodFrom && d <= foodTo && cal >= minDayCal).length;
   const realWeights = (Array.isArray(weights) ? weights : [])
     .filter(w => w && !w.demo && DATE_RE.test(w.date) && Number.isFinite(num(w.weight, NaN)));
   const ewmaInWin = ewmaWeightTrend(realWeights).filter(w => w.date >= weightFrom && w.date <= today);
@@ -8212,6 +8222,79 @@ const webSearch = {
   reset() { store.del(STORAGE_KEYS.searchOff); }
 };
 
+/** Purely reorders a fallback queue: healthy models first in original priority, cooled models at tail by earliest expiry. */
+function orderQueueWithCooldown(queue, cooled = {}, now = Date.now()) {
+  const healthy = [], delayed = [];
+  for (const m of queue) {
+    const until = Number(cooled?.[m]) || 0;
+    if (until > now) delayed.push({ m, until });
+    else healthy.push(m);
+  }
+  delayed.sort((a, b) => a.until - b.until);
+  return { ordered: [...healthy, ...delayed.map(x => x.m)], skipped: delayed.map(x => x.m) };
+}
+
+/** Cooldown duration (ms) for a busy/quota error, or 0 when the error must not cool down the model. Pure. */
+function cooldownMsForError(err) {
+  if (!err || err.bgInterrupted) return 0;
+  const cd = CONFIG.gemini.cooldown;
+  if (err.status === 429) {
+    const text = `${err.message || ''} ${err.details ? JSON.stringify(err.details) : ''}`;
+    return /PerDay|per[_ ]?day|daily/i.test(text) ? cd.dailyQuotaMs : cd.quotaMs;
+  }
+  if (err.status === 'timeout' || (typeof err.status === 'number' && err.status >= 500)) return cd.busyMs;
+  return 0;
+}
+
+/** Per-API-key short-term model circuit breaker ({ hash, until: { [model]: epochMs } }) in STORAGE_KEYS.modelCooldown. */
+const modelCooldown = {
+  get(key = db.apiKey(), now = Date.now()) {
+    if (IS_CLAUDE) return {};
+    const hash = keyHash(key);
+    if (!hash) return {};
+    const raw = store.get(STORAGE_KEYS.modelCooldown, null);
+    if (!raw || raw.hash !== hash || !raw.until || typeof raw.until !== 'object') return {};
+    const active = {};
+    for (const [m, ts] of Object.entries(raw.until)) {
+      if (Number(ts) > now) active[m] = Number(ts);
+    }
+    return active;
+  },
+  trip(key, model, err, now = Date.now()) {
+    if (IS_CLAUDE || !model) return 0;
+    const ms = cooldownMsForError(err), hash = keyHash(key);
+    if (!(ms > 0) || !hash) return 0;
+    const active = this.get(key, now);
+    active[model] = Math.max(active[model] || 0, now + ms);
+    store.set(STORAGE_KEYS.modelCooldown, { hash, until: active });
+    return ms;
+  },
+  clearModel(key, model, now = Date.now()) {
+    if (IS_CLAUDE || !model) return;
+    const hash = keyHash(key);
+    if (!hash) return;
+    const active = this.get(key, now);
+    if (!(model in active)) return;
+    delete active[model];
+    if (Object.keys(active).length) store.set(STORAGE_KEYS.modelCooldown, { hash, until: active });
+    else store.del(STORAGE_KEYS.modelCooldown);
+  },
+  reset() { store.del(STORAGE_KEYS.modelCooldown); }
+};
+
+/** Tracks whether the page became hidden during one request so OS background socket drops never trip cooldowns. */
+function watchHidden() {
+  const doc = typeof document !== 'undefined' ? document : null;
+  let hidden = doc?.visibilityState === 'hidden';
+  const onVis = () => { if (doc?.visibilityState === 'hidden') hidden = true; };
+  doc?.addEventListener?.('visibilitychange', onVis);
+  return {
+    wasHidden: () => hidden || doc?.visibilityState === 'hidden',
+    isHiddenNow: () => doc?.visibilityState === 'hidden',
+    stop: () => doc?.removeEventListener?.('visibilitychange', onVis)
+  };
+}
+
 /** A Gemini responseSchema as standard JSON Schema text, fields in their propertyOrdering (reasoning first). */
 function schemaToJson(s) {
   if (!s || typeof s !== 'object') return s;
@@ -8401,7 +8484,7 @@ const gemini = {
   },
 
   /** One model, one logical request. Handles 400 mediaResolution strip, search-tool fallback, and thinking fallback. */
-  async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK, thinkingLevel = null }) {
+  async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK, thinkingLevel = null, skipSearch = false }) {
     if (IS_CLAUDE) return claudeAI.generate({ model, parts, system, signal, run, task });
     const startedAt = Date.now();
     const omitTemp = CONFIG.gemini.omitTemperatureRe.test(model);
@@ -8417,7 +8500,7 @@ const gemini = {
     let mediaResStripped = !allowMediaRes || !reqParts.some(p => p?.mediaResolution);
     // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Known free-tier keys skip it
     // upfront; bare 429s probe-retry once without tools and only disable webSearch if that retry succeeds.
-    const keyIsFree = keyTierCache.get(key)?.tier === 'free';
+    const keyIsFree = skipSearch || keyTierCache.get(key)?.tier === 'free';
     let res, thinking = null, tools = task.search && !keyIsFree && webSearch.available(key) ? [{ google_search: {} }] : null;
     let searchProbeRetry = false;
     for (let i = 0; i < attempts.length;) {
@@ -8492,7 +8575,7 @@ const gemini = {
   /**
    * Tries the selected model, then CONFIG.gemini.backupModels one at a time —
    * never in parallel — so free-tier quota is only spent again after a failure.
-   * In Auto mode, a paid-only quota error (429 limit:0 / free_tier, 403, 400 billing)
+   * In Auto mode, cooled busy/quota models move to the tail, and a paid-only quota error
    * downgrades the cached tier to 'free' and retries seamlessly on the latest free Flash.
    * Rejects with the first error if every model fails.
    */
@@ -8510,7 +8593,12 @@ const gemini = {
         throw err;
       }
     }
-    const queue = [model, ...backups.filter(m => m !== model)];
+    const rawQueue = [model, ...backups.filter(m => m !== model)];
+    const { ordered: queue, skipped } = autoMode
+      ? orderQueueWithCooldown(rawQueue, modelCooldown.get(key)) : { ordered: rawQueue, skipped: [] };
+    if (rec && skipped.length) rec.skippedCooled = skipped;
+    const cachedTier = keyTierCache.get(key)?.tier;
+    const skipSearch = autoMode && (cachedTier === 'free' || cachedTier === 'unknown');
     const tried = new Set();
     const startedAt = Date.now();
     const errors = [];
@@ -8530,16 +8618,20 @@ const gemini = {
       if (signal.aborted) forwardAbort();
       else signal.addEventListener('abort', forwardAbort, { once: true });
       const timer = setTimeout(() => modelCtrl.abort('MODEL_TIMEOUT'), perModelTimeout);
+      const vis = watchHidden();
       try {
         const result = await this.generate({ key, model: m, parts, system, signal: modelCtrl.signal, run, task,
-          thinkingLevel: modelThinking });
+          thinkingLevel: modelThinking, skipSearch });
         Object.assign(run, { endMs: Date.now() - startedAt, result: 'ok' });
+        if (autoMode) modelCooldown.clearModel(key, m);
         if (rec) rec.winner = m;
         return { ...result, modelUsed: m };
       } catch (caught) {
         let err = caught;
         const modelTimedOut = !signal.aborted && modelCtrl.signal.reason === 'MODEL_TIMEOUT';
         if (modelTimedOut) err = Object.assign(new Error(`No answer within ${perModelTimeout / 1000}s`), { status: 'timeout' });
+        const bgDrop = !signal.aborted && vis.wasHidden() && (!err.status || err.status === 'timeout');
+        if (bgDrop) err.bgInterrupted = true;
         Object.assign(run, { endMs: Date.now() - startedAt, result: signal.aborted ? 'aborted' : modelTimedOut ? 'timeout' : 'error',
           error: String(err.message || err).slice(0, 400), status: err.status });
         if (err.details) run.details = JSON.stringify(err.details).slice(0, 700);
@@ -8556,15 +8648,24 @@ const gemini = {
           errors.push(err);
           continue;
         }
+        const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+        if (!signal.aborted && autoMode && !bgDrop && online) {
+          const cdMs = modelCooldown.trip(key, m, err);
+          if (cdMs) run.cooledMs = cdMs;
+        }
+        if (bgDrop && vis.isHiddenNow()) throw err;
         if (signal.aborted || !isRetryableError(err)) throw err;
         errors.push(err);
       } finally {
-        clearTimeout(timer); signal.removeEventListener('abort', forwardAbort);
+        clearTimeout(timer); signal.removeEventListener('abort', forwardAbort); vis.stop();
       }
     }
     // Every model failed. If they were all busy (no answer, 503, 429), say so plainly.
     const allBusy = errors.every(e => e.status === 'timeout' || e.status === 429 || e.status >= 500);
-    if (allBusy && errors.some(e => e.status === 'timeout')) throw Object.assign(new Error(t('allModelsBusy', { n: tried.size })), { status: 'busy' });
+    const allBg = errors.length > 0 && errors.every(e => e.bgInterrupted);
+    if (allBusy && errors.some(e => e.status === 'timeout')) {
+      throw Object.assign(new Error(t('allModelsBusy', { n: tried.size })), { status: 'busy', ...(allBg ? { bgInterrupted: true } : {}) });
+    }
     throw errors[0];
   }
 };
@@ -8688,11 +8789,12 @@ function resolveWeightPlan({ mainModel, routeKind = null, freeModel = null }) {
 
 /** Runs one Stage 2 weight re-estimation call on a single model with its own timeout. */
 async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, unlabeledCount, unlabeledIdx, totalItems,
-  signal, rec, timeoutMs, thinkingLevel, started }) {
+  signal, rec, timeoutMs, thinkingLevel, started, autoMode = false }) {
   const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
   if (signal.aborted) forward();
   else signal.addEventListener('abort', forward, { once: true });
   const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), timeoutMs);
+  const vis = watchHidden();
   const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
   rec?.runs.push(run);
   const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, useUltraHigh: false });
@@ -8700,19 +8802,27 @@ async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, un
     const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...stage2Images], system: wp.system,
       signal: ctrl.signal, run, task: WEIGHT_TASK, thinkingLevel });
     Object.assign(run, { result: 'ok', endMs: Date.now() - started });
+    if (autoMode) modelCooldown.clearModel(key, m);
     const aligned = alignEstimates(r.parsed, unlabeledCount);
     const opinion = aligned.weights.some(Number.isFinite) ? remapAlignedEstimates(aligned, unlabeledIdx, totalItems) : null;
     return { ok: true, opinion };
   } catch (e) {
     const timedOut = !signal.aborted && ctrl.signal.reason === 'MODEL_TIMEOUT';
     const err = timedOut ? Object.assign(new Error(`No answer within ${timeoutMs / 1000}s`), { status: 'timeout' }) : e;
+    const bgDrop = !signal.aborted && vis.wasHidden() && (!err.status || err.status === 'timeout');
+    if (bgDrop) err.bgInterrupted = true;
     Object.assign(run, {
       result: signal.aborted ? 'aborted' : timedOut ? 'timeout' : 'error',
       error: String(err.message || err).slice(0, 200), endMs: Date.now() - started
     });
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (!signal.aborted && autoMode && !bgDrop && online) {
+      const cdMs = modelCooldown.trip(key, m, err);
+      if (cdMs) run.cooledMs = cdMs;
+    }
     if (signal.aborted) throw e;
-    return { ok: false, err };
-  } finally { clearTimeout(timer); signal.removeEventListener('abort', forward); }
+    return { ok: false, err, hiddenNow: vis.isHiddenNow() };
+  } finally { clearTimeout(timer); signal.removeEventListener('abort', forward); vis.stop(); }
 }
 
 /** Executes Stage 2 weight cross-check(s): sequential fallback cascade for paid/free auto, parallel for Claude/pinned 3.x. */
@@ -8720,11 +8830,13 @@ async function runStage2Weights(plan, ctx) {
   if (!plan.models.length) return [];
   const started = Date.now();
   if (plan.mode === 'cascade') {
-    const queue = [...new Set([...plan.models, ...plan.backups])];
+    const rawQueue = [...new Set([...plan.models, ...plan.backups])];
+    const { ordered: queue } = ctx.autoMode
+      ? orderQueueWithCooldown(rawQueue, modelCooldown.get(ctx.key)) : { ordered: rawQueue };
     for (const m of queue) {
       const res = await runOneWeightModel({ ...ctx, m, timeoutMs: plan.timeoutMs, thinkingLevel: plan.thinkingLevel, started });
       if (res.ok) return res.opinion ? [res.opinion] : [];
-      if (!isRetryableError(res.err)) return [];
+      if ((res.err?.bgInterrupted && res.hiddenNow) || !isRetryableError(res.err)) return [];
     }
     return [];
   }
@@ -8767,7 +8879,7 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
     });
     opinions = await runStage2Weights(plan, {
       key, wp, job, slots, hasNutritionLabel, unlabeledCount: unlabeledItems.length,
-      unlabeledIdx, totalItems: main.rawItems.length, signal, rec
+      unlabeledIdx, totalItems: main.rawItems.length, signal, rec, autoMode
     });
   }
   const weightSets = opinions.map(o => o.weights), methodSets = opinions.map(o => o.methods);
@@ -11937,7 +12049,7 @@ async function onboardingVerifyKey() {
     const models = await gemini.listModels(key);
     const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
     store.setStr(STORAGE_KEYS.apiKey, key);
-    if (key !== prevKey) webSearch.reset?.();
+    if (key !== prevKey) { webSearch.reset?.(); modelCooldown.reset?.(); }
     if (!store.has(STORAGE_KEYS.model)) store.setStr(STORAGE_KEYS.model, AUTO_MODEL);
     await ensureKeyTier(key, { models, force: true });
     onboarding.form.keyStatus = 'ok'; updateApiDot();
@@ -12875,6 +12987,31 @@ async function submitAnalysis() {
   }
 }
 
+/** Keeps the mobile screen awake while any Gemini analysis job is running; released as soon as the queue empties. */
+const screenWakeLock = {
+  sentinel: null,
+  pending: false,
+  async sync() {
+    if (IS_CLAUDE || typeof navigator === 'undefined' || !navigator.wakeLock?.request) return;
+    const need = liveJobs.size > 0 && typeof document !== 'undefined' && document.visibilityState === 'visible';
+    if (need) {
+      if (this.sentinel || this.pending) return;
+      this.pending = true;
+      try {
+        const s = await navigator.wakeLock.request('screen');
+        if (liveJobs.size === 0 || document.visibilityState !== 'visible') { s.release?.().catch(() => {}); return; }
+        this.sentinel = s;
+        s.addEventListener?.('release', () => { if (this.sentinel === s) this.sentinel = null; }, { once: true });
+      } catch { /* unsupported, low-power mode, or hidden tab */ }
+      finally { this.pending = false; }
+    } else if (this.sentinel) {
+      const s = this.sentinel;
+      this.sentinel = null;
+      s.release?.().catch(() => {});
+    }
+  }
+};
+
 function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
   const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
   const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
@@ -12885,6 +13022,17 @@ function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
     rec.error = String(err.message || err).slice(0, 300);
     return;
   }
+  const canBgResume = !IS_CLAUDE && !aborted && Boolean(err?.bgInterrupted)
+    && (job.autoResumeCount || 0) < CONFIG.jobs.maxAutoResumes;
+  if (canBgResume) {
+    job.status = 'interrupted';
+    job.error = t('jobBgPaused');
+    job.autoResumePending = true;
+    rec.outcome = 'interrupted';
+    rec.error = String(err.message || err).slice(0, 300);
+    return;
+  }
+  job.autoResumePending = false;
   job.status = aborted && !timedOut ? 'cancelled' : 'error';
   job.error = timedOut ? t('analysisTimeout', { n: totalTimeoutMs / 1000 })
     : aborted ? t('analysisCancelled') : friendlyError(err);
@@ -12897,7 +13045,7 @@ async function runJob(job) {
   const apiKey = db.apiKey(), mode = db.analysisMode();
   const wasQueued = job.status === 'queued';
   let model = db.model(), totalTimeoutMs = jobTimeoutMs(mode, null, IS_CLAUDE ? 0 : modelTimeoutFor(model)), timeout = null;
-  Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode });
+  Object.assign(job, { status: 'running', startedAt: Date.now(), error: null, model, mode, autoResumePending: false });
   persistJobs(); renderJobs();
 
   const startedAt = Date.now();
@@ -12905,6 +13053,7 @@ async function runJob(job) {
   const onVisibility = () => rec.visibility.push({ atMs: Date.now() - startedAt, state: document.visibilityState });
   document.addEventListener('visibilitychange', onVisibility);
   const ctrl = new AbortController(); liveJobs.set(job.id, ctrl);
+  screenWakeLock.sync();
 
   try {
     const route = apiKey ? await resolveJobRoute(apiKey, job, { signal: ctrl.signal }) : null;
@@ -12938,10 +13087,14 @@ async function runJob(job) {
     handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs });
   } finally {
     clearTimeout(timeout); liveJobs.delete(job.id);
+    screenWakeLock.sync();
     document.removeEventListener('visibilitychange', onVisibility);
     rec.totalMs = Date.now() - startedAt;
     if (rec.mode === 'api') { perfLog.push(rec); console.info('[NutriLens][perf]', rec); }
     persistJobs(); renderJobs();
+    if (job.status === 'interrupted' && job.autoResumePending && !document.hidden && !isOffline()) {
+      resumeInterruptedJobs();
+    }
   }
 }
 const cancelJob = id => liveJobs.get(id)?.abort('USER');
@@ -12952,6 +13105,7 @@ async function retryJob(id) {
     toast(t('stillOffline'), 'error');
     return;
   }
+  job.autoResumePending = false;
   retryingJobs.add(id);
   try {
     const expectsPhotos = (job.angleCount || 0) > 0 || (job.imageInfo?.length || 0) > 0;
@@ -12989,6 +13143,32 @@ async function flushOfflineQueue() {
     }
   } finally {
     state.flushingQueue = false;
+  }
+}
+
+/** Auto-resumes fresh interrupted jobs at most once when online & visible (both free and paid keys; never on Claude). */
+async function resumeInterruptedJobs() {
+  if (IS_CLAUDE || isOffline() || state.resumingInterrupted || !db.apiKey()) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  const now = Date.now(), maxAge = CONFIG.jobs.autoResumeMaxAgeMs, maxTries = CONFIG.jobs.maxAutoResumes;
+  const eligible = state.jobs.filter(j =>
+    j.status === 'interrupted' && j.autoResumePending === true
+    && (j.autoResumeCount || 0) < maxTries
+    && (now - (j.startedAt || j.at || 0)) <= maxAge);
+  if (!eligible.length) return;
+  state.resumingInterrupted = true;
+  try {
+    for (const job of eligible) {
+      if (isOffline() || (typeof document !== 'undefined' && document.hidden)) break;
+      if (findJob(job.id) !== job || job.status !== 'interrupted' || !job.autoResumePending) continue;
+      job.autoResumeCount = (job.autoResumeCount || 0) + 1;
+      job.autoResumePending = false;
+      persistJobs();
+      toast(t('jobAutoResuming'));
+      await retryJob(job.id);
+    }
+  } finally {
+    state.resumingInterrupted = false;
   }
 }
 
@@ -14259,14 +14439,14 @@ function saveApiSettings() {
   const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
   const key = $('#apiKeyInput').value.trim();
   store.setStr(STORAGE_KEYS.apiKey, key); store.setStr(STORAGE_KEYS.model, model);
-  if (key !== prevKey) webSearch.reset();
+  if (key !== prevKey) { webSearch.reset(); modelCooldown.reset(); }
   store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
   if (key && !keyTierCache.get(key)) ensureKeyTier(key).then(() => renderTierStatus()).catch(() => {});
   updateApiDot(); modal.close(); renderBanner();
   toast(t('keySaved', { m: model === AUTO_MODEL ? t('modelAutoTag') : model }));
 }
 function clearApiKey() {
-  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear(); webSearch.reset();
+  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear(); webSearch.reset(); modelCooldown.reset();
   $('#apiKeyInput').value = ''; $('#apiVerifyStatus').classList.add('hidden');
   dirtyGuard.clear('apiModal');
   renderTierStatus();
@@ -14669,10 +14849,13 @@ function bindEvents() {
     const handler = SUBMIT_HANDLERS[e.target.id];
     if (handler) { e.preventDefault(); handler(); }
   });
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) tabTitle.reset(); });
+  document.addEventListener('visibilitychange', () => {
+    screenWakeLock.sync();
+    if (!document.hidden) { tabTitle.reset(); resumeInterruptedJobs(); }
+  });
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', cancelVoiceRecording);
-  window.addEventListener('online', () => { renderOfflineBadge(); flushOfflineQueue(); });
+  window.addEventListener('online', () => { renderOfflineBadge(); flushOfflineQueue(); resumeInterruptedJobs(); });
   window.addEventListener('offline', renderOfflineBadge);
 }
 
@@ -14706,7 +14889,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   else if (ob.status === 'setup') openOnboarding(ob.step || 1);   // resume after leaving for AI Studio or a reload
   setInterval(clockTick, 1000);
   appReady();
-  if (!IS_CLAUDE && !isOffline()) flushOfflineQueue();
+  if (!IS_CLAUDE && !isOffline()) { flushOfflineQueue(); resumeInterruptedJobs(); }
 });
 </script>
 <script>

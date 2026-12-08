@@ -267,6 +267,79 @@ const webSearch = {
   reset() { store.del(STORAGE_KEYS.searchOff); }
 };
 
+/** Purely reorders a fallback queue: healthy models first in original priority, cooled models at tail by earliest expiry. */
+function orderQueueWithCooldown(queue, cooled = {}, now = Date.now()) {
+  const healthy = [], delayed = [];
+  for (const m of queue) {
+    const until = Number(cooled?.[m]) || 0;
+    if (until > now) delayed.push({ m, until });
+    else healthy.push(m);
+  }
+  delayed.sort((a, b) => a.until - b.until);
+  return { ordered: [...healthy, ...delayed.map(x => x.m)], skipped: delayed.map(x => x.m) };
+}
+
+/** Cooldown duration (ms) for a busy/quota error, or 0 when the error must not cool down the model. Pure. */
+function cooldownMsForError(err) {
+  if (!err || err.bgInterrupted) return 0;
+  const cd = CONFIG.gemini.cooldown;
+  if (err.status === 429) {
+    const text = `${err.message || ''} ${err.details ? JSON.stringify(err.details) : ''}`;
+    return /PerDay|per[_ ]?day|daily/i.test(text) ? cd.dailyQuotaMs : cd.quotaMs;
+  }
+  if (err.status === 'timeout' || (typeof err.status === 'number' && err.status >= 500)) return cd.busyMs;
+  return 0;
+}
+
+/** Per-API-key short-term model circuit breaker ({ hash, until: { [model]: epochMs } }) in STORAGE_KEYS.modelCooldown. */
+const modelCooldown = {
+  get(key = db.apiKey(), now = Date.now()) {
+    if (IS_CLAUDE) return {};
+    const hash = keyHash(key);
+    if (!hash) return {};
+    const raw = store.get(STORAGE_KEYS.modelCooldown, null);
+    if (!raw || raw.hash !== hash || !raw.until || typeof raw.until !== 'object') return {};
+    const active = {};
+    for (const [m, ts] of Object.entries(raw.until)) {
+      if (Number(ts) > now) active[m] = Number(ts);
+    }
+    return active;
+  },
+  trip(key, model, err, now = Date.now()) {
+    if (IS_CLAUDE || !model) return 0;
+    const ms = cooldownMsForError(err), hash = keyHash(key);
+    if (!(ms > 0) || !hash) return 0;
+    const active = this.get(key, now);
+    active[model] = Math.max(active[model] || 0, now + ms);
+    store.set(STORAGE_KEYS.modelCooldown, { hash, until: active });
+    return ms;
+  },
+  clearModel(key, model, now = Date.now()) {
+    if (IS_CLAUDE || !model) return;
+    const hash = keyHash(key);
+    if (!hash) return;
+    const active = this.get(key, now);
+    if (!(model in active)) return;
+    delete active[model];
+    if (Object.keys(active).length) store.set(STORAGE_KEYS.modelCooldown, { hash, until: active });
+    else store.del(STORAGE_KEYS.modelCooldown);
+  },
+  reset() { store.del(STORAGE_KEYS.modelCooldown); }
+};
+
+/** Tracks whether the page became hidden during one request so OS background socket drops never trip cooldowns. */
+function watchHidden() {
+  const doc = typeof document !== 'undefined' ? document : null;
+  let hidden = doc?.visibilityState === 'hidden';
+  const onVis = () => { if (doc?.visibilityState === 'hidden') hidden = true; };
+  doc?.addEventListener?.('visibilitychange', onVis);
+  return {
+    wasHidden: () => hidden || doc?.visibilityState === 'hidden',
+    isHiddenNow: () => doc?.visibilityState === 'hidden',
+    stop: () => doc?.removeEventListener?.('visibilitychange', onVis)
+  };
+}
+
 /** A Gemini responseSchema as standard JSON Schema text, fields in their propertyOrdering (reasoning first). */
 function schemaToJson(s) {
   if (!s || typeof s !== 'object') return s;
@@ -456,7 +529,7 @@ const gemini = {
   },
 
   /** One model, one logical request. Handles 400 mediaResolution strip, search-tool fallback, and thinking fallback. */
-  async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK, thinkingLevel = null }) {
+  async generate({ key, model, parts, system, signal, run, task = NUTRITION_TASK, thinkingLevel = null, skipSearch = false }) {
     if (IS_CLAUDE) return claudeAI.generate({ model, parts, system, signal, run, task });
     const startedAt = Date.now();
     const omitTemp = CONFIG.gemini.omitTemperatureRe.test(model);
@@ -472,7 +545,7 @@ const gemini = {
     let mediaResStripped = !allowMediaRes || !reqParts.some(p => p?.mediaResolution);
     // Tasks that may look up published nutrition (task.search) send Google Search as a tool. Known free-tier keys skip it
     // upfront; bare 429s probe-retry once without tools and only disable webSearch if that retry succeeds.
-    const keyIsFree = keyTierCache.get(key)?.tier === 'free';
+    const keyIsFree = skipSearch || keyTierCache.get(key)?.tier === 'free';
     let res, thinking = null, tools = task.search && !keyIsFree && webSearch.available(key) ? [{ google_search: {} }] : null;
     let searchProbeRetry = false;
     for (let i = 0; i < attempts.length;) {
@@ -547,7 +620,7 @@ const gemini = {
   /**
    * Tries the selected model, then CONFIG.gemini.backupModels one at a time —
    * never in parallel — so free-tier quota is only spent again after a failure.
-   * In Auto mode, a paid-only quota error (429 limit:0 / free_tier, 403, 400 billing)
+   * In Auto mode, cooled busy/quota models move to the tail, and a paid-only quota error
    * downgrades the cached tier to 'free' and retries seamlessly on the latest free Flash.
    * Rejects with the first error if every model fails.
    */
@@ -565,7 +638,12 @@ const gemini = {
         throw err;
       }
     }
-    const queue = [model, ...backups.filter(m => m !== model)];
+    const rawQueue = [model, ...backups.filter(m => m !== model)];
+    const { ordered: queue, skipped } = autoMode
+      ? orderQueueWithCooldown(rawQueue, modelCooldown.get(key)) : { ordered: rawQueue, skipped: [] };
+    if (rec && skipped.length) rec.skippedCooled = skipped;
+    const cachedTier = keyTierCache.get(key)?.tier;
+    const skipSearch = autoMode && (cachedTier === 'free' || cachedTier === 'unknown');
     const tried = new Set();
     const startedAt = Date.now();
     const errors = [];
@@ -585,16 +663,20 @@ const gemini = {
       if (signal.aborted) forwardAbort();
       else signal.addEventListener('abort', forwardAbort, { once: true });
       const timer = setTimeout(() => modelCtrl.abort('MODEL_TIMEOUT'), perModelTimeout);
+      const vis = watchHidden();
       try {
         const result = await this.generate({ key, model: m, parts, system, signal: modelCtrl.signal, run, task,
-          thinkingLevel: modelThinking });
+          thinkingLevel: modelThinking, skipSearch });
         Object.assign(run, { endMs: Date.now() - startedAt, result: 'ok' });
+        if (autoMode) modelCooldown.clearModel(key, m);
         if (rec) rec.winner = m;
         return { ...result, modelUsed: m };
       } catch (caught) {
         let err = caught;
         const modelTimedOut = !signal.aborted && modelCtrl.signal.reason === 'MODEL_TIMEOUT';
         if (modelTimedOut) err = Object.assign(new Error(`No answer within ${perModelTimeout / 1000}s`), { status: 'timeout' });
+        const bgDrop = !signal.aborted && vis.wasHidden() && (!err.status || err.status === 'timeout');
+        if (bgDrop) err.bgInterrupted = true;
         Object.assign(run, { endMs: Date.now() - startedAt, result: signal.aborted ? 'aborted' : modelTimedOut ? 'timeout' : 'error',
           error: String(err.message || err).slice(0, 400), status: err.status });
         if (err.details) run.details = JSON.stringify(err.details).slice(0, 700);
@@ -611,15 +693,24 @@ const gemini = {
           errors.push(err);
           continue;
         }
+        const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+        if (!signal.aborted && autoMode && !bgDrop && online) {
+          const cdMs = modelCooldown.trip(key, m, err);
+          if (cdMs) run.cooledMs = cdMs;
+        }
+        if (bgDrop && vis.isHiddenNow()) throw err;
         if (signal.aborted || !isRetryableError(err)) throw err;
         errors.push(err);
       } finally {
-        clearTimeout(timer); signal.removeEventListener('abort', forwardAbort);
+        clearTimeout(timer); signal.removeEventListener('abort', forwardAbort); vis.stop();
       }
     }
     // Every model failed. If they were all busy (no answer, 503, 429), say so plainly.
     const allBusy = errors.every(e => e.status === 'timeout' || e.status === 429 || e.status >= 500);
-    if (allBusy && errors.some(e => e.status === 'timeout')) throw Object.assign(new Error(t('allModelsBusy', { n: tried.size })), { status: 'busy' });
+    const allBg = errors.length > 0 && errors.every(e => e.bgInterrupted);
+    if (allBusy && errors.some(e => e.status === 'timeout')) {
+      throw Object.assign(new Error(t('allModelsBusy', { n: tried.size })), { status: 'busy', ...(allBg ? { bgInterrupted: true } : {}) });
+    }
     throw errors[0];
   }
 };
@@ -743,11 +834,12 @@ function resolveWeightPlan({ mainModel, routeKind = null, freeModel = null }) {
 
 /** Runs one Stage 2 weight re-estimation call on a single model with its own timeout. */
 async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, unlabeledCount, unlabeledIdx, totalItems,
-  signal, rec, timeoutMs, thinkingLevel, started }) {
+  signal, rec, timeoutMs, thinkingLevel, started, autoMode = false }) {
   const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
   if (signal.aborted) forward();
   else signal.addEventListener('abort', forward, { once: true });
   const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), timeoutMs);
+  const vis = watchHidden();
   const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
   rec?.runs.push(run);
   const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, useUltraHigh: false });
@@ -755,19 +847,27 @@ async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, un
     const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...stage2Images], system: wp.system,
       signal: ctrl.signal, run, task: WEIGHT_TASK, thinkingLevel });
     Object.assign(run, { result: 'ok', endMs: Date.now() - started });
+    if (autoMode) modelCooldown.clearModel(key, m);
     const aligned = alignEstimates(r.parsed, unlabeledCount);
     const opinion = aligned.weights.some(Number.isFinite) ? remapAlignedEstimates(aligned, unlabeledIdx, totalItems) : null;
     return { ok: true, opinion };
   } catch (e) {
     const timedOut = !signal.aborted && ctrl.signal.reason === 'MODEL_TIMEOUT';
     const err = timedOut ? Object.assign(new Error(`No answer within ${timeoutMs / 1000}s`), { status: 'timeout' }) : e;
+    const bgDrop = !signal.aborted && vis.wasHidden() && (!err.status || err.status === 'timeout');
+    if (bgDrop) err.bgInterrupted = true;
     Object.assign(run, {
       result: signal.aborted ? 'aborted' : timedOut ? 'timeout' : 'error',
       error: String(err.message || err).slice(0, 200), endMs: Date.now() - started
     });
+    const online = typeof navigator === 'undefined' || navigator.onLine !== false;
+    if (!signal.aborted && autoMode && !bgDrop && online) {
+      const cdMs = modelCooldown.trip(key, m, err);
+      if (cdMs) run.cooledMs = cdMs;
+    }
     if (signal.aborted) throw e;
-    return { ok: false, err };
-  } finally { clearTimeout(timer); signal.removeEventListener('abort', forward); }
+    return { ok: false, err, hiddenNow: vis.isHiddenNow() };
+  } finally { clearTimeout(timer); signal.removeEventListener('abort', forward); vis.stop(); }
 }
 
 /** Executes Stage 2 weight cross-check(s): sequential fallback cascade for paid/free auto, parallel for Claude/pinned 3.x. */
@@ -775,11 +875,13 @@ async function runStage2Weights(plan, ctx) {
   if (!plan.models.length) return [];
   const started = Date.now();
   if (plan.mode === 'cascade') {
-    const queue = [...new Set([...plan.models, ...plan.backups])];
+    const rawQueue = [...new Set([...plan.models, ...plan.backups])];
+    const { ordered: queue } = ctx.autoMode
+      ? orderQueueWithCooldown(rawQueue, modelCooldown.get(ctx.key)) : { ordered: rawQueue };
     for (const m of queue) {
       const res = await runOneWeightModel({ ...ctx, m, timeoutMs: plan.timeoutMs, thinkingLevel: plan.thinkingLevel, started });
       if (res.ok) return res.opinion ? [res.opinion] : [];
-      if (!isRetryableError(res.err)) return [];
+      if ((res.err?.bgInterrupted && res.hiddenNow) || !isRetryableError(res.err)) return [];
     }
     return [];
   }
@@ -822,7 +924,7 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
     });
     opinions = await runStage2Weights(plan, {
       key, wp, job, slots, hasNutritionLabel, unlabeledCount: unlabeledItems.length,
-      unlabeledIdx, totalItems: main.rawItems.length, signal, rec
+      unlabeledIdx, totalItems: main.rawItems.length, signal, rec, autoMode
     });
   }
   const weightSets = opinions.map(o => o.weights), methodSets = opinions.map(o => o.methods);
