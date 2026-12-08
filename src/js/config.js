@@ -55,8 +55,13 @@ const CONFIG = {
     defaultModel: 'gemini-3.8-flash',
     /** Automatic tier-based routing when STORAGE_KEYS.model is empty or 'auto'. */
     autoRoutes: {
-      paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'high', timeoutMs: 120_000 },
-      paidNoLabel: { model: 'gemini-4-neon', thinkingLevel: 'medium', timeoutMs: 120_000 },
+      probeModel: 'gemini-4-neon',
+      paidWithLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 120_000 },
+      paidNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 120_000 },
+      freeWithLabel: { model: 'gemini-3.8-flash', thinkingLevel: 'low', timeoutMs: 45_000 },
+      freeNoLabel: { model: 'gemini-4-hydrogen', thinkingLevel: 'medium', timeoutMs: 120_000 },
+      suggest: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 30_000 },
+      voice: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 15_000 },
       freeFlashPattern: /^gemini-(\d+(?:\.\d+)?)-flash$/
     },
     /** Shown in the model picker even before the key has been verified. */
@@ -100,12 +105,14 @@ const CONFIG = {
     /** A running analysis past this many seconds gets a note that it is taking longer than usual. */
     slowSeconds: 90
   },
-  /** Precise mode: main analysis, then weight re-estimates (dual Flash-Lite for free Flash; Hydrogen low 2:1 for paid Gemini 4). */
+  /** Precise mode: main analysis, then weight re-estimate (Hydrogen low 2:1 for paid;
+   *  cascading 3.8->3.6->Lite 2:1 for free auto; dual Flash-Lite for pinned 3.x). */
   precise: {
     weightModels: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
     weightTimeoutMs: 30_000,
     paidWeightModels: ['gemini-4-hydrogen'],
     paidWeightTimeoutMs: 45_000,
+    freeWeightTimeoutMs: 45_000,
     promptVersion: 15,
     /** A re-estimate outside main ÷ 3 … main × 3 is treated as a misread and ignored. */
     maxWeightRatio: 3,

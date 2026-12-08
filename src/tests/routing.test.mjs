@@ -49,18 +49,28 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     const CONFIG = app.get('CONFIG');
     const STORAGE_KEYS = app.get('STORAGE_KEYS');
     assert.equal(STORAGE_KEYS.keyTier, 'nutrilens_key_tier_v1');
+    assert.equal(CONFIG.gemini.autoRoutes.probeModel, 'gemini-4-neon');
     assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.model, 'gemini-4-hydrogen');
-    assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.thinkingLevel, 'high');
+    assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.thinkingLevel, 'low');
     assert.equal(CONFIG.gemini.autoRoutes.paidWithLabel.timeoutMs, 120_000);
-    assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.model, 'gemini-4-neon');
+    assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.model, 'gemini-4-hydrogen');
     assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.thinkingLevel, 'medium');
     assert.equal(CONFIG.gemini.autoRoutes.paidNoLabel.timeoutMs, 120_000);
+    assert.equal(CONFIG.gemini.autoRoutes.freeWithLabel.model, 'gemini-3.8-flash');
+    assert.equal(CONFIG.gemini.autoRoutes.freeWithLabel.thinkingLevel, 'low');
+    assert.equal(CONFIG.gemini.autoRoutes.freeNoLabel.model, 'gemini-4-hydrogen');
+    assert.equal(CONFIG.gemini.autoRoutes.freeNoLabel.thinkingLevel, 'medium');
+    assert.equal(CONFIG.gemini.autoRoutes.suggest.model, 'gemini-3.5-flash-lite');
+    assert.equal(CONFIG.gemini.autoRoutes.suggest.thinkingLevel, 'low');
+    assert.equal(CONFIG.gemini.autoRoutes.voice.model, 'gemini-3.5-flash-lite');
     assert.equal(CONFIG.gemini.autoRoutes.freeFlashPattern.source, '^gemini-(\\d+(?:\\.\\d+)?)-flash$');
     assert.ok(CONFIG.gemini.modelOptions.includes('gemini-4-neon'));
     assert.ok(CONFIG.gemini.modelOptions.includes('gemini-4-hydrogen'));
+    assert.equal(app.get('isPaidOnlyModel')('gemini-4-neon'), true);
+    assert.equal(app.get('isPaidOnlyModel')('gemini-4-hydrogen'), false);
   });
 
-  test('Scenario 1: auto + paid + hasLabel=true -> gemini-4-hydrogen + thinkingLevel high + timeout 120_000', async () => {
+  test('Scenario 1: auto + paid + hasLabel=true -> gemini-4-hydrogen + thinkingLevel low + timeout 120_000', async () => {
     const key = 'PAID-KEY-LABEL';
     const app = loadApp({
       storage: {
@@ -72,11 +82,12 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     });
     const route = plain(app.get('resolveAnalysisRoute')({ setting: 'auto', tier: 'paid', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: true }));
     assert.equal(route.model, 'gemini-4-hydrogen');
-    assert.equal(route.thinkingLevel, 'high');
+    assert.equal(route.thinkingLevel, 'low');
     assert.equal(route.timeoutMs, 120_000);
+    assert.equal(route.routeKind, 'paidWithLabel');
     assert.equal(route.auto, true);
-    assert.equal(app.get('jobTimeoutMs')('precise', 'high'), 210_000);
-    assert.equal(app.get('jobTimeoutMs')('standard', 'high'), 210_000);
+    assert.equal(app.get('jobTimeoutMs')('precise', 'low', 120_000), 210_000);
+    assert.equal(app.get('jobTimeoutMs')('standard', 'low', 120_000), 210_000);
 
     const calls = [];
     app.setFetch(async (url, init) => {
@@ -90,14 +101,14 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
       apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
     });
     assert.equal(res.modelUsed, 'gemini-4-hydrogen');
-    assert.equal(res.meta.thinkingLevel, 'high');
+    assert.equal(res.meta.thinkingLevel, 'low');
     assert.equal(calls.length, 1); // all items fromLabel:true skips stage 2
     assert.equal(calls[0].model, 'gemini-4-hydrogen');
-    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'high' });
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
     assert.match(calls[0].body.contents[0].parts[0].text, /<nutrition_label_hint>/);
   });
 
-  test('Scenario 2: auto + paid + hasLabel=false -> gemini-4-neon + thinkingLevel medium + timeout 120_000', async () => {
+  test('Scenario 2: auto + paid + hasLabel=false -> gemini-4-hydrogen + thinkingLevel medium + timeout 120_000', async () => {
     const key = 'PAID-KEY-NOLABEL';
     const app = loadApp({
       storage: {
@@ -108,9 +119,10 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     });
     assert.equal(app.get('isAutoModel')(), true);
     const route = plain(app.get('resolveAnalysisRoute')({ setting: 'auto', tier: 'paid', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: false }));
-    assert.equal(route.model, 'gemini-4-neon');
+    assert.equal(route.model, 'gemini-4-hydrogen');
     assert.equal(route.thinkingLevel, 'medium');
     assert.equal(route.timeoutMs, 120_000);
+    assert.equal(route.routeKind, 'paidNoLabel');
     assert.equal(route.auto, true);
     assert.equal(app.get('jobTimeoutMs')('precise', 'medium'), 210_000);
     assert.equal(app.get('jobTimeoutMs')('standard', 'medium'), 210_000);
@@ -126,17 +138,19 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     const res = await app.get('analyzeJob')(job, {
       apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'standard'
     });
-    assert.equal(res.modelUsed, 'gemini-4-neon');
+    assert.equal(res.modelUsed, 'gemini-4-hydrogen');
     assert.equal(res.meta.thinkingLevel, 'medium');
-    assert.equal(calls[0].model, 'gemini-4-neon');
+    assert.equal(calls[0].model, 'gemini-4-hydrogen');
     assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'medium' });
     assert.doesNotMatch(calls[0].body.contents[0].parts[0].text, /<nutrition_label_hint>/);
   });
 
-  test('Scenario 3: auto + free (with or without label) + pickLatestFreeFlash dynamic selection', () => {
+  test('Scenario 3: auto + free routes by label (with label -> latest free Flash low; no label -> gemini-4-hydrogen med -> free Flash backups)', () => {
     const app = loadApp();
     const pick = app.get('pickLatestFreeFlash');
     const resolve = app.get('resolveAnalysisRoute');
+    const refineTarget = app.get('resolveRefineTarget');
+    const suggestRoute = app.get('resolveSuggestRoute');
 
     const catalogDec2026 = [
       { id: 'gemini-2.0-flash' },
@@ -165,14 +179,29 @@ describe('1–3. Auto routing matrix & pickLatestFreeFlash', () => {
     assert.equal(pick(['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-4-flash-preview']), 'gemini-3.8-flash');
     assert.equal(pick([]), 'gemini-3.8-flash');
 
-    const rWithLabel = plain(resolve({ setting: 'auto', tier: 'free', freeFlash: 'gemini-4.0-flash', hasNutritionLabel: true }));
-    const rNoLabel = plain(resolve({ setting: 'auto', tier: 'free', freeFlash: 'gemini-4.0-flash', hasNutritionLabel: false }));
+    const rWithLabel = plain(resolve({ setting: 'auto', tier: 'free', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: true }));
+    const rNoLabel = plain(resolve({ setting: 'auto', tier: 'free', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: false }));
     const rUnknown = plain(resolve({ setting: 'auto', tier: 'unknown', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: true }));
-    assert.equal(rWithLabel.model, 'gemini-4.0-flash');
-    assert.equal(rWithLabel.thinkingLevel, null);
-    assert.equal(rNoLabel.model, 'gemini-4.0-flash');
-    assert.equal(rNoLabel.thinkingLevel, null);
+    assert.equal(rWithLabel.model, 'gemini-3.8-flash');
+    assert.equal(rWithLabel.thinkingLevel, 'low');
+    assert.equal(rWithLabel.routeKind, 'freeWithLabel');
+    assert.equal(rNoLabel.model, 'gemini-4-hydrogen');
+    assert.equal(rNoLabel.thinkingLevel, 'medium');
+    assert.equal(rNoLabel.routeKind, 'freeNoLabel');
+    assert.equal(rNoLabel.backups[0], 'gemini-3.8-flash');
     assert.equal(rUnknown.model, 'gemini-3.8-flash');
+
+    // Refine: paid -> 4-hydrogen low, free -> 3.8-flash low (conserves free Hydrogen quota)
+    const rPaidNoLbl = plain(resolve({ setting: 'auto', tier: 'paid', freeFlash: 'gemini-3.8-flash', hasNutritionLabel: false }));
+    assert.equal(plain(refineTarget(rPaidNoLbl)).model, 'gemini-4-hydrogen');
+    assert.equal(plain(refineTarget(rPaidNoLbl)).thinkingLevel, 'low');
+    assert.equal(plain(refineTarget(rNoLabel)).model, 'gemini-3.8-flash');
+    assert.equal(plain(refineTarget(rNoLabel)).thinkingLevel, 'low');
+
+    // Suggest: unified gemini-3.5-flash-lite low for both paid & free Auto mode
+    assert.equal(plain(suggestRoute(rPaidNoLbl)).model, 'gemini-3.5-flash-lite');
+    assert.equal(plain(suggestRoute(rNoLabel)).model, 'gemini-3.5-flash-lite');
+    assert.equal(plain(suggestRoute(rNoLabel)).thinkingLevel, 'low');
   });
 });
 
@@ -543,8 +572,8 @@ describe('6. thinkingAttemptsFor(model, overrideLevel)', () => {
   });
 });
 
-describe('7. Runtime automatic downgrade on paid-only quota error', () => {
-  test('Scenario 7: auto-mode gemini-4-neon receiving 429 limit:0 downgrades cache to free and retries seamlessly with latest free Flash in the same job', async () => {
+describe('7. Runtime automatic downgrade on paid-only quota error & free-tier Hydrogen fallback', () => {
+  test('Scenario 7: auto-mode paid-only gemini-4-neon receiving 429 limit:0 downgrades cache to free and retries seamlessly with latest free Flash', async () => {
     const key = 'KEY-DOWNGRADE-NEON';
     const app = loadApp({
       storage: {
@@ -560,36 +589,31 @@ describe('7. Runtime automatic downgrade on paid-only quota error', () => {
       if (m === 'gemini-4-neon') {
         return response(429, { error: { message: 'Quota exceeded for metric: generate_content_free_tier_requests, limit: 0' } });
       }
-      if (m === 'gemini-4.0-flash') {
-        return response(200, okBody(samplePreciseReply));
-      }
-      return response(200, okBody(sampleWeightReply));
+      return response(200, okBody(samplePreciseReply));
     });
 
     const job = { id: 'j-dg1', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
     const res = await app.get('analyzeJob')(job, {
-      apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
+      apiKey: key, model: 'gemini-4-neon', thinkingLevel: 'medium', autoMode: true, freeModel: 'gemini-4.0-flash',
+      backups: ['gemini-4.0-flash', 'gemini-3.6-flash'], signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
     });
     assert.equal(res.modelUsed, 'gemini-4.0-flash');
     assert.deepEqual(calledModels.map(c => c.model), ['gemini-4-neon', 'gemini-4.0-flash']);
-    // Downgraded free Flash uses default low/null thinking, not 'medium'
     assert.notEqual(calledModels[1].thinking?.thinkingLevel, 'medium');
-    // webSearch must NOT be falsely turned off by a paid-only model 429
     assert.equal(app.get('webSearch').available(), true);
-    // Cache is immediately downgraded to 'free'
     const cached = JSON.parse(app.localStorage.getItem('nutrilens_key_tier_v1'));
     assert.equal(cached.hash, sha12(key));
     assert.equal(cached.tier, 'free');
     assert.equal(cached.freeFlash, 'gemini-4.0-flash');
   });
 
-  test('Scenario 7b: auto-mode gemini-4-hydrogen receiving 429 free_tier skips gemini-4-neon and completes on latest free Flash', async () => {
-    const key = 'KEY-DOWNGRADE-H4';
+  test('Scenario 7b: auto-mode gemini-4-hydrogen hitting 429 falls back cleanly to latest free Flash without skipping to neon', async () => {
+    const key = 'KEY-FALLBACK-H4';
     const app = loadApp({
       storage: {
         nutrilens_apikey_v1: key,
         nutrilens_apimodel_v1: 'auto',
-        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
         nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
       }
     });
@@ -597,19 +621,18 @@ describe('7. Runtime automatic downgrade on paid-only quota error', () => {
     app.setFetch(async url => {
       const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
       calledModels.push(m);
-      if (m === 'gemini-4-hydrogen') return response(429, { error: { message: 'free_tier not allowed for this model' } });
+      if (m === 'gemini-4-hydrogen') return response(429, { error: { message: 'Quota exceeded for today' } });
       return response(200, okBody(samplePreciseReply));
     });
-    const job = { id: 'j-dg2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: true };
+    const job = { id: 'j-dg2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
     const res = await app.get('analyzeJob')(job, {
       apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
     });
     assert.equal(res.modelUsed, 'gemini-3.8-flash');
     assert.deepEqual(calledModels, ['gemini-4-hydrogen', 'gemini-3.8-flash']);
-    assert.equal(JSON.parse(app.localStorage.getItem('nutrilens_key_tier_v1')).tier, 'free');
   });
 
-  test('Scenario 7c: auto-mode gemini-4-neon receiving 403 billing error also downgrades to free Flash seamlessly', async () => {
+  test('Scenario 7c: auto-mode paid-only gemini-4-neon receiving 403 billing error downgrades cache to free Flash seamlessly', async () => {
     const key = 'KEY-DOWNGRADE-403';
     const app = loadApp({
       storage: {
@@ -628,7 +651,8 @@ describe('7. Runtime automatic downgrade on paid-only quota error', () => {
     });
     const job = { id: 'j-dg403', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
     const res = await app.get('analyzeJob')(job, {
-      apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'standard'
+      apiKey: key, model: 'gemini-4-neon', thinkingLevel: 'medium', autoMode: true, freeModel: 'gemini-3.8-flash',
+      backups: ['gemini-3.8-flash'], signal: new AbortController().signal, rec: { runs: [] }, mode: 'standard'
     });
     assert.equal(res.modelUsed, 'gemini-3.8-flash');
     assert.deepEqual(calledModels, ['gemini-4-neon', 'gemini-3.8-flash']);
@@ -748,8 +772,8 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
     assert.equal(precise.weightTimeoutMs, 30_000);
   });
 
-  test('Paid gemini-4-neon Stage 2 calls gemini-4-hydrogen once with thinkingLevel low and applies 2:1 weighting', async () => {
-    const key = 'PAID-STAGE2-NEON';
+  test('Paid no-label Stage 1 gemini-4-hydrogen (medium) + Stage 2 gemini-4-hydrogen (low) with 2:1 weighting', async () => {
+    const key = 'PAID-STAGE2-H4';
     const app = loadApp({
       storage: {
         nutrilens_apikey_v1: key,
@@ -763,9 +787,8 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
       const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
       const body = JSON.parse(init.body);
       calls.push({ model: m, thinking: body.generationConfig?.thinkingConfig });
-      if (m === 'gemini-4-neon') return response(200, okBody(sampleNonLabelMealReply));
-      if (m === 'gemini-4-hydrogen') return response(200, okBody(hydrogenWeightReply));
-      throw new Error(`Unexpected model called: ${m}`);
+      if (calls.length === 1) return response(200, okBody(sampleNonLabelMealReply));
+      return response(200, okBody(hydrogenWeightReply));
     });
 
     const rec = { runs: [] };
@@ -774,8 +797,8 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
       apiKey: key, signal: new AbortController().signal, rec, mode: 'precise'
     }));
 
-    assert.equal(res.modelUsed, 'gemini-4-neon');
-    assert.deepEqual(calls.map(c => c.model), ['gemini-4-neon', 'gemini-4-hydrogen']);
+    assert.equal(res.modelUsed, 'gemini-4-hydrogen');
+    assert.deepEqual(calls.map(c => c.model), ['gemini-4-hydrogen', 'gemini-4-hydrogen']);
     assert.deepEqual(calls[0].thinking, { thinkingLevel: 'medium' });
     assert.deepEqual(calls[1].thinking, { thinkingLevel: 'low' });
     assert.equal(res.items[0].weight, 140);
@@ -786,46 +809,8 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
     assert.equal(rec.precise.weightSets, 1);
   });
 
-  test('Paid gemini-4-neon hitting 429 limit:0 auto-downgrades Stage 1 to gemini-3.8-flash and Stage 2 to free Flash-Lite (1:1)', async () => {
-    const key = 'DOWNGRADE-STAGE2';
-    const app = loadApp({
-      storage: {
-        nutrilens_apikey_v1: key,
-        nutrilens_apimodel_v1: 'auto',
-        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
-        nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
-      }
-    });
-    const calls = [];
-    app.setFetch(async (url, init) => {
-      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
-      const body = JSON.parse(init.body);
-      calls.push({ model: m, thinking: body.generationConfig?.thinkingConfig });
-      if (m === 'gemini-4-neon') return response(429, { error: { message: 'Quota exceeded, free_tier limit: 0' } });
-      if (m === 'gemini-3.8-flash') return response(200, okBody(sampleNonLabelMealReply));
-      if (m === 'gemini-3.5-flash-lite') return response(200, okBody(flashLiteWeightReply(105)));
-      if (m === 'gemini-3.1-flash-lite') return response(200, okBody(flashLiteWeightReply(105)));
-      throw new Error(`Unexpected model called: ${m}`);
-    });
-
-    const rec = { runs: [] };
-    const job = { id: 'j-dg-s2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
-    const res = plain(await app.get('analyzeJob')(job, {
-      apiKey: key, signal: new AbortController().signal, rec, mode: 'precise'
-    }));
-
-    assert.equal(res.modelUsed, 'gemini-3.8-flash');
-    assert.deepEqual(calls.map(c => c.model), ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
-    assert.equal(res.items[0].weight, 105); // median(135, 105, 105)
-    assert.deepEqual(res.items[0].src.estimates, [135, 105, 105]);
-    assert.equal(res.items[0].src.method, 'plain'); // 2 flash-lite plain votes outvote 1 flash stirfry
-    assert.equal(rec.precise.weightStrategy, 'flash-lite');
-    assert.equal(rec.precise.mainWeight, 1);
-    assert.equal(rec.precise.weightSets, 2);
-  });
-
-  test('Free gemini-3.8-flash continues to use dual Flash-Lite Stage 2 with mainWeight 1', async () => {
-    const key = 'FREE-STAGE2';
+  test('Free no-label uses gemini-4-hydrogen (medium) + gemini-3.8-flash (low) with 2:1 weighting, and cascades to 3.8 + 3.6 when Hydrogen quota is exhausted', async () => {
+    const key = 'FREE-STAGE2-CASCADE';
     const app = loadApp({
       storage: {
         nutrilens_apikey_v1: key,
@@ -834,24 +819,94 @@ describe('9. Plan A: Paid Gemini 4 Stage 2 cross-check (Hydrogen low + 2:1 mainW
         nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
       }
     });
+
+    // 1. Normal free no-label: Stage 1 gemini-4-hydrogen (medium) -> Stage 2 gemini-3.8-flash (low)
+    const calls1 = [];
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls1.push({ model: m, thinking: JSON.parse(init.body).generationConfig?.thinkingConfig });
+      if (m === 'gemini-4-hydrogen') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-3.8-flash') return response(200, okBody(hydrogenWeightReply));
+      throw new Error(`Unexpected model: ${m}`);
+    });
+    const rec1 = { runs: [] };
+    const job1 = { id: 'j-free-h4', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    const res1 = plain(await app.get('analyzeJob')(job1, {
+      apiKey: key, signal: new AbortController().signal, rec: rec1, mode: 'precise'
+    }));
+    assert.equal(res1.modelUsed, 'gemini-4-hydrogen');
+    assert.deepEqual(calls1.map(c => c.model), ['gemini-4-hydrogen', 'gemini-3.8-flash']);
+    assert.deepEqual(calls1[0].thinking, { thinkingLevel: 'medium' });
+    assert.deepEqual(calls1[1].thinking, { thinkingLevel: 'low' });
+    assert.equal(res1.items[0].weight, 140);
+    assert.equal(rec1.precise.weightStrategy, 'free-cascade');
+    assert.equal(rec1.precise.mainWeight, 2);
+
+    // 2. Hydrogen exhausted (429): Stage 1 falls back to gemini-3.8-flash -> Stage 2 automatically cascades to gemini-3.6-flash (low)
+    const calls2 = [];
+    app.setFetch(async (url, init) => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls2.push({ model: m, thinking: JSON.parse(init.body).generationConfig?.thinkingConfig });
+      if (m === 'gemini-4-hydrogen') return response(429, { error: { message: 'Quota exceeded for today' } });
+      if (m === 'gemini-3.8-flash') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-3.6-flash') return response(200, okBody(hydrogenWeightReply));
+      throw new Error(`Unexpected model: ${m}`);
+    });
+    const rec2 = { runs: [] };
+    const res2 = plain(await app.get('analyzeJob')(job1, {
+      apiKey: key, signal: new AbortController().signal, rec: rec2, mode: 'precise'
+    }));
+    assert.equal(res2.modelUsed, 'gemini-3.8-flash');
+    assert.deepEqual(calls2.map(c => c.model), ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+    assert.deepEqual(calls2[2].thinking, { thinkingLevel: 'low' });
+    assert.equal(res2.items[0].weight, 140);
+    assert.equal(rec2.precise.weightStrategy, 'free-cascade');
+
+    // 3. Stage 2 gemini-3.8-flash exhausted (429) -> Stage 2 cascades to gemini-3.6-flash (low)
+    const calls3 = [];
+    app.setFetch(async url => {
+      const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
+      calls3.push(m);
+      if (m === 'gemini-4-hydrogen') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-3.8-flash') return response(429, { error: { message: 'Quota exceeded' } });
+      if (m === 'gemini-3.6-flash') return response(200, okBody(hydrogenWeightReply));
+      throw new Error(`Unexpected model: ${m}`);
+    });
+    const res3 = plain(await app.get('analyzeJob')(job1, {
+      apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'precise'
+    }));
+    assert.deepEqual(calls3, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash']);
+    assert.equal(res3.items[0].weight, 140);
+  });
+
+  test('Pinned non-Gemini-4 model (e.g. gemini-3.6-flash) preserves dual Flash-Lite Stage 2 with mainWeight 1', async () => {
+    const key = 'PINNED-36-STAGE2';
+    const app = loadApp({
+      storage: {
+        nutrilens_apikey_v1: key,
+        nutrilens_apimodel_v1: 'gemini-3.6-flash',
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_search_off_until_v1: String(Date.now() + 3600_000)
+      }
+    });
     const calls = [];
     app.setFetch(async url => {
       const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
       calls.push(m);
-      if (m === 'gemini-3.8-flash') return response(200, okBody(sampleNonLabelMealReply));
+      if (m === 'gemini-3.6-flash') return response(200, okBody(sampleNonLabelMealReply));
       if (m === 'gemini-3.5-flash-lite') return response(200, okBody(flashLiteWeightReply(110)));
       if (m === 'gemini-3.1-flash-lite') return response(200, okBody(flashLiteWeightReply(120)));
       throw new Error(`Unexpected model called: ${m}`);
     });
 
     const rec = { runs: [] };
-    const job = { id: 'j-free-s2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
+    const job = { id: 'j-pin-s2', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: false };
     const res = plain(await app.get('analyzeJob')(job, {
       apiKey: key, signal: new AbortController().signal, rec, mode: 'precise'
     }));
 
-    assert.equal(res.modelUsed, 'gemini-3.8-flash');
-    assert.deepEqual(calls, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+    assert.equal(res.modelUsed, 'gemini-3.6-flash');
+    assert.deepEqual(calls, ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
     assert.equal(res.items[0].weight, 120); // median(135, 110, 120)
     assert.equal(rec.precise.weightStrategy, 'flash-lite');
     assert.equal(rec.precise.mainWeight, 1);
@@ -1199,7 +1254,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     assert.deepEqual(plain(app.get('globalThis.__savedMap').get(lblJob.id)), ['data:image/jpeg;base64,W1280H960']);
   });
 
-  test('runSuggest resolves route via resolveJobRoute (paid Neon medium) and sets outer timeout >= routeTimeout * 2 + 15_000', async () => {
+  test('runSuggest routes Auto mode (paid & free) to gemini-3.5-flash-lite (low) while honoring pinned models', async () => {
     const key = 'PAID-SUGGEST';
     const timeouts = [];
     const trackingTimeout = (fn, ms, ...args) => { timeouts.push(ms); return setTimeout(fn, ms, ...args); };
@@ -1244,10 +1299,30 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     });
     await app.get('runSuggest')();
 
-    assert.equal(calls[0].model, 'gemini-4-neon');
-    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'medium' });
+    assert.ok(calls.length >= 1);
+    assert.equal(calls[0].model, 'gemini-3.5-flash-lite');
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+    assert.ok(timeouts.includes(125_000), `expected outer timeout >= 125000ms for suggest auto, got ${JSON.stringify(timeouts)}`);
+
+    // Free Auto also routes to gemini-3.5-flash-lite (low)
+    calls.length = 0; timeouts.length = 0;
+    app.localStorage.setItem('nutrilens_key_tier_v1',
+      JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }));
+    app.localStorage.removeItem('nutrilens_suggest_cache_v1');
+    await app.get('runSuggest')();
+    assert.ok(calls.length >= 1);
+    assert.equal(calls[0].model, 'gemini-3.5-flash-lite');
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
+
+    // Pinned model still honored with full 2-call Gemini 4 outer timeout
+    calls.length = 0; timeouts.length = 0;
+    app.localStorage.setItem('nutrilens_apimodel_v1', 'gemini-4-hydrogen');
+    app.localStorage.removeItem('nutrilens_suggest_cache_v1');
+    await app.get('runSuggest')();
+    assert.ok(calls.length >= 1);
+    assert.equal(calls[0].model, 'gemini-4-hydrogen');
     assert.equal('temperature' in calls[0].body.generationConfig, false);
-    assert.ok(timeouts.includes(255_000), `expected outer timeout 255000ms for Gemini 4 suggest, got ${JSON.stringify(timeouts)}`);
+    assert.ok(timeouts.includes(255_000), `expected 255000ms outer timeout for pinned Gemini 4, got ${JSON.stringify(timeouts)}`);
   });
 
   test('runValidation preserves true slots [0, 2], honors #valHasLabel, and routes via resolveJobRoute with fixed model', async () => {
@@ -1288,7 +1363,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
 
     assert.equal(calls.length, 1);
     assert.equal(calls[0].model, 'gemini-4-hydrogen');
-    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'high' });
+    assert.deepEqual(calls[0].body.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
     const parts = calls[0].body.contents[0].parts;
     assert.match(parts[0].text, /1st top view, 2nd scale reference or nutrition label/);
     assert.match(parts[0].text, /<nutrition_label_hint>/);
@@ -1302,7 +1377,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     assert.equal(saved[0].model, 'gemini-4-hydrogen');
   });
 
-  test('Paid gemini-4-neon search-grounding 403 and search-429 strip tools, retry on gemini-4-neon, and preserve paid tier cache', async () => {
+  test('Paid gemini-4-hydrogen search-grounding 403 and search-429 strip tools, retry on gemini-4-hydrogen, and preserve paid tier cache', async () => {
     for (const [status, msg] of [
       [403, 'Search grounding is forbidden for this project'],
       [429, 'Search grounding quota exceeded, limit: 0']
@@ -1327,10 +1402,10 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
       const res = plain(await app.get('analyzeJob')(job, {
         apiKey: key, signal: new AbortController().signal, rec: { runs: [] }, mode: 'standard'
       }));
-      assert.equal(res.modelUsed, 'gemini-4-neon', `HTTP ${status} search error must succeed on gemini-4-neon`);
+      assert.equal(res.modelUsed, 'gemini-4-hydrogen', `HTTP ${status} search error must succeed on gemini-4-hydrogen`);
       assert.deepEqual(calls, [
-        { model: 'gemini-4-neon', tools: true },
-        { model: 'gemini-4-neon', tools: false }
+        { model: 'gemini-4-hydrogen', tools: true },
+        { model: 'gemini-4-hydrogen', tools: false }
       ]);
       assert.equal(app.get('webSearch').available(key), false, `HTTP ${status} search error must turn off webSearch`);
       assert.equal(app.get('keyTierCache').get(key)?.tier, 'paid', `HTTP ${status} search error must NOT downgrade paid tier cache`);
@@ -1425,7 +1500,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     assert.equal(obApp.get('webSearch').available(), true);
   });
 
-  test('runSuggest round 2 reuses round 1 downgraded model instead of blindly retrying paid gemini-4-neon', async () => {
+  test('runSuggest round 2 reuses round 1 fallback winner instead of retrying failed primary model', async () => {
     const key = 'DOWNGRADE-SUGGEST';
     const mkEl = () => ({ value: '', textContent: '', innerHTML: '', disabled: false,
       classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
@@ -1440,7 +1515,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
       storage: {
         nutrilens_apikey_v1: key,
         nutrilens_apimodel_v1: 'auto',
-        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() }),
         nutrilens_search_off_until_v1: JSON.stringify({ hash: sha12(key), until: Date.now() + 3600_000 })
       },
       globals: { document: doc }
@@ -1461,17 +1536,17 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     app.setFetch(async url => {
       const m = decodeURIComponent(url.match(/models\/([^:]+)/)[1]);
       calledModels.push(m);
-      if (m === 'gemini-4-neon') return response(429, { error: { message: 'Quota exceeded, free_tier limit: 0' } });
+      if (m === 'gemini-3.5-flash-lite') return response(503, { error: { message: 'Overloaded' } });
       return response(200, okBody(underTargetReply));
     });
 
     await app.get('runSuggest')();
-    assert.deepEqual(calledModels, ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.8-flash'],
-      'round 2 correction must start directly on round 1 winner gemini-3.8-flash without retrying downgraded gemini-4-neon');
+    assert.deepEqual(calledModels, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite'],
+      'round 2 correction must start directly on round 1 winner gemini-3.1-flash-lite without retrying failed primary');
   });
 
   test('runValidation blocks re-entrancy, enters running state before resolveJobRoute, preserves inputs on cancel, and updates #valModelNote with hasNutritionLabel', async () => {
-    const key = 'PAID-VAL-CANCEL';
+    const key = 'FREE-VAL-CANCEL';
     const mkCls = () => ({ add() {}, remove() {}, toggle() {}, contains: () => false });
     const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', checked: false, ...extra });
     const els = {
@@ -1487,18 +1562,18 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
       storage: {
         nutrilens_apikey_v1: key,
         nutrilens_apimodel_v1: 'auto',
-        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'paid', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
+        nutrilens_key_tier_v1: JSON.stringify({ hash: sha12(key), tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() })
       },
       globals: { document: doc }
     });
     app.run('toast = () => {};');
 
-    // #valModelNote switches between gemini-4-neon and gemini-4-hydrogen when #valHasLabel toggles
-    app.get('updateValidationCost')();
-    assert.match(els['#valModelNote'].textContent, /gemini-4-neon/);
-    els['#valHasLabel'].checked = true;
+    // Free Auto #valModelNote switches between gemini-4-hydrogen (no label) and gemini-3.8-flash (with label)
     app.get('updateValidationCost')();
     assert.match(els['#valModelNote'].textContent, /gemini-4-hydrogen/);
+    els['#valHasLabel'].checked = true;
+    app.get('updateValidationCost')();
+    assert.match(els['#valModelNote'].textContent, /gemini-3\.8-flash/);
 
     // Start runValidation with deferred resolveJobRoute; verify immediate ctrl/progress, re-entrancy guard, and form preservation on cancel
     const val = app.get('validation');

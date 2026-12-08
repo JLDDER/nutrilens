@@ -241,7 +241,8 @@ async function runSuggest({ more = false } = {}) {
     promptVersion: CONFIG.suggest.promptVersion, slots: reqSlots, runs: [], outcome: 'unknown', ua: navigator.userAgent };
   let arrived = false;
   try {
-    const route = await resolveJobRoute(key, {}, { signal: ctrl.signal });
+    const baseRoute = await resolveJobRoute(key, {}, { signal: ctrl.signal });
+    const route = resolveSuggestRoute(baseRoute);
     rec.model = route.model;
     rec.route = route.routeKind;
     const routeTimeout = route.timeoutMs || CONFIG.gemini.modelTimeoutMs;

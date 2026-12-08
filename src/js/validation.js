@@ -198,10 +198,8 @@ function validationDisplayModel() {
   const setting = db.modelSetting();
   if (setting === AUTO_MODEL) {
     const cached = keyTierCache.get();
-    if (cached?.tier === 'paid') {
-      return resolveAnalysisRoute({ setting, tier: cached.tier, freeFlash: cached.freeFlash,
-        hasNutritionLabel: validation.hasNutritionLabel }).model;
-    }
+    return resolveAnalysisRoute({ setting, tier: cached?.tier, freeFlash: cached?.freeFlash,
+      hasNutritionLabel: validation.hasNutritionLabel }).model;
   }
   return db.model();
 }
@@ -306,7 +304,8 @@ async function runValidation() {
         try {
           const res = await analyzeJob(job, {
             apiKey, model, signal: ctrl.signal, rec, mode, backups: [],
-            thinkingLevel: route.thinkingLevel, timeoutMs: perModelTimeout, autoMode: false
+            thinkingLevel: route.thinkingLevel, timeoutMs: perModelTimeout, autoMode: false,
+            freeModel: route.freeModel ?? null, routeKind: route.routeKind ?? null
           });   // model fixed so modes are compared on equal terms
           const tot = roundedTotals(res.items);
           tc.runs.push({ mode, ok: true, ...tot, ms: Date.now() - t0, model: res.modelUsed });

@@ -226,7 +226,7 @@ async function runJob(job) {
     const result = await analyzeJob(job, {
       apiKey, model, signal: ctrl.signal, rec, mode,
       backups: route?.backups, thinkingLevel: route?.thinkingLevel ?? null, timeoutMs: route?.timeoutMs ?? null,
-      autoMode: !!route?.auto, freeModel: route?.freeModel ?? null,
+      autoMode: !!route?.auto, freeModel: route?.freeModel ?? null, routeKind: route?.routeKind ?? null,
       onStage: n => { job.stage = n; renderJobs(); }
     });
     job.result = {

@@ -382,7 +382,7 @@ describe('Wave A — API, slots, mediaResolution, search resilience & Stage 2', 
       const m = decodeURIComponent(url.match(/models\/([^:?]+)/)?.[1] || '');
       modelsCalled.push(m);
       const text = JSON.parse(init.body).contents[0].parts[0].text;
-      // Round 1 primary gemini-4-neon returns 503 -> falls back to gemini-3.8-flash with a way-too-small option (triggers round 2)
+      // Round 1 primary gemini-3.5-flash-lite returns 503 -> falls back to gemini-3.1-flash-lite with a way-too-small option (triggers round 2)
       if (modelsCalled.length === 1) return mkRes(503, { error: { message: 'Overloaded' } });
       const slot = text.match(/^- (\w+):/m)?.[1] || 'dinner';
       const grams = text.includes('Your previous answer') ? 220 : 20;
@@ -409,11 +409,18 @@ describe('Wave A — API, slots, mediaResolution, search resilience & Stage 2', 
       };
     `);
     await app.get('runSuggest')();
-    assert.deepEqual(modelsCalled, ['gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.8-flash'],
-      'round 2 must reuse winning backup model gemini-3.8-flash instead of retrying failed gemini-4-neon');
-    const maxTimeoutMs = Math.max(...plain(app.get('__suggestTimeouts')));
-    assert.ok(maxTimeoutMs >= 255_000,
-      `2-call Gemini 4 suggest outerTimeoutMs must be >= 255_000, got ${maxTimeoutMs}`);
+    assert.deepEqual(modelsCalled, ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite'],
+      'round 2 must reuse winning backup model gemini-3.1-flash-lite instead of retrying failed gemini-3.5-flash-lite');
+    const maxAutoTimeoutMs = Math.max(...plain(app.get('__suggestTimeouts')));
+    assert.ok(maxAutoTimeoutMs >= 125_000,
+      `Auto suggest outerTimeoutMs must be >= 125_000, got ${maxAutoTimeoutMs}`);
+
+    // Pinned Gemini 4 keeps 2-call outer timeout (>= 255_000ms)
+    app.run('globalThis.__suggestTimeouts = []; localStorage.setItem("nutrilens_apimodel_v1", "gemini-4-hydrogen"); localStorage.removeItem("nutrilens_suggest_cache_v1");');
+    await app.get('runSuggest')();
+    const maxPinnedTimeoutMs = Math.max(...plain(app.get('__suggestTimeouts')));
+    assert.ok(maxPinnedTimeoutMs >= 255_000,
+      `2-call Gemini 4 suggest outerTimeoutMs must be >= 255_000, got ${maxPinnedTimeoutMs}`);
   });
 
   test('13. validation.js blocks concurrent re-entry when validation.ctrl is active', async () => {

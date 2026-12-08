@@ -24,11 +24,12 @@ function pickLatestFreeFlash(models = []) {
   return candidates[0]?.id || CONFIG.gemini.defaultModel;
 }
 
-/** True for paid-only Gemini 4 routing targets (gemini-4-hydrogen / gemini-4-neon). Pure. */
+/** True for strictly paid-only Gemini models (no free tier: 4-neon, 4-carbon, 4-argon, 3.1-pro). Pure. */
 const isPaidOnlyModel = model => {
   const id = String(model || '').trim();
-  const { paidWithLabel, paidNoLabel } = CONFIG.gemini.autoRoutes;
-  return id === paidWithLabel.model || id === paidNoLabel.model || /^gemini-4-(?:neon|hydrogen)\b/i.test(id);
+  return id === CONFIG.gemini.autoRoutes.probeModel
+    || /^gemini-4-(?:neon|carbon|argon)\b/i.test(id)
+    || /^gemini-3\.1-pro\b/i.test(id);
 };
 
 /** True when an API error signals a free-tier / non-billing key calling a paid-only model. Pure. */
@@ -68,19 +69,39 @@ function resolveAnalysisRoute({ setting, tier, freeFlash, hasNutritionLabel = fa
       freeModel, backups: CONFIG.gemini.backupModels };
   }
   const freeBackups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])];
+  const routes = CONFIG.gemini.autoRoutes;
   if (tier === 'paid') {
-    const { paidWithLabel, paidNoLabel } = CONFIG.gemini.autoRoutes;
-    if (hasNutritionLabel) {
-      return { model: paidWithLabel.model, thinkingLevel: paidWithLabel.thinkingLevel, timeoutMs: paidWithLabel.timeoutMs,
-        auto: true, routeKind: 'paidWithLabel', freeModel,
-        backups: [paidNoLabel.model, ...freeBackups].filter(m => m !== paidWithLabel.model) };
-    }
-    return { model: paidNoLabel.model, thinkingLevel: paidNoLabel.thinkingLevel, timeoutMs: paidNoLabel.timeoutMs,
-      auto: true, routeKind: 'paidNoLabel', freeModel,
-      backups: freeBackups.filter(m => m !== paidNoLabel.model) };
+    const pick = hasNutritionLabel ? routes.paidWithLabel : routes.paidNoLabel;
+    return {
+      model: pick.model, thinkingLevel: pick.thinkingLevel, timeoutMs: pick.timeoutMs, auto: true,
+      routeKind: hasNutritionLabel ? 'paidWithLabel' : 'paidNoLabel', freeModel,
+      backups: freeBackups.filter(m => m !== pick.model)
+    };
   }
-  return { model: freeModel, thinkingLevel: null, timeoutMs: CONFIG.gemini.modelTimeoutMs, auto: true, routeKind: 'free',
-    freeModel, backups: freeBackups.filter(m => m !== freeModel) };
+  if (hasNutritionLabel) {
+    return {
+      model: freeModel, thinkingLevel: routes.freeWithLabel.thinkingLevel, timeoutMs: routes.freeWithLabel.timeoutMs,
+      auto: true, routeKind: 'freeWithLabel', freeModel, backups: freeBackups.filter(m => m !== freeModel)
+    };
+  }
+  const pick = routes.freeNoLabel;
+  return {
+    model: pick.model, thinkingLevel: pick.thinkingLevel, timeoutMs: pick.timeoutMs, auto: true,
+    routeKind: 'freeNoLabel', freeModel, backups: freeBackups.filter(m => m !== pick.model)
+  };
+}
+
+/** Routes meal suggestions to gemini-3.5-flash-lite (low) in Auto mode for both free & paid keys; preserves pinned/Claude. Pure. */
+function resolveSuggestRoute(route) {
+  if (IS_CLAUDE || !route || route.routeKind === 'claude' || route.routeKind === 'pinned') return route;
+  const cfg = CONFIG.gemini.autoRoutes.suggest;
+  const freeModel = route.freeModel || CONFIG.gemini.defaultModel;
+  const backups = [...new Set(['gemini-3.1-flash-lite', freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])]
+    .filter(m => m !== cfg.model);
+  return {
+    ...route, model: cfg.model, thinkingLevel: cfg.thinkingLevel, timeoutMs: cfg.timeoutMs,
+    auto: true, routeKind: 'suggestAuto', freeModel, backups
+  };
 }
 
 const UNKNOWN_TIER_TTL_MS = 5 * 60_000;
@@ -399,7 +420,7 @@ const gemini = {
     if (IS_CLAUDE || !cleanKey) {
       return { hash: '', tier: 'unknown', freeFlash: freeFlash || CONFIG.gemini.defaultModel, serviceTier: null, checkedAt: Date.now() };
     }
-    const probeModel = CONFIG.gemini.autoRoutes.paidNoLabel.model;
+    const probeModel = CONFIG.gemini.autoRoutes.probeModel;
     const url = `${CONFIG.gemini.apiBase}/models/${encodeURIComponent(probeModel)}:generateContent`;
     const ctrl = new AbortController();
     const forward = () => ctrl.abort(signal.reason);
@@ -694,10 +715,84 @@ function remapAlignedEstimates(aligned, unlabeledIdx, totalLen) {
   return { weights, methods, sheens, seps, soups };
 }
 
-/** Precise pipeline: main analysis (with fallback), then parallel weight cross-check(s)
- *  (single Hydrogen low with 2:1 weighting for paid Gemini 4; two Flash-Lite models for free Flash). */
+/** Resolves Stage 2 weight cross-check models, fallback cascade and weighting for paid/free/pinned/Claude routes. Pure. */
+function resolveWeightPlan({ mainModel, routeKind = null, freeModel = null }) {
+  if (IS_CLAUDE) {
+    return { strategy: 'claude', mainWeight: 1, timeoutMs: 0, thinkingLevel: null, mode: 'parallel', models: CONFIG.claude.weightModels, backups: [] };
+  }
+  const freeFlash = freeModel || CONFIG.gemini.defaultModel;
+  const isPaidRoute = routeKind === 'paidNoLabel' || routeKind === 'paidWithLabel';
+  const isFreeRoute = routeKind === 'freeNoLabel' || routeKind === 'freeWithLabel' || routeKind === 'free';
+  const mainIsG4 = /^gemini-4/i.test(String(mainModel || ''));
+  if ((isPaidRoute && mainIsG4) || (!isFreeRoute && !isPaidRoute && mainIsG4)) {
+    const primary = CONFIG.precise.paidWeightModels[0];
+    const backups = [...new Set([freeFlash, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== primary);
+    return { strategy: 'paid-hydrogen', mainWeight: 2, timeoutMs: CONFIG.precise.paidWeightTimeoutMs, thinkingLevel: 'low',
+      mode: 'cascade', models: [primary], backups };
+  }
+  if (isFreeRoute || isPaidRoute) {
+    const chain = [...new Set(['gemini-4-hydrogen', freeFlash, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])];
+    const idx = chain.indexOf(mainModel);
+    const next = idx >= 0 ? chain.slice(idx + 1) : chain.filter(m => m !== mainModel);
+    return { strategy: 'free-cascade', mainWeight: 2, timeoutMs: CONFIG.precise.freeWeightTimeoutMs, thinkingLevel: 'low',
+      mode: 'cascade', models: next.length ? [next[0]] : [], backups: next.slice(1) };
+  }
+  return { strategy: 'flash-lite', mainWeight: 1, timeoutMs: CONFIG.precise.weightTimeoutMs, thinkingLevel: null,
+    mode: 'parallel', models: CONFIG.precise.weightModels, backups: [] };
+}
+
+/** Runs one Stage 2 weight re-estimation call on a single model with its own timeout. */
+async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, unlabeledCount, unlabeledIdx, totalItems,
+  signal, rec, timeoutMs, thinkingLevel, started }) {
+  const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
+  if (signal.aborted) forward();
+  else signal.addEventListener('abort', forward, { once: true });
+  const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), timeoutMs);
+  const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
+  rec?.runs.push(run);
+  const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, useUltraHigh: false });
+  try {
+    const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...stage2Images], system: wp.system,
+      signal: ctrl.signal, run, task: WEIGHT_TASK, thinkingLevel });
+    Object.assign(run, { result: 'ok', endMs: Date.now() - started });
+    const aligned = alignEstimates(r.parsed, unlabeledCount);
+    const opinion = aligned.weights.some(Number.isFinite) ? remapAlignedEstimates(aligned, unlabeledIdx, totalItems) : null;
+    return { ok: true, opinion };
+  } catch (e) {
+    const timedOut = !signal.aborted && ctrl.signal.reason === 'MODEL_TIMEOUT';
+    const err = timedOut ? Object.assign(new Error(`No answer within ${timeoutMs / 1000}s`), { status: 'timeout' }) : e;
+    Object.assign(run, {
+      result: signal.aborted ? 'aborted' : timedOut ? 'timeout' : 'error',
+      error: String(err.message || err).slice(0, 200), endMs: Date.now() - started
+    });
+    if (signal.aborted) throw e;
+    return { ok: false, err };
+  } finally { clearTimeout(timer); signal.removeEventListener('abort', forward); }
+}
+
+/** Executes Stage 2 weight cross-check(s): sequential fallback cascade for paid/free auto, parallel for Claude/pinned 3.x. */
+async function runStage2Weights(plan, ctx) {
+  if (!plan.models.length) return [];
+  const started = Date.now();
+  if (plan.mode === 'cascade') {
+    const queue = [...new Set([...plan.models, ...plan.backups])];
+    for (const m of queue) {
+      const res = await runOneWeightModel({ ...ctx, m, timeoutMs: plan.timeoutMs, thinkingLevel: plan.thinkingLevel, started });
+      if (res.ok) return res.opinion ? [res.opinion] : [];
+      if (!isRetryableError(res.err)) return [];
+    }
+    return [];
+  }
+  const settled = await Promise.allSettled(plan.models.map(m => runOneWeightModel({
+    ...ctx, m, timeoutMs: plan.timeoutMs, thinkingLevel: plan.thinkingLevel, started
+  })));
+  if (ctx.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+  return settled.map(s => (s.status === 'fulfilled' && s.value.ok ? s.value.opinion : null)).filter(Boolean);
+}
+
+/** Precise pipeline: main analysis (with fallback), then Stage 2 weight cross-check(s). */
 async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, thinkingLevel = null, timeoutMs = null,
-  autoMode = false, freeModel = null }) {
+  autoMode = false, freeModel = null, routeKind = null }) {
   const hasNutritionLabel = Boolean(job.hasNutritionLabel);
   const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
   const prompt = buildPrecisePrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
@@ -711,12 +806,8 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
   // Skip Stage 2 if there are no photos OR every item already came straight from a visible nutrition label.
   const unlabeledIdx = main.rawItems.map((it, i) => (it.fromLabel === true ? -1 : i)).filter(i => i >= 0);
   const needsWeightCheck = job.images.length > 0 && unlabeledIdx.length > 0;
-  const usePaidWeights = !IS_CLAUDE && isPaidOnlyModel(main.modelUsed);
-  const weightModels = needsWeightCheck
-    ? (IS_CLAUDE ? CONFIG.claude.weightModels : usePaidWeights ? CONFIG.precise.paidWeightModels : CONFIG.precise.weightModels)
-    : [];
-  const weightTimeout = usePaidWeights ? CONFIG.precise.paidWeightTimeoutMs : CONFIG.precise.weightTimeoutMs;
-  const mainWeight = usePaidWeights ? 2 : 1;
+  const plan = needsWeightCheck ? resolveWeightPlan({ mainModel: main.modelUsed, routeKind, freeModel })
+    : { strategy: IS_CLAUDE ? 'claude' : 'none', mainWeight: 1, models: [], backups: [] };
   const isMixedMeal = unlabeledIdx.length > 0 && unlabeledIdx.length < main.rawItems.length;
   const unlabeledItems = isMixedMeal ? unlabeledIdx.map(i => main.rawItems[i]) : main.rawItems;
   const lockedAnchors = isMixedMeal
@@ -724,45 +815,22 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
       .map(it => ({ name: it.name, weight: it.weight, portionText: it.portionText || '' }))
     : [];
   let opinions = [];
-  if (weightModels.length) {
-    onStage?.(2);                                     // the portions are checked next
+  if (plan.models.length) {
+    onStage?.(2);
     const wp = buildWeightPrompt(unlabeledItems, job.note, job.refs || [], {
       imageCount: job.images.length, slots, hasNutritionLabel, lockedAnchors
     });
-    const started = Date.now();
-    const settled = await Promise.allSettled(weightModels.map(async m => {
-      const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
-      if (signal.aborted) forward();
-      else signal.addEventListener('abort', forward, { once: true });
-      const timer = armTimeout(() => ctrl.abort('MODEL_TIMEOUT'), weightTimeout);
-      const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
-      rec?.runs.push(run);
-      const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, useUltraHigh: false });
-      try {
-        const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...stage2Images], system: wp.system,
-          signal: ctrl.signal, run, task: WEIGHT_TASK, thinkingLevel: usePaidWeights ? 'low' : null });
-        Object.assign(run, { result: 'ok', endMs: Date.now() - started });
-        const aligned = alignEstimates(r.parsed, unlabeledItems.length);
-        return aligned.weights.some(Number.isFinite) ? remapAlignedEstimates(aligned, unlabeledIdx, main.rawItems.length) : null;
-      } catch (e) {
-        Object.assign(run, {
-          result: ctrl.signal.reason === 'MODEL_TIMEOUT' ? 'timeout' : 'error', error: String(e.message || e).slice(0, 200), endMs: Date.now() - started
-        });
-        if (signal.aborted) throw e;
-        return null;
-      } finally { clearTimeout(timer); signal.removeEventListener('abort', forward); }
-    }));
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    opinions = settled.map(s => (s.status === 'fulfilled' ? s.value : null)).filter(Boolean);
+    opinions = await runStage2Weights(plan, {
+      key, wp, job, slots, hasNutritionLabel, unlabeledCount: unlabeledItems.length,
+      unlabeledIdx, totalItems: main.rawItems.length, signal, rec
+    });
   }
   const weightSets = opinions.map(o => o.weights), methodSets = opinions.map(o => o.methods);
   const items = scaleToPackage(combinePrecise(main.rawItems, { weightSets, methodSets, note: job.note,
     sheenSets: opinions.map(o => o.sheens), sepSets: opinions.map(o => o.seps), soupSets: opinions.map(o => o.soups),
-    mainWeight }), main.packageKcal);
+    mainWeight: plan.mainWeight }), main.packageKcal);
   if (rec) {
-    rec.precise = { weightSets: weightSets.length,
-      weightStrategy: usePaidWeights ? 'paid-hydrogen' : (IS_CLAUDE ? 'claude' : 'flash-lite'),
-      mainWeight, packageKcal: main.packageKcal,
+    rec.precise = { weightSets: weightSets.length, weightStrategy: plan.strategy, mainWeight: plan.mainWeight, packageKcal: main.packageKcal,
       items: items.map(it => ({ n: it.name, w: it.src.estimates, med: it.weight, src: it.src.kind, m: it.src.methodVotes, sub: it.src.sub,
         ctx: it.src.context, oil: it.src.oilG, coatC: it.src.coatingCarbG || 0, led: it.src.ledger, fr: it.src.fatRange, cut: it.src.cut,
         unc: it.src.uncertain })) };
@@ -823,7 +891,7 @@ function createDiagnosticRecord(job, model, mode, analysisMode = 'standard') {
 }
 
 async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', backups, onStage,
-  thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null }) {
+  thinkingLevel = null, timeoutMs = null, autoMode = false, freeModel = null, routeKind = null }) {
   if (!apiKey) {
     await abortableDelay(650, signal);
     return demoAnalysis(job.note, Math.max(1, job.images.length));
@@ -835,12 +903,13 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
     timeoutMs = timeoutMs ?? route.timeoutMs;
     autoMode = route.auto;
     freeModel = freeModel ?? route.freeModel;
+    routeKind = routeKind ?? route.routeKind;
     backups = backups ?? route.backups;
   } else if (!IS_CLAUDE && model && timeoutMs == null) {
     timeoutMs = modelTimeoutFor(model);
   }
   if (mode === 'precise') {
-    return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, thinkingLevel, timeoutMs, autoMode, freeModel });
+    return analyzePrecise({ key: apiKey, model, job, signal, rec, backups, onStage, thinkingLevel, timeoutMs, autoMode, freeModel, routeKind });
   }
   const hasNutritionLabel = Boolean(job.hasNutritionLabel);
   const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
@@ -862,15 +931,20 @@ function resolveRefineTarget(route) {
   if (IS_CLAUDE || route?.routeKind === 'claude') {
     return { model: route.model, thinkingLevel: null, timeoutMs: null, autoMode: false, freeModel: null, backups: [] };
   }
-  const fastPaid = CONFIG.precise.paidWeightModels[0];
-  const isPaidNeon = route.routeKind === 'paidNoLabel' && route.model === CONFIG.gemini.autoRoutes.paidNoLabel.model && fastPaid;
-  const model = isPaidNeon ? fastPaid : route.model;
-  const backups = isPaidNeon
-    ? [...new Set([route.model, ...(route.backups || [])])].filter(m => m !== model)
-    : (route.backups || []);
+  const freeModel = route.freeModel || CONFIG.gemini.defaultModel;
+  const freeBackups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])];
+  if (route.routeKind === 'paidNoLabel' || route.routeKind === 'paidWithLabel') {
+    const model = CONFIG.precise.paidWeightModels[0];
+    return { model, thinkingLevel: 'low', timeoutMs: CONFIG.precise.paidWeightTimeoutMs, autoMode: true,
+      freeModel, backups: freeBackups.filter(m => m !== model) };
+  }
+  if (route.routeKind === 'freeNoLabel' || route.routeKind === 'freeWithLabel' || route.routeKind === 'free') {
+    return { model: freeModel, thinkingLevel: 'low', timeoutMs: CONFIG.gemini.modelTimeoutMs, autoMode: true,
+      freeModel, backups: freeBackups.filter(m => m !== freeModel) };
+  }
   return {
-    model, thinkingLevel: 'low', timeoutMs: route.timeoutMs || modelTimeoutFor(model),
-    autoMode: !!route.auto, freeModel: route.freeModel ?? null, backups
+    model: route.model, thinkingLevel: 'low', timeoutMs: route.timeoutMs || modelTimeoutFor(route.model),
+    autoMode: !!route.auto, freeModel, backups: route.backups || CONFIG.gemini.backupModels
   };
 }
 
@@ -1016,21 +1090,18 @@ function normalizeAudioMime(mimeType) {
 
 /** Resolves a fast Gemini model with 'low' thinking for lightweight single-call audio transcription. Pure. */
 function resolveVoiceTarget(route) {
-  const fastPaid = CONFIG.precise.paidWeightModels[0];
   const freeModel = route.freeModel || CONFIG.gemini.defaultModel;
-  const perModelTimeout = Math.min(CONFIG.voice.timeoutMs, 15_000);
+  const cfg = CONFIG.gemini.autoRoutes.voice;
+  const perModelTimeout = Math.min(CONFIG.voice.timeoutMs, cfg.timeoutMs || 15_000);
   if (route.routeKind === 'pinned') {
     return {
       model: route.model, thinkingLevel: 'low', timeoutMs: perModelTimeout,
       autoMode: false, freeModel, backups: route.backups || CONFIG.gemini.backupModels
     };
   }
-  if ((route.routeKind === 'paidNoLabel' || route.routeKind === 'paidWithLabel') && fastPaid) {
-    const backups = [...new Set([freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== fastPaid);
-    return { model: fastPaid, thinkingLevel: 'low', timeoutMs: perModelTimeout, autoMode: true, freeModel, backups };
-  }
-  const backups = [...new Set([CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])].filter(m => m !== freeModel);
-  return { model: freeModel, thinkingLevel: 'low', timeoutMs: perModelTimeout, autoMode: true, freeModel, backups };
+  const backups = [...new Set(['gemini-3.1-flash-lite', freeModel, CONFIG.gemini.defaultModel, ...CONFIG.gemini.backupModels])]
+    .filter(m => m !== cfg.model);
+  return { model: cfg.model, thinkingLevel: cfg.thinkingLevel, timeoutMs: perModelTimeout, autoMode: true, freeModel, backups };
 }
 
 /** Builds system & user instructions for verbatim meal audio transcription. Pure. */

@@ -4693,7 +4693,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     assert.equal(fn('normalizeAudioMime')('audio/ogg; codecs=opus'), 'audio/ogg');
     assert.equal(fn('normalizeAudioMime')(''), 'audio/webm');
 
-    // Paid key cached -> routes to fast Gemini 4 (gemini-4-hydrogen) with low thinking, NO temperature, NO tools, NO mediaResolution
+    // Auto mode (paid or free) -> routes to gemini-3.5-flash-lite with low thinking, NO tools, NO mediaResolution
     const calls = [];
     const paidApp = loadApp({
       storage: { nutrilens_apikey_v1: 'KEY-VOICE-PAID', nutrilens_apimodel_v1: 'auto' },
@@ -4718,14 +4718,19 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     const text = await paidApp.get('ai').transcribeMealAudio('AAAA==', 'audio/webm;codecs=opus', new AbortController().signal);
     assert.equal(text, '雞腿便當 半碗飯去皮');
     assert.equal(calls.length, 1, 'single lightweight request only');
-    assert.match(calls[0].url, /gemini-4-hydrogen:generateContent/);
+    assert.match(calls[0].url, /gemini-3\.5-flash-lite:generateContent/);
     const reqBody = calls[0].body;
     assert.equal('tools' in reqBody, false, 'must NOT send google_search tool');
-    assert.equal('temperature' in reqBody.generationConfig, false, 'must omit temperature on Gemini 4');
     assert.deepEqual(reqBody.generationConfig.thinkingConfig, { thinkingLevel: 'low' });
     const audioPart = reqBody.contents[0].parts.find(p => p.inline_data);
     assert.deepEqual(audioPart, { inline_data: { mime_type: 'audio/webm', data: 'AAAA==' } });
     assert.equal('mediaResolution' in audioPart, false, 'must NOT attach mediaResolution to audio');
+
+    // Pinned Gemini 4 model still honored and omits temperature
+    paidApp.localStorage.setItem('nutrilens_apimodel_v1', 'gemini-4-hydrogen');
+    await paidApp.get('ai').transcribeMealAudio('AAAA==', 'audio/webm', new AbortController().signal);
+    assert.match(calls[1].url, /gemini-4-hydrogen:generateContent/);
+    assert.equal('temperature' in calls[1].body.generationConfig, false, 'must omit temperature on Gemini 4');
 
     // Empty transcript throws friendly error
     paidApp.setFetch(async () => ({
