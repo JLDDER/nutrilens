@@ -150,8 +150,13 @@ function suggestMealHtml(meal, target) {
 /** "白飯 大半碗（約 120 g）"; measured table values and published product values are marked, so the user sees where
  *  the numbers came from (the rest are the model's estimates). */
 const SUGGEST_SOURCE_LABEL = { table: 'suggestMeasured', published: 'suggestPublished' };
-const suggestFoodLine = x => `<li>${esc(x.name)} ${esc(x.portion)}<span class="text-slate-500 dark:text-slate-400">${t('suggestGrams', { g: x.grams })}</span>${
-  SUGGEST_SOURCE_LABEL[x.source] ? `<span class="ml-1 text-xs text-emerald-700 dark:text-emerald-400">${t(SUGGEST_SOURCE_LABEL[x.source])}</span>` : ''}</li>`;
+const suggestFoodLine = x => {
+  const g = `<span class="text-slate-500 dark:text-slate-400 whitespace-nowrap">${t('suggestGrams', { g: x.grams })}</span>`;
+  const src = SUGGEST_SOURCE_LABEL[x.source]
+    ? `<span class="ml-1 text-xs text-emerald-700 dark:text-emerald-400 whitespace-nowrap">${t(SUGGEST_SOURCE_LABEL[x.source])}</span>`
+    : '';
+  return `<li>${esc(x.name)} ${esc(x.portion)}${g}${src}</li>`;
+};
 const PLACE_TAG_CLASS = 'shrink-0 text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-night-hover text-slate-600 dark:text-slate-300';
 /** One option: foods with portions, its macros, target fit, and one-tap log into #analysisResultBox. */
 function suggestOptionHtml(o, target, slot = '', optIdx = 0) {

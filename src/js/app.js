@@ -1345,6 +1345,7 @@ function switchTab(tab, { syncUrl = true, render = true } = {}) {
   $('#timeline')?.classList.toggle('hidden', state.tab !== 'today');
   $('#historyWrap')?.classList.toggle('hidden', state.tab !== 'history');
   if (render && state.tab === 'history') renderHistory(db.meals());
+  if (render && typeof renderWeightAdaptive === 'function') renderWeightAdaptive();
   if (syncUrl) syncUrlState();
 }
 function switchDataTab(tab) {

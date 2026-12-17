@@ -303,7 +303,7 @@ const fmtMacro = v => round1(num(v));
 const mealItemTemplate = it => `
   <div class="bg-slate-50/80 dark:bg-night-panel/60 px-3 py-2 rounded-lg min-w-0">
     <div class="flex items-center justify-between gap-2 min-w-0">
-      <span class="min-w-0 [overflow-wrap:anywhere]">${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono">(${fmtNum(Math.round(it.weight))} g)</span></span>
+      <span class="min-w-0 [overflow-wrap:anywhere]">${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono whitespace-nowrap">(${fmtNum(Math.round(it.weight))} g)</span></span>
       <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
     </div>
     <div class="mono text-xs mt-0.5 flex gap-2.5">
@@ -587,8 +587,9 @@ function renderHistory(meals) {
         <div class="mono font-bold text-sm sm:text-base flex flex-wrap items-baseline gap-x-1">
           ${d.n ? `<span>${fmtNum(d.cal)}</span><span class="text-xs text-slate-500 font-normal">/ ${fmtNum(goals.cal)} kcal</span>` : '--'}
         </div>
-        <div class="text-xs text-slate-500 mono">${[...(d.n ? [`P ${d.p} g`, `C ${d.c} g`, `F ${d.f} g`] : []), ...(w ? [`${w.toFixed(1)} kg`] : [])]
-          .map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</div>
+        <div class="text-xs text-slate-500 mono flex flex-wrap items-center gap-x-2.5 gap-y-0.5">${
+          d.n ? `<span>${[`P ${d.p} g`, `C ${d.c} g`, `F ${d.f} g`].map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</span>` : ''
+        }${w ? `<span class="whitespace-nowrap text-slate-600 dark:text-slate-300">${w.toFixed(1)} kg</span>` : ''}</div>
       </div>
       <span class="${DAY_STATUS_CLASSES[status]} shrink-0">${label}</span>
       ${icon('chevron-right', 'text-slate-400')}
@@ -711,16 +712,18 @@ function renderWeight() {
       statTile(t('statChangeW'), '--') +
       statTile(t('statWeeklyRate'), '--', t('statRateNeedSpan'));
   }
-  const adaptiveBox = $('#weightAdaptiveBox');
-  if (adaptiveBox) {
-    const meals = db.meals(), hasReal = list.some(w => !w.demo) || meals.some(m => !m.demo);
-    renderAdaptiveBox(adaptiveBox, estimateAdaptiveTdee(meals, list, db.calcProfile(), todayStr()),
-      { showCard: true, showProgress: true, hasRealData: hasReal });
-  }
+  renderWeightAdaptive(list);
   const activeRange = normalizeWeightRange(state.weightRange);
   $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(normalizeWeightRange(b.dataset.range) === activeRange)));
   renderWaist(date);
   renderWeightChart(list);
+}
+function renderWeightAdaptive(list = db.weights(), meals = db.meals()) {
+  const adaptiveBox = $('#weightAdaptiveBox');
+  if (!adaptiveBox) return;
+  const hasReal = list.some(w => !w.demo) || meals.some(m => !m.demo);
+  renderAdaptiveBox(adaptiveBox, estimateAdaptiveTdee(meals, list, db.calcProfile(), todayStr()),
+    { showCard: state.tab !== 'history', showProgress: true, hasRealData: hasReal });
 }
 
 /** Renders the collapsed optional waist summary and selected-date input (independent from weight). */
@@ -923,15 +926,20 @@ function renderRefineState() {
 
 /** "查表：白飯（衛福部…）· 炒，含油約 6 g · 1.5 碗" — where each number came from (precise mode). */
 function itemSourceText(src) {
-  if (src.kind === 'convention') return [t('srcConvention', { name: src.key, src: src.srcName }), t('srcConventionRemove')].join(' · ');
+  const name = src.key || '', srcName = src.srcName || '';
+  if (src.kind === 'convention') return [t('srcConvention', { name, src: srcName }), t('srcConventionRemove')].join(' · ');
   const origin = { label: 'srcLabel', published: 'srcPublished', table: 'srcTable' }[src.kind] || 'srcModel';
-  const parts = [t(origin, { name: src.key, src: src.srcName })];
+  const head = src.kind === 'table' && !srcName
+    ? `${lang === 'zh' ? '查表：' : 'Table: '}${name}`
+    : t(origin, { name, src: srcName });
+  const parts = [head];
   if (src.packageKcal) parts.push(t('srcPackage', { k: src.packageKcal }));
   if (src.cut) parts.push(t('srcCut', { cut: src.cut }));
   if (src.wholeDish || src.oilIncluded) parts.push(t('srcOilIn'));
   else if (src.oilG > 0) {
-    const method = t('method_' + src.method);
-    if (src.methodSplit) parts.push(t('srcOilSplit', { g: src.oilG }));
+    const methodKey = src.method ? 'method_' + src.method : '';
+    const method = methodKey && (I18N[lang]?.[methodKey] || I18N.zh?.[methodKey]) ? t(methodKey) : '';
+    if (src.methodSplit || !method) parts.push(t('srcOilSplit', { g: src.oilG }));
     else if ((src.fromSuggest || src.noPhoto) && !src.methodFromNote) parts.push(t('srcOilPlain', { method, g: src.oilG }));
     else parts.push(t('srcOil', { method, how: src.methodFromNote ? t('srcByNote') : t('srcByPhoto'), g: src.oilG }));
   }
