@@ -152,8 +152,13 @@ it('saving the analysis adds a meal to today, shown as a plate with its photo; t
   await page.click('[data-action="save-meal"]');
   await page.waitForFunction(() => JSON.parse(localStorage.getItem('nutrilens_meals_v1') || '[]').some(m => m.name === '雞胸'));
   await page.waitForSelector('#plateStrip [data-photo-thumb]:not(.hidden) img[src^="data:image/"]');
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser', { timeout: 3000 }), page.click('#plateStrip [data-action="shoot-meal"]')]);
-  if (!chooser) throw new Error('the empty plate did not open the photo picker');
+  await page.click('#plateStrip [data-action="shoot-meal"]');
+  await page.waitForSelector('#captureChoiceModal.open', { timeout: 3000 });
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 3000 }),
+    page.click('#captureChoiceModal [data-action="capture-choice-gallery"]')
+  ]);
+  if (!chooser) throw new Error('the empty plate capture choice did not open the photo picker');
   return page;
 });
 

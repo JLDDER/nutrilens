@@ -209,7 +209,8 @@
     <div class="max-w-5xl mx-auto px-2.5 sm:px-4 py-2.5 flex items-center justify-between gap-1 sm:gap-2">
       <div class="flex items-center gap-2.5 min-w-0">
         <div
-          class="hidden min-[400px]:flex w-9 h-9 rounded-full bg-emerald-600 dark:bg-emerald-500 items-center
+          id="brandLogo"
+          class="flex w-9 h-9 rounded-full bg-emerald-600 dark:bg-emerald-500 items-center
                  justify-center shrink-0"
           aria-hidden="true">
           <svg viewBox="0 0 36 36" class="w-9 h-9" aria-hidden="true">
@@ -240,7 +241,7 @@
           <button
             type="button"
             data-action="date-prev"
-            class="w-9 h-11 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
+            class="w-10 h-11 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
                    justify-center focus-visible:outline-none focus-visible:ring-2
                    focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n-title="prevDay"
@@ -249,11 +250,11 @@
             type="date"
             id="selectedDate"
             data-i18n-aria-label="mealDateLabel"
-            class="bg-transparent text-slate-800 dark:text-slate-100 font-normal text-base sm:text-sm min-h-[40px] min-w-0 px-0.5 sm:px-1 focus:outline-none cursor-pointer w-[8.25rem] sm:w-auto" />
+            class="bg-transparent text-slate-800 dark:text-slate-100 font-normal text-base sm:text-sm min-h-[40px] min-w-0 px-0.5 sm:px-1 focus:outline-none cursor-pointer w-[8rem] sm:w-auto" />
           <button
             type="button"
             data-action="date-next"
-            class="w-9 h-11 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
+            class="w-10 h-11 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
                    justify-center focus-visible:outline-none focus-visible:ring-2
                    focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             data-i18n-title="nextDay"
@@ -452,7 +453,7 @@
           id="analyzeBtn"
           data-action="analyze"
           class="btn btn-primary px-6 py-3 text-base sm:text-sm shrink-0">
-          <svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>
+          <svg id="analyzeIcon" class="icon" aria-hidden="true"><use href="#i-focus"/></svg>
           <span data-i18n="btnAnalyze"></span>
         </button>
       </div>
@@ -498,7 +499,7 @@
             type="text"
             id="resMealName"
             data-i18n-aria-label="mealNameLabel"
-            class="block w-full mt-1.5 font-bold text-xl bg-transparent border-b border-transparent
+            class="block w-full mt-1.5 min-h-[44px] py-1.5 font-bold text-xl bg-transparent border-b border-transparent
                    hover:border-emerald-400 focus:border-emerald-600 dark:focus:border-emerald-400
                    focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600/35
                    dark:focus-visible:ring-emerald-400/40 rounded" />
@@ -557,7 +558,7 @@
         </div>
 
         <!-- One row per food item: name, then grams / kcal / P / C / F (same layout as the meal editor) -->
-        <div id="resTableBody" class="divide-y divide-slate-100 dark:divide-night-border scroll-mb-40 sm:scroll-mb-28"></div>
+        <div id="resTableBody" class="divide-y divide-slate-100 dark:divide-night-border"></div>
 
         <!-- Inline 332-item FOOD_TABLE live search -->
         <div class="relative">
@@ -572,12 +573,12 @@
             data-food-search="analysis"
             data-i18n-placeholder="foodSearchPh"
             data-i18n-aria-label="foodSearchLabel"
-            class="field w-full py-1.5 text-base sm:text-sm scroll-mb-40 sm:scroll-mb-28" />
+            class="field w-full py-1.5 text-base sm:text-sm scroll-mb-44 sm:scroll-mb-28" />
           <div
             id="resFoodResults"
             role="listbox"
             data-i18n-aria-label="foodSearchLabel"
-            class="hidden mt-1 panel max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-night-border scroll-mb-40 sm:scroll-mb-28"></div>
+            class="hidden mt-1 panel max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-night-border scroll-mb-44 sm:scroll-mb-28"></div>
           <div
             id="resFoodEmpty"
             role="status"
@@ -608,7 +609,7 @@
               maxlength="300"
               data-i18n-placeholder="refinePlaceholder"
               data-i18n-aria-label="refineLabel"
-              class="field flex-1 min-w-0 py-1.5 text-base sm:text-sm scroll-mb-40 sm:scroll-mb-28" />
+              class="field flex-1 min-w-0 py-1.5 text-base sm:text-sm scroll-mb-44 sm:scroll-mb-28" />
             <button
               type="button"
               id="refineBtn"
@@ -631,15 +632,15 @@
         </div>
 
         <div
-          class="sticky bottom-0 z-10 -mx-5 px-5 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]
+          class="sticky bottom-0 z-10 -mx-5 px-5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]
                  bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200/80
                  dark:border-night-border/80">
-          <div class="flex flex-wrap items-center justify-between gap-2.5">
-            <div class="text-sm min-w-0">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="text-xs sm:text-sm min-w-0">
               <span data-i18n="mealTotalLabel"></span>
               <span
-                class="text-emerald-700 dark:text-emerald-400 font-bold text-xl mono"
-                id="resTotalCal">0</span> <span class="text-sm font-bold text-slate-500">kcal</span>
+                class="text-emerald-700 dark:text-emerald-400 font-bold text-lg sm:text-xl mono"
+                id="resTotalCal">0</span> <span class="text-xs sm:text-sm font-bold text-slate-500">kcal</span>
               <div class="text-xs sm:text-sm text-slate-500 mono">P <b id="resTotalP">0</b> g · C <b id="resTotalC">0</b> g ·
                 F <b id="resTotalF">0</b> g</div>
             </div>
@@ -647,7 +648,7 @@
               <button
                 type="button"
                 data-action="save-meal"
-                class="btn btn-primary px-5 py-2.5 w-full sm:w-auto text-base sm:text-sm">
+                class="btn btn-primary px-5 py-2 sm:py-2.5 w-full sm:w-auto text-sm">
                 <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
                 <span data-i18n="btnSaveMeal"></span>
               </button>
@@ -655,7 +656,7 @@
                 type="button"
                 id="mergeMealBtn"
                 data-action="merge-into-meal"
-                class="hidden btn btn-soft px-3.5 py-2 w-full sm:w-auto max-w-full text-xs text-emerald-800 dark:text-emerald-300">
+                class="hidden btn btn-soft px-3 py-1.5 w-full sm:w-auto max-w-full text-xs text-emerald-800 dark:text-emerald-300">
                 <svg class="icon shrink-0" aria-hidden="true"><use href="#i-plus"/></svg>
                 <span id="mergeMealBtnText" class="min-w-0 truncate"></span>
               </button>
@@ -1016,7 +1017,7 @@
 
       <!-- Optional & advanced settings stay collapsed by default so everyday setup stays calm -->
       <details id="calcAdvanced" class="panel p-4 text-sm">
-        <summary class="font-bold flex items-center justify-between gap-2 min-h-[28px]">
+        <summary class="font-bold flex items-center justify-between gap-2 min-h-[44px]">
           <span class="flex items-center gap-2 min-w-0">
             <span data-i18n="calcAdvTitle"></span>
             <span
@@ -1144,7 +1145,7 @@
         </div>
       </details>
 
-      <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+      <label id="syncWeightRow" class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
         <input
           type="checkbox"
           id="syncWeightOnSaveGoal"
@@ -1157,7 +1158,7 @@
       <div
         class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]
                bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200
-               dark:border-night-border flex items-center justify-between gap-3">
+               dark:border-night-border flex items-center justify-between gap-2 sm:gap-3">
         <div class="min-w-0">
           <div class="text-xs text-slate-500" data-i18n="calcTargetLabel"></div>
           <div class="font-bold text-lg leading-tight"><span id="calc-target" class="mono">0</span>
@@ -1166,8 +1167,11 @@
               class="hidden ml-1.5 text-xs font-bold px-1.5 py-0.5 rounded-full bg-amber-100
                      text-amber-800 dark:bg-amber-950/70 dark:text-amber-300"
               data-i18n="belowBmrShort"></span></div>
-          <div class="text-xs mono text-slate-600 dark:text-slate-300">P <span id="calc-p-g"></span> · C
-            <span id="calc-c-g"></span> · F <span id="calc-f-g"></span></div>
+          <div class="text-xs mono text-slate-600 dark:text-slate-300 flex flex-wrap gap-x-1.5">
+            <span class="whitespace-nowrap">P <span id="calc-p-g"></span></span>
+            <span class="whitespace-nowrap">C <span id="calc-c-g"></span></span>
+            <span class="whitespace-nowrap">F <span id="calc-f-g"></span></span>
+          </div>
         </div>
         <div class="flex gap-2 shrink-0">
           <button type="button" data-action="close-modal" class="btn btn-soft" data-i18n="btnCancel"></button>
@@ -1654,7 +1658,10 @@
   <!-- Meal suggestions: meals left today, places, note → options from the model (js: renderSuggest) -->
   <div id="suggestModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="suggestTitle">
     <div class="modal-panel max-w-lg">
-      <div class="flex items-center justify-between gap-3">
+      <div
+        class="sticky -top-5 sm:-top-6 -mx-5 sm:-mx-6 -mt-5 sm:-mt-6 px-5 sm:px-6 pt-5 sm:pt-6 pb-3 z-10
+               bg-white/95 dark:bg-night-card/95 backdrop-blur border-b border-slate-100 dark:border-night-border
+               flex items-center justify-between gap-3">
         <h3 id="suggestTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="suggestTitle"></h3>
         <button type="button" data-action="close-modal" class="icon-btn rounded-full" data-i18n-aria-label="btnClose">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
@@ -1980,7 +1987,7 @@
         <button
           type="button"
           data-action="close-modal"
-          class="btn px-3 py-1.5 text-xs bg-white/15 hover:bg-white/25 text-white border-0
+          class="btn px-3 py-2 min-h-[40px] text-xs bg-white/15 hover:bg-white/25 text-white border-0
                  focus-visible:ring-emerald-400 focus-visible:ring-offset-black"
           data-i18n="btnClose"></button>
         <div class="text-center min-w-0">
@@ -1994,18 +2001,52 @@
         <button
           type="button"
           data-action="camera-system"
-          class="btn px-3 py-1.5 text-xs bg-white/15 hover:bg-white/25 text-white border-0
+          class="btn px-3 py-2 min-h-[40px] text-xs bg-white/15 hover:bg-white/25 text-white border-0
                  focus-visible:ring-emerald-400 focus-visible:ring-offset-black"
           data-i18n="camSystemBtn"></button>
       </div>
       <div class="flex-1 min-h-0 relative bg-black flex items-center justify-center overflow-hidden">
-        <video id="cameraVideo" playsinline autoplay muted class="w-full h-full object-cover"></video>
+        <video id="cameraVideo" playsinline autoplay muted class="w-full h-full object-contain"></video>
+        <div
+          id="cameraLoadingOverlay"
+          role="status"
+          aria-live="polite"
+          class="hidden absolute inset-0 bg-black/85 flex flex-col items-center justify-center gap-2 px-6 text-center">
+          <svg class="icon text-2xl animate-spin text-emerald-400" aria-hidden="true"><use href="#i-loader"/></svg>
+          <p class="text-sm text-white/90" data-i18n="camOpening"></p>
+        </div>
+        <div
+          id="cameraFallbackOverlay"
+          role="status"
+          aria-live="polite"
+          class="hidden absolute inset-0 bg-black/90 flex flex-col items-center justify-center gap-3 px-6 text-center">
+          <p class="text-sm text-white/90 max-w-xs text-pretty" data-i18n="camFallbackPrompt"></p>
+          <div class="flex flex-col gap-2 w-full max-w-xs">
+            <button
+              type="button"
+              data-action="camera-system"
+              class="btn bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 text-sm border-0
+                     focus-visible:ring-emerald-400 focus-visible:ring-offset-black">
+              <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+              <span data-i18n="camSystemBtn"></span>
+            </button>
+            <button
+              type="button"
+              data-action="camera-pick-gallery"
+              class="btn bg-white/15 hover:bg-white/25 text-white py-2.5 text-sm border-0
+                     focus-visible:ring-emerald-400 focus-visible:ring-offset-black">
+              <svg class="icon" aria-hidden="true"><use href="#i-image"/></svg>
+              <span data-i18n="camPickGalleryBtn"></span>
+            </button>
+          </div>
+        </div>
         <p
+          id="cameraHintPill"
           class="absolute bottom-2 inset-x-4 text-center text-xs text-white/90 bg-black/50 rounded-full
                  px-3 py-1 max-w-xs mx-auto pointer-events-none"
           data-i18n="camHint"></p>
       </div>
-      <div id="cameraStrip" class="flex items-center gap-2.5 overflow-x-auto px-3 pt-3 pb-2 pr-4 min-h-[80px] bg-black/80 shrink-0"></div>
+      <div id="cameraStrip" class="flex items-center gap-3 overflow-x-auto px-3 pt-3.5 pb-2.5 pr-4 min-h-[84px] bg-black/80 shrink-0"></div>
       <div class="flex items-center justify-between gap-4 px-6 py-4 bg-black shrink-0">
         <div class="w-16" aria-hidden="true"></div>
         <button
@@ -2014,16 +2055,67 @@
           data-action="camera-shutter"
           data-i18n-aria-label="camShutter"
           class="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center
-                 active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2
+                 active:scale-95 disabled:opacity-40 transition-transform focus-visible:outline-none focus-visible:ring-2
                  focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-black">
           <span class="w-12 h-12 rounded-full bg-white block" aria-hidden="true"></span>
         </button>
         <button
           type="button"
+          id="cameraDoneBtn"
           data-action="camera-done"
-          class="btn bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2 text-sm min-w-[64px]
+          class="btn bg-white/15 hover:bg-white/25 text-white/90 font-bold px-4 py-2 min-h-[40px] text-sm min-w-[72px] border-0
                  focus-visible:ring-emerald-400 focus-visible:ring-offset-black"
           data-i18n="camDone"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Lightweight capture source chooser (Option A): Burst Camera vs Multi-Select Photo Library -->
+  <div id="captureChoiceModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="captureChoiceTitle">
+    <div class="modal-panel max-w-sm space-y-3 pb-[calc(1.25rem_+_env(safe-area-inset-bottom))] sm:pb-6">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <h3 id="captureChoiceTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="capChoiceTitle"></h3>
+          <p class="text-xs text-slate-500 dark:text-night-muted" data-i18n="capChoiceSub"></p>
+        </div>
+        <button type="button" data-action="close-modal" class="icon-btn" data-i18n-aria-label="btnClose">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <div class="space-y-2.5">
+        <button
+          type="button"
+          id="captureChoiceBurstBtn"
+          data-action="capture-choice-burst"
+          class="w-full rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60
+                 border border-emerald-200 dark:border-emerald-800/60 p-3.5 min-h-[64px] flex items-center gap-3 text-left
+                 text-emerald-900 dark:text-emerald-100 transition-colors focus-visible:outline-none
+                 focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+          <span class="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300
+                       flex items-center justify-center shrink-0">
+            <svg class="icon text-lg" aria-hidden="true"><use href="#i-camera"/></svg>
+          </span>
+          <span class="min-w-0">
+            <span id="captureChoiceBurstLabel" class="block text-sm font-bold" data-i18n="capBurstBtn"></span>
+            <span id="captureChoiceBurstDesc" class="block text-xs text-emerald-700/90 dark:text-emerald-300/90" data-i18n="capBurstDesc"></span>
+          </span>
+        </button>
+        <button
+          type="button"
+          data-action="capture-choice-gallery"
+          class="w-full rounded-xl bg-white dark:bg-night-panel hover:bg-slate-50 dark:hover:bg-night-hover
+                 border border-slate-200 dark:border-night-border p-3.5 min-h-[64px] flex items-center gap-3 text-left
+                 text-slate-900 dark:text-slate-100 transition-colors focus-visible:outline-none
+                 focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+          <span class="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300
+                       flex items-center justify-center shrink-0">
+            <svg class="icon text-lg" aria-hidden="true"><use href="#i-image"/></svg>
+          </span>
+          <span class="min-w-0">
+            <span class="block text-sm font-bold" data-i18n="capPickBtn"></span>
+            <span class="block text-xs text-slate-500 dark:text-night-muted" data-i18n="capPickDesc"></span>
+          </span>
+        </button>
       </div>
     </div>
   </div>

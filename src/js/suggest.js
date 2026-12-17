@@ -226,6 +226,7 @@ async function runSuggest({ more = false } = {}) {
   const s = state.suggest; if (!s || s.busy || !s.slots.length) return;
   const key = db.apiKey();
   if (!key) { s.error = 'noKey'; renderSuggest(); return; }
+  if (!IS_CLAUDE && typeof isOffline === 'function' && isOffline()) { s.error = t('suggestOffline'); renderSuggest(); return; }
   const now = nowTime(), nowMin = minutesOf(now), ctxDate = suggestContextDate(nowMin);
   const reqDate = todayStr(), reqSig = suggestCacheSig(nowMin), reqSlots = [...s.slots];
   const left = leftForSuggest(nowMin, reqSlots), plan = mealTargets(left, reqSlots), prefs = suggestPrefs();
@@ -302,6 +303,7 @@ function toggleSuggestSlot(id) {
   renderSuggest();
 }
 function toggleSuggestPlace(id) {
+  if (state.suggest?.busy) return;
   const places = suggestPrefs().places;
   saveSuggestPrefs({ places: places.includes(id) ? places.filter(x => x !== id) : [...places, id] });
   renderSuggest();

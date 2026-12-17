@@ -156,7 +156,8 @@ function bindGeminiRecorderEvents(rec, gen) {
     if (gen !== voiceCtrl.gen) return;
     clearVoiceTimers(); releaseVoiceStream();
     const chunks = voiceCtrl.chunks, overSize = voiceCtrl.overSize, aborted = voiceCtrl.aborted;
-    const actualMime = rec.mimeType || voiceCtrl.mimeType || 'audio/webm';
+    const chunkType = chunks.find(c => c && c.type)?.type || '';
+    const actualMime = chunkType || rec.mimeType || voiceCtrl.mimeType || 'audio/webm';
     voiceCtrl.recorder = null; voiceCtrl.chunks = []; voiceCtrl.totalBytes = 0;
     if (aborted) { setVoiceStatus('idle'); return; }
     finishGeminiVoice(chunks, actualMime, overSize, gen);
@@ -174,6 +175,7 @@ async function startGeminiVoice() {
   if (!db.apiKey()) { toast(t('voiceNeedKey'), 'error'); MODAL_OPENERS.apiModal(); return; }
   const gen = ++voiceCtrl.gen;
   Object.assign(voiceCtrl, { starting: true, aborted: false, overSize: false, chunks: [], totalBytes: 0 });
+  renderVoiceButton();
   let stream = null;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -182,7 +184,7 @@ async function startGeminiVoice() {
     const mimeType = pickAudioMimeType();
     const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
     voiceCtrl.recorder = rec;
-    voiceCtrl.mimeType = rec.mimeType || mimeType || 'audio/webm';
+    voiceCtrl.mimeType = rec.mimeType || mimeType || '';
     bindGeminiRecorderEvents(rec, gen);
     setVoiceStatus('recording', Date.now());
     armVoiceTimers();
@@ -195,7 +197,7 @@ async function startGeminiVoice() {
     const denied = err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError' || err?.name === 'SecurityError';
     toast(t(denied ? 'voiceDenied' : 'voiceError'), 'error');
   } finally {
-    if (gen === voiceCtrl.gen) voiceCtrl.starting = false;
+    if (gen === voiceCtrl.gen) { voiceCtrl.starting = false; renderVoiceButton(); }
   }
 }
 function startSpeechVoice() {
@@ -235,10 +237,11 @@ function startSpeechVoice() {
   }
 }
 function toggleVoiceInput() {
-  if (state.voice.status === 'transcribing' || voiceCtrl.starting) return;
+  if (state.voice.status === 'transcribing') { cancelVoiceRecording(); toast(t('voiceCancelled')); return; }
+  if (voiceCtrl.starting) return;
   if (state.voice.status === 'recording') { stopVoiceRecording(); return; }
   const mode = voiceSupport();
-  if (mode === 'none') { renderVoiceButton(); return; }
+  if (mode === 'none') { renderVoiceButton(); toast(t('voiceUnsupported'), 'error'); return; }
   if (mode === 'gemini-audio') startGeminiVoice();
   else startSpeechVoice();
 }

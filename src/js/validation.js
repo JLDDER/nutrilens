@@ -82,14 +82,15 @@ function renderValidation() {
   const running = !!validation.ctrl, cases = validation.cases(), sum = validationSummary(cases);
   const { std, pre, runs } = validation.opts;
   const modeName = m => t(m === 'precise' ? 'valModePrecise' : 'valModeStandard');
+  const dis = running ? 'disabled' : '';
   const photoSlot = i => {
     const slotLabel = esc(t(['valPhoto1', 'valPhoto2', 'valPhoto3'][i]));
     return `
     <div class="relative h-20">
       <label class="relative h-full w-full rounded-xl border-2 border-dashed border-slate-300 dark:border-night-border
-                    flex items-center justify-center text-xs text-slate-500 cursor-pointer overflow-hidden
+                    flex items-center justify-center text-xs text-slate-500 ${running ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'} overflow-hidden
                     focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
-        <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" aria-label="${slotLabel}" />
+        <input type="file" accept="image/*" class="sr-only" data-val-photo="${i}" aria-label="${slotLabel}" ${dis} />
         ${validation.images[i]
           ? `<img src="${validation.images[i]}" alt="${slotLabel}" class="absolute inset-0 w-full h-full object-cover" />`
           : slotLabel}
@@ -102,7 +103,7 @@ function renderValidation() {
   };
   const truthField = (id, labelKey, required) => `
     <label class="flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}${required ? ' *' : ''}</span>
-      <input type="text" inputmode="decimal" data-numeric id="${id}" class="field py-1.5 px-2 mono text-base sm:text-sm w-full" /></label>`;
+      <input type="text" inputmode="decimal" data-numeric id="${id}" ${dis} class="field py-1.5 px-2 mono text-base sm:text-sm w-full" /></label>`;
   const summaryRow = m => sum[m] ? `
     <tr class="border-t border-slate-100 dark:border-night-border">
       <td class="py-1.5 pr-2 font-bold">${modeName(m)}</td>
@@ -140,25 +141,25 @@ function renderValidation() {
     <div class="space-y-3">
       <div class="grid grid-cols-3 gap-2">${[0, 1, 2].map(photoSlot).join('')}</div>
       <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
-        <input type="checkbox" id="valHasLabel" ${validation.hasNutritionLabel ? 'checked' : ''} class="accent-emerald-600 w-4 h-4 shrink-0" />
+        <input type="checkbox" id="valHasLabel" ${validation.hasNutritionLabel ? 'checked' : ''} ${dis} class="accent-emerald-600 w-4 h-4 shrink-0" />
         <span class="text-slate-700 dark:text-slate-200">${t('hasNutritionLabel')}</span>
       </label>
-      <input type="text" id="valLabel" maxlength="40" class="field w-full text-base sm:text-sm"
+      <input type="text" id="valLabel" maxlength="40" ${dis} class="field w-full text-base sm:text-sm"
              placeholder="${esc(t('valLabelPh'))}" data-i18n-aria-label="valLabelPh" aria-label="${esc(t('valLabelPh'))}" />
-      <input type="text" id="valNote" maxlength="120" class="field w-full text-base sm:text-sm"
+      <input type="text" id="valNote" maxlength="120" ${dis} class="field w-full text-base sm:text-sm"
              placeholder="${esc(t('valNotePh'))}" data-i18n-aria-label="valNotePh" aria-label="${esc(t('valNotePh'))}" />
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
         ${truthField('valCal', 'unitKcal', true)}${truthField('valP', 'shortP')}${truthField('valC', 'shortC')}${truthField('valF', 'shortF')}
       </div>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
         <label class="flex items-center gap-1.5 min-h-[36px] py-1 cursor-pointer select-none">
-          <input type="checkbox" id="valStd" ${std ? 'checked' : ''} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModeStandard')}
+          <input type="checkbox" id="valStd" ${std ? 'checked' : ''} ${dis} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModeStandard')}
         </label>
         <label class="flex items-center gap-1.5 min-h-[36px] py-1 cursor-pointer select-none">
-          <input type="checkbox" id="valPre" ${pre ? 'checked' : ''} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModePrecise')}
+          <input type="checkbox" id="valPre" ${pre ? 'checked' : ''} ${dis} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModePrecise')}
         </label>
         <label class="flex items-center gap-1.5 min-h-[36px] py-1">${t('valRuns')}
-          <select id="valRuns" class="select-themed !w-auto min-w-[4.5rem] bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
+          <select id="valRuns" ${dis} class="select-themed !w-auto min-w-[4.5rem] bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
             ${VAL_RUNS.map(n => `<option value="${n}" ${n === runs ? 'selected' : ''}>${n}</option>`).join('')}
           </select></label>
       </div>
@@ -214,6 +215,7 @@ function updateValidationCost() {
 }
 function openValidation() { modal.close(); renderValidation(); modal.open('validateModal'); }
 async function onValidationPhoto(el) {
+  if (validation.ctrl) { el.value = ''; return; }
   const file = el.files[0]; if (!file) return;
   const i = Number(el.dataset.valPhoto);
   syncValidationOpts();
@@ -254,6 +256,7 @@ async function runValidation() {
   const hasNutritionLabel = Boolean(activeSlots.length && validation.hasNutritionLabel);
 
   validation.ctrl = new AbortController();
+  dirtyGuard.mark('validateModal');
   validation.progress = t('verifying');
   renderValidation();
   restoreValidationForm(keep);
@@ -271,13 +274,13 @@ async function runValidation() {
       }));
     }
     if (validation.ctrl.signal.aborted) {
-      validation.ctrl = null; validation.progress = '';
+      validation.ctrl = null; validation.progress = ''; dirtyGuard.clear('validateModal');
       renderValidation(); restoreValidationForm(keep);
       return;
     }
     route = await resolveJobRoute(apiKey, { hasNutritionLabel }, { signal: validation.ctrl.signal });
   } catch {
-    validation.ctrl = null; validation.progress = '';
+    validation.ctrl = null; validation.progress = ''; dirtyGuard.clear('validateModal');
     renderValidation(); restoreValidationForm(keep);
     return;
   }
@@ -321,7 +324,7 @@ async function runValidation() {
       }
     }
   } catch { /* cancelled: keep what finished */ }
-  validation.ctrl = null; validation.progress = '';
+  validation.ctrl = null; validation.progress = ''; dirtyGuard.clear('validateModal');
   if (tc.runs.some(r => r.ok)) validation.save([...validation.cases(), tc]);
   const failed = tc.runs.filter(r => !r.ok);
   if (failed.length) toast(t('valSomeFailed', { n: failed.length, m: failed[0].error }), 'error');

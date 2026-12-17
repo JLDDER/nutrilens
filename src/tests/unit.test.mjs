@@ -4090,7 +4090,8 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
     assert.match(weeklySum.innerHTML, /近 7 日已記錄 7 \/ 7 天/);
     assert.match(weightStats.innerHTML, /趨勢體重/);
     assert.match(weightStats.innerHTML, /每週速率/);
-    assert.equal(weightAdaptive.classList.contains('hidden'), true, 'weightAdaptiveBox must not duplicate ready check-in card');
+    assert.equal(weightAdaptive.classList.contains('hidden'), false, 'weightAdaptiveBox must surface ready check-in card on Weight tab');
+    assert.match(weightAdaptive.innerHTML, /data-action="adaptive-apply"/);
 
     // Paused state on Weight tab shows subtle 1-line progress note when real data exists
     a.get('renderAdaptiveBox')(weightAdaptive, {
@@ -4295,10 +4296,11 @@ describe('v16 Phase 2 — EWMA trend, weekly budget & cycling, Adaptive TDEE & S
     body.append(gEl, ageEl, hEl, wEl, act120, act172, goalLose, resEl);
 
     a.get('renderGoalPreview')();
-    assert.equal(a.get('readGoalForm')().adaptiveTdee, null);
+    assert.equal(a.get('readGoalForm')().adaptiveTdee, 2100, 'unchanged onboarding replay preserves calibrated adaptiveTdee');
     const lowActText = resEl.textContent;
     act120.checked = false; act172.checked = true;
     a.get('renderGoalPreview')();
+    assert.equal(a.get('readGoalForm')().adaptiveTdee, null, 'editing activity in onboarding clears stale adaptiveTdee');
     assert.notEqual(resEl.textContent, lowActText, 'changing activity in onboarding must visibly recalculate #obGoalResult');
 
     // 2. #goalModal: non-formula edits & no-op commits preserve adaptiveTdee; formula edits clear it (Cancel discards)
@@ -5095,14 +5097,14 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     handlers.install({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(skipped, true);
-    assert.ok(cacheBuckets.get('nutrilens-v17-0').has('https://example.com/nutrilens/index.html'));
+    assert.ok(cacheBuckets.get('nutrilens-v17-1').has('https://example.com/nutrilens/index.html'));
 
     // activate: removes old nutrilens-* caches only, preserves unrelated caches, calls clients.claim
     handlers.activate({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(claimed, true);
     assert.equal(cacheBuckets.has('nutrilens-v15-old'), false);
-    assert.equal(cacheBuckets.has('nutrilens-v17-0'), true);
+    assert.equal(cacheBuckets.has('nutrilens-v17-1'), true);
     assert.equal(cacheBuckets.has('other-app-v1'), true);
 
     const dispatchFetch = req => {
@@ -5124,7 +5126,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     const freshHtml = await navOnline.responded;
     await Promise.all(navOnline.waits);
     assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
-    const bucket = cacheBuckets.get('nutrilens-v17-0');
+    const bucket = cacheBuckets.get('nutrilens-v17-1');
     assert.equal(bucket.has('https://example.com/nutrilens/?date=2026-12-07&tab=history'), false,
       'SW must never cache query-stringed shell URLs as separate keys');
     assert.equal(bucket.get('https://example.com/nutrilens/index.html').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
@@ -6363,8 +6365,11 @@ describe('v17 Unit 3: local draft persistence, 1-handed grouping, auto-advance, 
     assert.equal(a.get('draftSelectedCount')(), 12);
     assert.equal(a.run('draftState.pool.length'), 12);
 
-    // Flag photo 0 as nutrition label and submit -> atomic handoff saves 12 photos & auto-cleans remaining 12 pool photos
-    a.run('draftState.groups[0].photos[0].isLabel = true; draftState.groups[1].sharePct = 50;');
+    // Default autoCleanPool is false (unselected pool photos are preserved unless user opts in)
+    assert.equal(a.run('draftState.autoCleanPool'), false, 'autoCleanPool must default to false');
+
+    // Flag photo 0 as nutrition label, opt into autoCleanPool, and submit -> atomic handoff saves 12 photos & auto-cleans remaining 12 pool photos
+    a.run('draftState.autoCleanPool = true; draftState.groups[0].photos[0].isLabel = true; draftState.groups[1].sharePct = 50;');
     await a.get('submitDraftAnalysis')();
     assert.equal(savedJobs.length, 1);
     assert.equal(savedJobs[0].count, 12);
@@ -6736,4 +6741,220 @@ describe('v17 Golden-5 regressions: text-only submit, merge TOCTOU/COW Undo, bat
     assert.deepEqual(norm.labelFlags, [false, true]);
   });
 });
+
+describe('v17.1 P0-P3 audit fixes: Option A chooser, iOS burst camera, autoCleanPool default & UX state guards', () => {
+  const JPEG = 'data:image/jpeg;base64,/9j/4AAQ';
+  const mkDraftIdb = (map = new Map()) => ({
+    putDraftPhoto: async (pid, rec) => { map.set(pid, rec); return true; },
+    getDraftPhotos: async pids => {
+      const out = new Map();
+      for (const pid of pids) if (map.has(pid)) out.set(pid, map.get(pid));
+      return out;
+    },
+    deleteDraftPhotos: async pids => { for (const pid of pids) map.delete(pid); },
+    clearDraftPhotos: async () => { map.clear(); }
+  });
+
+  test('Option A capture chooser routes shoot-meal & draft-next-course, and clearLocalDraft resets pendingIngestMode', async () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const opened = [];
+    const clicks = [];
+    const choiceTitle = mkEl('h3', { id: 'captureChoiceTitle' });
+    const burstLbl = mkEl('div', { id: 'captureChoiceBurstLabel' });
+    const burstDesc = mkEl('div', { id: 'captureChoiceBurstDesc' });
+    const galInp = mkEl('input', { id: 'galleryInput' });
+    galInp.click = () => clicks.push('gallery');
+    const camInp = mkEl('input', { id: 'cameraInput' });
+    camInp.click = () => clicks.push('camera');
+    body.append(choiceTitle, burstLbl, burstDesc, galInp, camInp);
+    a.ctx.__opened = opened;
+    a.run(`
+      modal.open = id => globalThis.__opened.push(id);
+      modal.close = () => {};
+      renderUploadSlots = () => {}; renderPlates = () => {};
+    `);
+
+    // 1. Empty draft: shoot-meal opens captureChoiceModal with auto mode
+    a.get('focusCaptureTrigger')({ openPicker: true });
+    assert.deepEqual(opened, ['captureChoiceModal']);
+    assert.equal(choiceTitle.dataset.i18n, 'capChoiceTitle');
+
+    // 2. draft-next-course opens captureChoiceModal with new-group mode; picking gallery sets pendingIngestMode
+    a.get('ACTIONS')['draft-next-course']();
+    assert.equal(choiceTitle.dataset.i18n, 'capChoiceNextTitle');
+    a.get('ACTIONS')['capture-choice-gallery']();
+    assert.equal(a.run('pendingIngestMode'), 'new-group');
+    assert.deepEqual(clicks, ['gallery']);
+
+    // 3. clearLocalDraft resets pendingIngestMode back to 'auto'
+    await a.get('clearLocalDraft')({ deletePhotos: false });
+    assert.equal(a.run('pendingIngestMode'), 'auto');
+  });
+
+  test('burstCamera opens modal BEFORE getUserMedia, falls back inline on rejection, and finalizes simple/new-group on modal close', async () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const idbMap = new Map();
+    const order = [];
+    const camModal = mkEl('div', { id: 'cameraModal' });
+    const video = mkEl('video', { id: 'cameraVideo' });
+    video.play = async () => {};
+    const loadOv = mkEl('div', { id: 'cameraLoadingOverlay' });
+    const fbOv = mkEl('div', { id: 'cameraFallbackOverlay' });
+    const fbMsg = mkEl('p', { id: 'cameraFallbackMsg' });
+    const shutter = mkEl('button', { id: 'cameraShutterBtn' });
+    const hint = mkEl('div', { id: 'cameraHintPill' });
+    const doneBtn = mkEl('button', { id: 'cameraDoneBtn' });
+    const strip = mkEl('div', { id: 'cameraStrip' });
+    const camInp = mkEl('input', { id: 'cameraInput' });
+    let asyncCamClicked = false;
+    camInp.click = () => { asyncCamClicked = true; };
+    body.append(camModal, video, loadOv, fbOv, fbMsg, shutter, hint, doneBtn, strip, camInp);
+
+    a.ctx.__order = order;
+    a.get('registerPhotoHooks')(mkDraftIdb(idbMap));
+    a.run(`
+      modal.open = id => { globalThis.__order.push('open:' + id); $('#' + id)?.classList.add('open'); };
+      modal.close = () => { camModal?.classList?.remove('open'); };
+      renderUploadSlots = () => {}; renderPlates = () => {}; toast = () => {};
+    `);
+    a.ctx.navigator = {
+      userAgent: 'iPhone',
+      mediaDevices: {
+        getUserMedia: async () => {
+          order.push('getUserMedia');
+          throw Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' });
+        }
+      }
+    };
+
+    // Rejection path: modal MUST open before getUserMedia, fallback overlay visible, NO async cameraInput.click()
+    await a.get('burstCamera').open({ mode: 'auto' });
+    assert.deepEqual(order, ['open:cameraModal', 'getUserMedia']);
+    assert.equal(fbOv.classList.contains('hidden'), false, 'fallback overlay must be shown on camera rejection');
+    assert.equal(asyncCamClicked, false, 'must never call cameraInput.click() asynchronously after await');
+
+    // Simple collapse with existing 1 photo + 2 burst shots -> closing via onModalClosed moves shots into Group 1
+    const p1 = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    a.get('assignPoolPhoto')(p1.pid);
+    const p2 = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    const p3 = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    a.run(`
+      burstCamera.wasSimpleEligible = true;
+      burstCamera.simpleBaseCount = 1;
+      burstCamera.ingestMode = 'auto';
+      burstCamera.sessionPids = [${JSON.stringify(p2.pid)}, ${JSON.stringify(p3.pid)}];
+    `);
+    a.get('burstCamera').onModalClosed();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(a.run('draftState.pool.length'), 0, '2 burst shots + 1 existing must collapse into simple mode');
+    assert.equal(a.run('draftState.groups[0].photos.length'), 3);
+
+    // new-group mode creates a new Course group on finalizeSession
+    const p4 = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    a.run(`
+      burstCamera.ingestMode = 'new-group';
+      burstCamera.sessionPids = [${JSON.stringify(p4.pid)}];
+    `);
+    a.get('burstCamera').finalizeSession({ notify: false });
+    assert.equal(a.run('draftState.groups.length'), 2, 'new-group burst session must create Course 2');
+    assert.equal(a.run('draftState.groups[1].photos.length'), 1);
+  });
+
+  test('default autoCleanPool=false preserves unselected pool photos after draft submit', async () => {
+    const idbMap = new Map();
+    const a = loadApp();
+    a.run('renderUploadSlots = () => {}; renderPlates = () => {}; renderAll = () => {}; renderJobs = () => {}; toast = () => {}; runJob = () => {};');
+    a.get('registerPhotoHooks')({ ...mkDraftIdb(idbMap), saveForJob: async () => true });
+
+    const p1 = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    a.get('assignPoolPhoto')(p1.pid);
+    await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    assert.equal(a.run('draftState.autoCleanPool'), false);
+    await a.get('submitDraftAnalysis')();
+    assert.equal(a.run('draftState.pool.length'), 2, 'unselected pool photos must stay preserved by default');
+    assert.equal(idbMap.size, 2, 'unselected pool IDB blobs must remain intact');
+  });
+
+  test('UX state guards: mealTime activeElement, setPortion --progress, paid cooldown, custom goal weight sync, merge lock, suggest guards, voice cancel & clearAll perfLog', async () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    // 1. mealTime.refresh must not overwrite focused input
+    const timeInp = mkEl('input', { id: 'mealTimeInput', value: '09:15' });
+    const slider = mkEl('input', { id: 'portionSlider', value: '100', attrs: { min: '10', max: '200' } });
+    slider.min = '10'; slider.max = '200';
+    const props = {};
+    slider.style = { setProperty: (k, v) => { props[k] = v; } };
+    const pctTxt = mkEl('span', { id: 'portionPctText' });
+    const syncCb = mkEl('input', { id: 'syncWeightOnSaveGoal', type: 'checkbox', checked: true });
+    body.append(timeInp, slider, pctTxt, syncCb);
+
+    a.ctx.document.activeElement = timeInp;
+    a.get('mealTime').auto = true;
+    a.get('mealTime').refresh();
+    assert.equal(timeInp.value, '09:15', 'focused #mealTimeInput must not be overwritten');
+    a.ctx.document.activeElement = null;
+
+    // 2. setPortion syncs CSS --progress
+    a.get('setPortion')(105);
+    assert.equal(props['--progress'], '50%', 'setPortion(105) on 10..200 slider must set --progress to 50%');
+
+    // 3. Paid-tier diagnostics renders active cooldowns + clear-cooldown button
+    const paidHtml = a.get('diagTopSectionHtml')({
+      fx: { rate: 32.1, cached: true, sourceDate: '2026-12-17' },
+      today: { twd: 1.5, usd: 0.05, ops: 2, calls: 3, byModel: [] },
+      monthTotals: { twd: 10, usd: 0.31, ops: 10, calls: 15 },
+      activeCooldowns: [{ model: 'gemini-2.5-flash', remainMin: 8 }]
+    }, true);
+    assert.match(paidHtml, /data-action="clear-cooldown"/, 'paid tier must expose clear-cooldown when models are cooled down');
+    assert.match(paidHtml, /2\.5-flash/);
+
+    // 4. Custom goal mode never syncs body weight even when #syncWeightOnSaveGoal is checked
+    a.run('modal.close = () => {}; toast = () => {}; renderAll = () => {};');
+    a.run('state.calcDraft = { ...DEFAULT_CALC, goalMode: "custom", weight: 88, customGoals: { cal: 1900, p: 150, c: 190, f: 60 } };');
+    a.get('applyGoals')();
+    assert.equal(a.get('db').weights().length, 0, 'custom goal mode must not log hidden draft weight');
+
+    // 5. saveAnalysisAsMeal is blocked while mergingMeal is true
+    const mealsBefore = a.get('db').meals().length;
+    a.run('mergingMeal = true; state.analysis = { name: "test", items: [{ name: "雞胸", weight: 100, d: { cal: 165, p: 31, c: 0, f: 3.6 } }] };');
+    a.get('saveAnalysisAsMeal')();
+    assert.equal(a.get('db').meals().length, mealsBefore, 'saveAnalysisAsMeal must bail out during active merge');
+    a.run('mergingMeal = false; state.analysis = null;');
+
+    // 6. toggleSuggestPlace is a no-op when suggest.busy is true; runSuggest guards offline inline
+    a.run('store.setStr(STORAGE_KEYS.apiKey, "AIzaOfflineSuggestKey"); renderSuggest = () => {};');
+    a.run('state.suggest = { busy: true, places: ["home"], slots: ["dinner"], prefs: {}, results: null, error: "" };');
+    a.get('toggleSuggestPlace')('convenience');
+    assert.deepEqual(plain(a.get('state').suggest.places), ['home'], 'toggleSuggestPlace must ignore clicks while busy');
+    a.run('state.suggest.busy = false;');
+    a.ctx.navigator = { onLine: false, userAgent: 'node' };
+    await a.get('runSuggest')();
+    assert.equal(a.get('state').suggest.error, a.get('t')('suggestOffline'), 'runSuggest must set inline offline error');
+
+    // 7. Voice transcribing stays clickable to cancel & aborts cleanly
+    const vBtn = mkEl('button', { id: 'voiceNoteBtn' });
+    const vIc = mkEl('svg', { id: 'voiceNoteIcon' });
+    const vTxt = mkEl('span', { id: 'voiceNoteText' });
+    vBtn.append(vIc, vTxt);
+    body.append(vBtn);
+    a.ctx.navigator = { onLine: true, userAgent: 'node', mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) } };
+    a.ctx.MediaRecorder = class { static isTypeSupported() { return true; } };
+    let aborted = false;
+    a.run(`state.voice = { status: 'transcribing', startedAt: Date.now() };`);
+    a.get('voiceCtrl').abortCtrl = { abort: () => { aborted = true; } };
+    a.get('renderVoiceButton')();
+    assert.equal(vBtn.disabled, false, 'voice button must stay clickable during transcribing to cancel');
+    a.get('toggleVoiceInput')();
+    assert.equal(aborted, true, 'tapping voice button during transcribing must abort active request');
+    assert.equal(a.get('state').voice.status, 'idle');
+
+    // 8. clearAll clears perfLog
+    a.get('perfLog').push({ id: 'p1', at: new Date().toISOString(), status: 'ok', totalMs: 500, runs: [] });
+    assert.equal(a.get('perfLog').all().length, 1);
+    a.run('renderRefRow = () => {}; renderRefManage = () => {}; renderFavManage = () => {}; renderJobs = () => {}; renderAnalysis = () => {};');
+    a.get('clearAll')();
+    assert.equal(a.get('perfLog').all().length, 0, 'clearAll must clear perfLog diagnostics');
+  });
+});
+
 

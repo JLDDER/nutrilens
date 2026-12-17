@@ -204,6 +204,12 @@ details[open] .chev { transform: rotate(180deg); }
 
 /* Toast stack: below the top header / date bar; card-level swipe physics without blocking page scroll */
 #toastContainer { top: calc(env(safe-area-inset-top) + 4.25rem); }
+@media (max-width: 639px) {
+  body.has-modal #toastContainer {
+    top: auto;
+    bottom: calc(env(safe-area-inset-bottom) + 5rem);
+  }
+}
 .toast-item {
   touch-action: none;
   transition: transform 220ms cubic-bezier(.22, 1, .36, 1), opacity 220ms ease-out;

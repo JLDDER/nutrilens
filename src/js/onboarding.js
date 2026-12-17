@@ -136,6 +136,12 @@ function showOnboardingStep(step) {
   if (step !== 'welcome') onboarding.save({ status: onboarding.status() === 'done' ? 'done' : 'setup', step });
   $('#obBack').classList.toggle('invisible', step === 'welcome');
   $('#obBack').dataset.step = step;
+  const laterBtn = $('[data-action="ob-later"]');
+  if (laterBtn) {
+    const key = onboarding.replay || onboarding.status() === 'done' ? 'btnClose' : 'obLater';
+    laterBtn.dataset.i18n = key;
+    laterBtn.textContent = t(key);
+  }
   $('#obDots').innerHTML = step === 'welcome' ? '' : Array.from({ length: OB_STEPS }, (_, i) => {
     const done = i + 1 <= step, tone = i + 1 === step ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-emerald-400 dark:bg-emerald-500';
     return `<span class="w-7 h-1.5 rounded-full bg-slate-200 dark:bg-night-track overflow-hidden"><span
@@ -202,7 +208,7 @@ const OB_STEP_VIEWS = {
       <button type="button" data-action="ob-next" data-next="2" class="btn btn-primary w-full py-2.5">${t('obNext')}</button>
     </div>`;
     }
-    const saved = db.apiKey(), st = onboarding.form.keyStatus;
+    const saved = db.apiKey(), st = onboarding.form.keyStatus, ready = Boolean(saved || st === 'ok');
     return `${obHeading('obKeyTitle', 'obKeySub')}
     <div class="space-y-2">
       <label for="obKey" class="text-xs font-bold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
@@ -231,9 +237,9 @@ const OB_STEP_VIEWS = {
       <span class="flex items-center gap-2">${icon('circle-alert', 'text-slate-500 dark:text-night-muted')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
     <div class="space-y-2 pt-1">
       <button type="button" data-action="ob-next" data-next="2" id="obKeyNext"
-        class="btn btn-primary w-full py-2.5" ${saved || st === 'ok' ? '' : 'disabled'}>${t('obNext')}</button>
-      <button type="button" data-action="ob-next" data-next="2" data-skip-key="1"
-        class="btn w-full text-xs text-slate-500 hover:underline">${t('obSkipKey')}</button>
+        class="btn btn-primary w-full py-2.5" ${ready ? '' : 'disabled'}>${t('obNext')}</button>
+      <button type="button" id="obSkipKeyBtn" data-action="ob-next" data-next="2" data-skip-key="1"
+        class="btn w-full text-xs text-slate-500 hover:underline ${ready ? 'hidden' : ''}">${t('obSkipKey')}</button>
     </div>`;
   },
 
@@ -335,9 +341,12 @@ function readGoalForm() {
   const deficit = f.goal === 'lose' ? resolveOnboardingLoseDeficit(f) : (GOAL_PRESETS.find(g => g.key === f.goal)?.deficit ?? 0);
   const goalMode = f.goal === 'keep' ? 'maintain'
     : (f.goal === 'lose' && base.goalMode === 'recomp' && deficit === base.deficit ? 'recomp' : f.goal);
+  const bodySame = base.gender === f.gender && base.age === Math.round(age)
+    && base.height === Math.round(height) && base.weight === round1(weight) && base.activity === f.activity;
   const candidate = {
     ...base, gender: f.gender, age: Math.round(age), height: Math.round(height), weight: round1(weight),
-    activity: f.activity, deficit, goalMode, adaptiveTdee: null
+    activity: f.activity, deficit, goalMode,
+    adaptiveTdee: onboarding.replay && bodySame ? (base.adaptiveTdee ?? null) : null
   };
   return autoSafeOnboardingFat(candidate, base);
 }
@@ -384,6 +393,14 @@ function renderGoalPreview() {
 }
 const OB_STEP_AFTER = { 2: renderGoalPreview };
 
+function syncOnboardingKeyActions() {
+  const inp = $('#obKey'), nextBtn = $('#obKeyNext'), skipBtn = $('#obSkipKeyBtn');
+  if (!inp) return;
+  const typed = inp.value.trim(), saved = db.apiKey();
+  const ready = Boolean(saved && typed === saved);
+  if (nextBtn) nextBtn.disabled = !ready;
+  if (skipBtn) skipBtn.classList.toggle('hidden', ready);
+}
 async function onboardingVerifyKey() {
   const key = $('#obKey').value.trim(), status = $('#obKeyStatus'), btn = $('#obVerifyBtn');
   if (!key) { status.innerHTML = `<span class="text-rose-600 dark:text-rose-300">${t('needKey')}</span>`; return; }
@@ -398,7 +415,8 @@ async function onboardingVerifyKey() {
     await ensureKeyTier(key, { models, force: true });
     onboarding.form.keyStatus = 'ok'; updateApiDot();
     status.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">${icon('circle-check')}${t('obKeyOk')}</span>`;
-    $('#obKeyNext').disabled = false; $('#obKeyNext').focus();
+    syncOnboardingKeyActions();
+    $('#obKeyNext')?.focus();
   } catch (err) {
     onboarding.form.keyStatus = 'error';
     status.innerHTML = `<span
@@ -406,8 +424,12 @@ async function onboardingVerifyKey() {
   } finally { btn.disabled = false; }
 }
 async function onboardingPaste() {
-  try { $('#obKey').value = (await navigator.clipboard.readText()).trim(); onboarding.form.keyStatus = null; $('#obKey').focus(); }
-  catch { toast(t('obPasteFail'), 'error'); $('#obKey').focus(); }
+  try {
+    $('#obKey').value = (await navigator.clipboard.readText()).trim();
+    onboarding.form.keyStatus = null;
+    syncOnboardingKeyActions();
+    $('#obKey').focus();
+  } catch { toast(t('obPasteFail'), 'error'); $('#obKey').focus(); }
 }
 function onboardingSaveGoals() {
   const profile = readGoalForm(), errEl = $('#obGoalError');
@@ -435,7 +457,8 @@ function onboardingSaveGoals() {
   db.saveCalcProfile(profile);
   db.saveGoals(goalsFromMacros(r));
   db.clearRecalcSnooze();
-  db.upsertWeight(todayStr(), profile.weight);
+  const latestReal = db.weights().filter(w => !w.demo).at(-1);
+  if (!onboarding.replay || profile.weight !== latestReal?.weight) db.upsertWeight(todayStr(), profile.weight);
   showOnboardingStep(3);
 }
 function finishOnboarding(shoot) {
@@ -444,7 +467,8 @@ function finishOnboarding(shoot) {
   closeOnboarding();
   toast(t('obDone'));
   if (shoot) {
-    if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: true });
+    if (typeof openCaptureChoice === 'function') openCaptureChoice({ mode: 'auto' });
+    else if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: true });
     else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' }); $('[data-upload="0"]')?.click?.(); }
   }
 }

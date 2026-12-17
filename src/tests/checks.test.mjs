@@ -135,7 +135,7 @@ test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, an
 
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.equal(manifest.background_color, '#EDF1EE', 'manifest background_color must be celadon #EDF1EE');
-  assert.equal(manifest.theme_color, '#3F6E5E', 'manifest theme_color must be celadon #3F6E5E');
+  assert.equal(manifest.theme_color, '#EDF1EE', 'manifest theme_color must match light header #EDF1EE');
 
   const headerTag = html.match(/<header\b[^>]*>/)?.[0] || '';
   assert.match(headerTag, /env\(safe-area-inset-top\)/, '<header> must respect safe-area-inset-top');
@@ -235,7 +235,8 @@ test('Task 10 markup & CSS contracts: analysis actions, dataModal 3 tabs, favFor
   // 1. Header quick-return "Today" button, compact 360px layout, & #appMenu onboarding replay
   assert.match(html, /<button\b[^>]*id="todayJumpBtn"[^>]*data-action="date-today"/, 'header must have #todayJumpBtn with data-action="date-today"');
   const headerBlock = html.match(/<header\b[\s\S]*?<\/header>/)?.[0] || '';
-  assert.match(headerBlock, /\bhidden\s+min-\[400px\]:flex\b/, 'decorative camera circle must hide below 400px so #todayJumpBtn fits at 360px');
+  assert.match(headerBlock, /id="brandLogo"/, 'header must expose #brandLogo so non-today view can hide it below 400px');
+  assert.match(allJs, /#brandLogo[\s\S]{0,60}max-\[400px\]:hidden/, 'renderDateChrome must hide #brandLogo below 400px when #todayJumpBtn is shown');
   assert.match(headerBlock, /\bpx-2\.5\s+sm:px-4\b/, 'header must use compact mobile horizontal padding');
   const appMenuBlock = html.match(/id="appMenu"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>\s*<\/header>/)?.[0] || '';
   assert.match(appMenuBlock, /data-action="ob-replay"/, '#appMenu must expose replay onboarding');

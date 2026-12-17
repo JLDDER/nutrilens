@@ -95,7 +95,7 @@ const calcSliderTemplate = s => `
         ${stepButton(s, -1)}
         <input type="text" inputmode="decimal" data-numeric ${s.min < 0 ? 'data-allow-negative' : ''}
           id="calc-num-${s.key}" data-calc="${s.key}" autocomplete="off"
-          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 text-center mono font-bold"
+          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 min-h-[40px] sm:min-h-[36px] text-center mono font-bold"
           aria-describedby="calc-range-hint-${s.key}" />
         ${stepButton(s, 1)}
         ${s.unit === 'unitYrs' ? '<span class="mono text-slate-500 w-8" data-i18n="unitYrs"></span>' : `<span class="mono text-slate-500 w-8">${s.unit}</span>`}
@@ -139,6 +139,7 @@ function renderStaticTemplates() {
 function renderDateChrome(date = selectedDate()) {
   const isToday = date === todayStr();
   $('#todayJumpBtn')?.classList.toggle('hidden', isToday);
+  $('#brandLogo')?.classList.toggle('max-[400px]:hidden', !isToday);
   const note = $('#timelineDateNote');
   if (note) {
     note.classList.toggle('hidden', isToday);
@@ -161,12 +162,15 @@ function renderAll() {
 }
 
 function renderDashboard(dayMeals, goals, date) {
-  const total = sumNutrients(dayMeals);
-  $('#dashboardTitle').textContent = date === todayStr() ? t('dashToday') : t('dashDate', { d: date.slice(5).replace('-', '/') });
+  const total = sumNutrients(dayMeals), isToday = date === todayStr();
+  $('#dashboardTitle').textContent = isToday ? t('dashToday') : t('dashDate', { d: date.slice(5).replace('-', '/') });
   $('#totalCalDisplay').textContent = fmtNum(total.cal);
   $('#goalCalDisplay').textContent = fmtNum(goals.cal);
-  $('#mealCountDisplay').textContent = t(dayMeals.length === 1 ? 'mealsLoggedOne' : 'mealsLogged', { n: dayMeals.length });
-  $('#suggestBtn').classList.toggle('hidden', date !== todayStr());      // suggestions are for what is left of today
+  const countKey = isToday
+    ? (dayMeals.length === 1 ? 'mealsLoggedOne' : 'mealsLogged')
+    : (dayMeals.length === 1 ? 'mealsLoggedDateOne' : 'mealsLoggedDate');
+  $('#mealCountDisplay').textContent = t(countKey, { n: dayMeals.length });
+  $('#suggestBtn').classList.toggle('hidden', !isToday);      // suggestions are for what is left of today
 
   // Same rule as the history table (dayStatus): within ±tolerance counts as "near target".
   const remain = goals.cal - total.cal;
@@ -705,7 +709,7 @@ function renderWeight() {
   if (adaptiveBox) {
     const meals = db.meals(), hasReal = list.some(w => !w.demo) || meals.some(m => !m.demo);
     renderAdaptiveBox(adaptiveBox, estimateAdaptiveTdee(meals, list, db.calcProfile(), todayStr()),
-      { showCard: false, showProgress: true, hasRealData: hasReal });
+      { showCard: true, showProgress: true, hasRealData: hasReal });
   }
   const activeRange = normalizeWeightRange(state.weightRange);
   $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(normalizeWeightRange(b.dataset.range) === activeRange)));
@@ -776,7 +780,7 @@ const numSpan = field => (field === 'weight' || field === 'cal' ? 'col-span-3 sm
 const itemNum = (field, value, labelKey) => `<label class="${numSpan(field)} flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}</span>
   <input type="text" inputmode="decimal" data-numeric data-item="${field}" value="${esc(value)}"
     class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
-           dark:text-slate-100 w-full" /></label>`;
+           dark:text-slate-100 w-full scroll-mb-44 sm:scroll-mb-28" /></label>`;
 const itemScaleChips = (scope, i) => `
   <div class="flex items-center gap-1.5 shrink-0">
     <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="0.5"
@@ -802,7 +806,7 @@ function analysisItemBodyHtml(it, i, n) {
   return `
     <div class="flex items-center gap-2">
       <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
-        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
+        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm scroll-mb-44 sm:scroll-mb-28" />
       <button type="button" data-action="remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
@@ -830,6 +834,14 @@ function analysisItemTemplate(it, i, compact = false, open = false, firstInCours
     ? `<span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="${esc(t('resUncertainTip'))}" aria-hidden="true"></span>`
       + `<span class="sr-only">${esc(t('resUncertainTip'))}</span>`
     : '';
+  const halfQuick = open ? '' : `
+      <button type="button" data-action="scale-item" data-scope="analysis" data-idx="${i}" data-mult="0.5"
+        aria-label="${esc(`${it.name} — ${t('scaleItemHalf')}`)}"
+        class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
+               border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
+               hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
+               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>`;
   return `<div data-idx="${i}" class="py-1.5 first:pt-0 last:pb-0${topCls}">
     <div class="flex items-center gap-1.5 min-w-0">
       <button type="button" data-action="toggle-analysis-row" data-idx="${i}" aria-expanded="${open}"
@@ -842,14 +854,7 @@ function analysisItemTemplate(it, i, compact = false, open = false, firstInCours
         <span data-compact-w class="mono text-xs text-slate-500 dark:text-night-muted shrink-0">${fmtNum(w)} g</span>
         <span data-compact-cal class="mono text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">${fmtNum(n.cal)} kcal</span>
         ${icon('chevron-down', open ? 'text-xs text-slate-400 shrink-0 rotate-180 transition-transform' : 'text-xs text-slate-400 shrink-0 transition-transform')}
-      </button>
-      <button type="button" data-action="scale-item" data-scope="analysis" data-idx="${i}" data-mult="0.5"
-        aria-label="${esc(`${it.name} — ${t('scaleItemHalf')}`)}"
-        class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
-               border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
-               hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
-               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>
+      </button>${halfQuick}
     </div>
     ${open ? `<div class="pt-2.5 mt-1 border-t border-dashed border-slate-200 dark:border-night-border space-y-2">${analysisItemBodyHtml(it, i, n)}</div>` : ''}
   </div>`;
@@ -1081,6 +1086,7 @@ function renderCalcModes(cs, r) {
   $('#calcBfField')?.classList.toggle('hidden', isCustom);
   $('#calcStrategy')?.classList.toggle('hidden', isCustom);
   $('#calcCustomBox')?.classList.toggle('hidden', !isCustom);
+  $('#syncWeightRow')?.classList.toggle('hidden', isCustom);
   const titleEl = $('#calcStrategyTitle');
   if (titleEl) {
     titleEl.dataset.i18n = isCustom ? 'calcCustomTitle' : 'calcStrategyTitle';
@@ -1371,9 +1377,10 @@ function renderVoiceButton() {
   btn.classList.toggle('hidden', !supported);
   if (!supported) return;
   const status = state.voice?.status || 'idle';
+  const starting = Boolean(typeof voiceCtrl !== 'undefined' && voiceCtrl.starting && status === 'idle');
   const ic = $('#voiceNoteIcon'), txt = $('#voiceNoteText');
-  const labelKey = status === 'recording' ? 'voiceStop' : status === 'transcribing' ? 'voiceTranscribing' : 'voiceStart';
-  btn.disabled = status === 'transcribing';
+  const labelKey = status === 'recording' ? 'voiceStop' : status === 'transcribing' ? 'voiceCancel' : 'voiceStart';
+  btn.disabled = starting;
   btn.setAttribute('aria-pressed', String(status === 'recording'));
   btn.setAttribute('aria-label', t(labelKey));
   btn.title = t(labelKey);
@@ -1508,12 +1515,12 @@ function renderRefManage() {
 const editNum = (field, value, labelKey) => `<label class="${numSpan(field)} flex flex-col gap-0.5 text-xs text-slate-500"><span>${t(labelKey)}</span>
   <input type="text" inputmode="decimal" data-numeric data-edit="${field}" value="${esc(value)}"
     class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
-           dark:text-slate-100 w-full" /></label>`;
+           dark:text-slate-100 w-full scroll-mb-28" /></label>`;
 function editRowBodyHtml(it, i) {
   return `
     <div class="flex items-center gap-2">
       <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="${esc(t('foodNameLabel'))}"
-        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
+        class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm scroll-mb-28" />
       <button type="button" data-action="edit-remove-item" data-idx="${i}"
         class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
@@ -1537,6 +1544,14 @@ function editRowTemplate(it, i, compact = false, open = false) {
       editRowBodyHtml(it, i)
     }</div>`;
   }
+  const halfQuick = open ? '' : `
+      <button type="button" data-action="scale-item" data-scope="edit" data-idx="${i}" data-mult="0.5"
+        aria-label="${esc(`${it.name} — ${t('scaleItemHalf')}`)}"
+        class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
+               border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-card
+               hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
+               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>`;
   return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border px-2.5 py-1.5">
     <div class="flex items-center gap-1.5 min-w-0">
       <button type="button" data-action="toggle-edit-row" data-idx="${i}" aria-expanded="${open}"
@@ -1548,14 +1563,7 @@ function editRowTemplate(it, i, compact = false, open = false) {
         <span data-compact-w class="mono text-xs text-slate-500 dark:text-night-muted shrink-0">${fmtNum(Math.round(it.weight))} g</span>
         <span data-compact-cal class="mono text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
         ${icon('chevron-down', open ? 'text-xs text-slate-400 shrink-0 rotate-180 transition-transform' : 'text-xs text-slate-400 shrink-0 transition-transform')}
-      </button>
-      <button type="button" data-action="scale-item" data-scope="edit" data-idx="${i}" data-mult="0.5"
-        aria-label="${esc(`${it.name} — ${t('scaleItemHalf')}`)}"
-        class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
-               border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-card
-               hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
-               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>
+      </button>${halfQuick}
     </div>
     ${open ? `<div class="pt-2.5 mt-1 border-t border-dashed border-slate-200 dark:border-night-border space-y-2">${editRowBodyHtml(it, i)}</div>` : ''}
   </div>`;
@@ -1705,6 +1713,21 @@ const USAGE_KIND_LABEL = {
 function diagTopSectionHtml(s, isPaid) {
   const sep = lang === 'zh' ? '・' : ' · ';
   const boxCls = 'rounded-lg bg-white dark:bg-night-card border border-slate-200 dark:border-night-border p-3 min-w-0';
+  const cdChips = s.activeCooldowns.length
+    ? `<div class="flex flex-wrap gap-1.5">${s.activeCooldowns.map(c =>
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs tabular-nums
+         bg-amber-50 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800/60
+         text-amber-800 dark:text-amber-300"><span translate="no">${esc(shortModel(c.model))}</span>${sep}${t('usageCooldownMin', { n: fmtNum(c.remainMin) })}</span>`).join('')}</div>`
+    : `<p class="text-xs text-emerald-700 dark:text-emerald-400">${t('usageCooldownAllReady')}</p>`;
+  const cooldownCard = `
+    <div class="${boxCls} space-y-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageCooldownTitle')}</span>
+        ${s.activeCooldowns.length ? `<button type="button" data-action="clear-cooldown"
+          class="btn btn-soft text-xs px-2.5 py-1 min-h-[36px] shrink-0 whitespace-nowrap">${t('btnClearCooldown')}</button>` : ''}
+      </div>
+      ${cdChips}
+    </div>`;
   if (isPaid) {
     const fxDateTxt = s.fx.sourceDate ? s.fx.sourceDate.slice(5).replace('-', '/') : '';
     const fxNote = s.fx.cached && fxDateTxt
@@ -1729,7 +1752,8 @@ function diagTopSectionHtml(s, isPaid) {
           </div>
         </div>
       </div>
-      <p class="text-xs text-slate-500 dark:text-night-muted tabular-nums text-pretty">${esc(fxNote)}</p>`;
+      <p class="text-xs text-slate-500 dark:text-night-muted tabular-nums text-pretty">${esc(fxNote)}</p>
+      ${s.activeCooldowns.length ? cooldownCard : ''}`;
   }
   const todayChips = s.today.byModel.length
     ? `<div class="flex flex-wrap gap-1.5">${s.today.byModel.map(x =>
@@ -1738,12 +1762,6 @@ function diagTopSectionHtml(s, isPaid) {
         <span translate="no">${esc(shortModel(x.model))}</span>
         <b class="text-emerald-700 dark:text-emerald-300">${fmtNum(x.calls)}</b></span>`).join('')}</div>`
     : `<p class="text-xs text-slate-500 dark:text-night-muted">${t('usageFreeNoneToday')}</p>`;
-  const cdChips = s.activeCooldowns.length
-    ? `<div class="flex flex-wrap gap-1.5">${s.activeCooldowns.map(c =>
-      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs tabular-nums
-         bg-amber-50 dark:bg-amber-950/60 border border-amber-200/80 dark:border-amber-800/60
-         text-amber-800 dark:text-amber-300"><span translate="no">${esc(shortModel(c.model))}</span>${sep}${t('usageCooldownMin', { n: fmtNum(c.remainMin) })}</span>`).join('')}</div>`
-    : `<p class="text-xs text-emerald-700 dark:text-emerald-400">${t('usageCooldownAllReady')}</p>`;
   return `
     <div class="${boxCls} space-y-2">
       <div class="flex items-center justify-between gap-2">
@@ -1752,14 +1770,7 @@ function diagTopSectionHtml(s, isPaid) {
       </div>
       ${todayChips}
     </div>
-    <div class="${boxCls} space-y-2">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageCooldownTitle')}</span>
-        ${s.activeCooldowns.length ? `<button type="button" data-action="clear-cooldown"
-          class="btn btn-soft text-xs px-2.5 py-1 min-h-[36px] shrink-0 whitespace-nowrap">${t('btnClearCooldown')}</button>` : ''}
-      </div>
-      ${cdChips}
-    </div>`;
+    ${cooldownCard}`;
 }
 
 /** Renders the local API Cost & Free-Quota mini dashboard inside #dataPanel-advanced (hidden on Claude builds). */

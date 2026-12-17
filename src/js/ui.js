@@ -436,6 +436,7 @@ const dirtyGuard = {
 };
 const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysis?.refining
   || !!state.analysisDirty || dirtyGuard.anyDirty()
+  || (typeof validation !== 'undefined' && !!validation?.ctrl)
   || (typeof hasDegradedDraftWork === 'function' && hasDegradedDraftWork());
 function onBeforeUnload(e) {
   if (!hasUnsavedWork()) return;
@@ -477,11 +478,14 @@ function togglePasswordVisibility(btn) {
   setPasswordVisible(input, btn, input.type === 'password');
 }
 
+const syncBodyModalClass = () => document.body?.classList?.toggle('has-modal', $$('.modal.open').length > 0);
 const modal = {
   seq: 0,
   /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
   onClose: {
     goalModal: () => { state.calcInit = null; },
+    cameraModal: () => { if (typeof burstCamera !== 'undefined' && typeof burstCamera.onModalClosed === 'function') burstCamera.onModalClosed(); },
+    validateModal: () => { if (typeof validation !== 'undefined' && validation?.ctrl) validation.ctrl.abort('USER'); },
     mealModal: () => {
       const fromFavorites = !!state.editing?.favId;
       state.editing = null;
@@ -504,6 +508,7 @@ const modal = {
     if (!keepToast) clearToasts();                              // a stale toast must not cover the dialog
     const el = $('#' + id); if (!el) return;
     if (!el.classList.contains('open')) { el.classList.add('open'); scrollLock.lock(); }
+    syncBodyModalClass();
     dialogA11y.activate(el, { initialFocus });
   },
   close({ restoreFocus = true } = {}) {
@@ -517,6 +522,7 @@ const modal = {
       dialogA11y.deactivate(m, { restoreFocus });
       modal.onClose[m.id]?.();
     });
+    syncBodyModalClass();
   },
   requestClose(id = null) {
     const open = $$('.modal.open');
@@ -588,7 +594,9 @@ function undoable() {
           }
           save[kind](list);
         }
-        renderAll(); toast(undoneMessage || t('undone'));
+        renderAll();
+        if (typeof renderFavManage === 'function' && modal.isOpen('dataModal')) renderFavManage();
+        toast(undoneMessage || t('undone'));
       } });
     }
   };

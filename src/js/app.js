@@ -16,7 +16,12 @@
 const mealTime = {
   auto: true,
   current: () => (mealTime.auto ? nowTime() : $('#mealTimeInput').value || nowTime()),
-  refresh() { const el = $('#mealTimeInput'); if (mealTime.auto && el) el.value = nowTime(); },
+  refresh() {
+    const el = $('#mealTimeInput');
+    if (!mealTime.auto || !el || document.activeElement === el) return;
+    const next = nowTime();
+    if (el.value !== next) el.value = next;
+  },
   reset() { mealTime.auto = true; mealTime.refresh(); }
 };
 function setSelectedDate(date) {
@@ -140,7 +145,12 @@ function openJobResult(id, el, { scroll = true } = {}) {
 function setPortion(percent) {
   state.portion = percent / 100;
   const sl = $('#portionSlider'), pctEl = $('#portionPctText');
-  if (sl) sl.value = percent;
+  if (sl) {
+    sl.value = percent;
+    const min = num(sl.min, 10), max = num(sl.max, 200);
+    const pct = max > min ? clamp(((percent - min) / (max - min)) * 100, 0, 100) : 0;
+    sl.style?.setProperty?.('--progress', `${pct}%`);
+  }
   if (pctEl) pctEl.textContent = percent + '%';
   $$('[data-action="portion"]').forEach(b => {
     const on = Number(b.dataset.pct) === percent;
@@ -388,6 +398,7 @@ function finishClearedAnalysis(a) {
 }
 
 function saveAnalysisAsMeal() {
+  if (mergingMeal) return;
   const a = state.analysis; if (!a) return;
   const validItems = a.items.filter(it => String(it.name || '').trim());
   if (!validItems.length) return toast(t('mealNeedItem'), 'error');
@@ -411,6 +422,9 @@ function saveAnalysisAsMeal() {
 }
 
 let mergingMeal = false;
+function setSaveMergeBusy(busy) {
+  $$('[data-action="save-meal"], #mergeMealBtn').forEach(b => { b.disabled = busy; });
+}
 async function mergeAnalysisIntoExisting(el) {
   const a = state.analysis; if (!a || mergingMeal) return;
   const validItems = a.items.filter(it => String(it.name || '').trim());
@@ -422,6 +436,7 @@ async function mergeAnalysisIntoExisting(el) {
     || findMergeableMeal(initialMeals, date, time);
   if (!initialTarget) return saveAnalysisAsMeal();
   mergingMeal = true;
+  setSaveMergeBusy(true);
   let newPhotoId = null;
   try {
     const editedName = $('#resMealName')?.value.trim() || a.name;
@@ -487,6 +502,7 @@ async function mergeAnalysisIntoExisting(el) {
     });
   } finally {
     mergingMeal = false;
+    setSaveMergeBusy(false);
   }
 }
 
@@ -812,6 +828,7 @@ function logWeightFromForm() {
     return;
   }
   setFieldError(input, errEl, '');
+  if (input) { input.value = kg; input.blur?.(); }
   // The calculator profile keeps the weight the goals were computed from (recalcReminder compares with it);
   // the goal modal pre-fills the latest logged weight instead.
   toast(t('weightLogged', { d: selectedDate() === todayStr() ? t('today') : selectedDate().slice(5).replace('-', '/'), w: kg })); renderAll();
@@ -839,7 +856,7 @@ function logWaistFromForm() {
   const cm = saveWaist(input.value || input.placeholder);
   if (!cm) { setFieldError(input, errEl, t('waistInvalid')); input?.focus?.(); return; }
   setFieldError(input, errEl, '');
-  if (input) input.value = cm;
+  if (input) { input.value = cm; input.blur?.(); }
   toast(t('waistLogged', { d: selectedDate() === todayStr() ? t('today') : selectedDate().slice(5).replace('-', '/'), cm }));
   renderWeight();
 }
@@ -1017,7 +1034,9 @@ function applyGoals() {
   db.clearRecalcSnooze();
   if (typeof onboarding !== 'undefined' && onboarding?.form) onboarding.form.autoFatApplied = false;
   // Record weight to today (matching goal effective date) only when it changed from the latest real weigh-in.
-  if ($('#syncWeightOnSaveGoal')?.checked && draft.weight !== latestReal?.weight) saveWeight(draft.weight, todayStr());
+  if (draft.goalMode !== 'custom' && $('#syncWeightOnSaveGoal')?.checked && draft.weight !== latestReal?.weight) {
+    saveWeight(draft.weight, todayStr());
+  }
   modal.close(); toast(t('goalApplied', { ...goals, cal: fmtNum(goals.cal) })); renderAll();
   return true;
 }
@@ -1074,7 +1093,7 @@ function clearAll() {
   db.saveScaleRefs([]); db.saveScaleRefsOn([]);
   store.del(STORAGE_KEYS.suggestPrefs); store.del(STORAGE_KEYS.suggestCache); store.del(STORAGE_KEYS.validation);
   store.del(STORAGE_KEYS.reminders);
-  apiUsage.clear(); fxCache.clear(); modelCooldown.reset();
+  apiUsage.clear(); fxCache.clear(); modelCooldown.reset(); perfLog.clear();
   db.saveCalcProfile({ ...DEFAULT_CALC });
   db.resetGoals(goalsFromMacros(computeMacros(DEFAULT_CALC)));
   liveJobs.forEach(ctrl => ctrl.abort('USER'));
@@ -1195,23 +1214,35 @@ function openApiModal() {
   modal.open('apiModal');
   if (!IS_CLAUDE && key.trim().length > 10) verifyKey(true);
 }
+let verifyKeySeq = 0;
 async function verifyKey(silent = false) {
   const key = $('#apiKeyInput').value.trim(), status = $('#apiVerifyStatus'), spinner = $('#verifyIcon');
+  const btn = $('[data-action="verify-key"]');
   if (!key) { if (!silent) toast(t('needKey'), 'error'); return; }
-  spinner.classList.add('animate-spin'); status.classList.remove('hidden');
+  const seq = ++verifyKeySeq;
+  if (btn) btn.disabled = true;
+  spinner?.classList?.add('animate-spin'); status?.classList?.remove('hidden');
   setStatus(status, 'text-slate-500', `${icon('loader', 'animate-spin')}<span>${t('verifying')}</span>`);
   try {
     const models = await gemini.listModels(key);
+    if (seq !== verifyKeySeq) return;
     fillModelSelect(models, modalModel());
     if (silent && !dirtyGuard.isDirty('apiModal') && modal.isOpen('apiModal')) dirtyGuard.reset('apiModal', apiDraftSnapshot());
     await ensureKeyTier(key, { models, force: !silent });
+    if (seq !== verifyKeySeq) return;
     renderTierStatus();
     setStatus(status, 'text-emerald-600 dark:text-emerald-400', `${icon('circle-check')}<span>${esc(t('verifyOk', { n: models.length }))}</span>`);
     if (!silent) toast(t('modelListUpdated'));
   } catch (err) {
+    if (seq !== verifyKeySeq) return;
     setStatus(status, 'text-rose-600 dark:text-rose-300', `${icon('circle-alert')}<span>${esc(t('verifyFail', { m: err.message }))}</span>`);
     if (!silent) toast(err.message, 'error');
-  } finally { spinner.classList.remove('animate-spin'); }
+  } finally {
+    if (seq === verifyKeySeq) {
+      spinner?.classList?.remove('animate-spin');
+      if (btn) btn.disabled = false;
+    }
+  }
 }
 async function redetectTier() {
   if (IS_CLAUDE) return;
@@ -1334,7 +1365,11 @@ function switchDataTab(tab) {
     }
   }
 }
-function jumpToDate(date) { switchTab('today', { syncUrl: false }); setSelectedDate(date); }
+function jumpToDate(date) {
+  switchTab('today', { syncUrl: false });
+  setSelectedDate(date);
+  window.scrollTo?.({ top: 0, behavior: scrollBehavior() });
+}
 
 
 /* ── 11. Event wiring ───────────────────────────────────────────────── */
@@ -1384,17 +1419,32 @@ const ACTIONS = {
   'pick-food-row': el => pickFoodRow(el.dataset.scope, el.dataset.key),
   'delete-meal-edit': deleteMealFromEditor,
   // photos, local draft, burst camera & analysis
-  'capture-burst': () => burstCamera.open(),
+  'capture-choice-burst': () => pickCaptureChoice('burst'),
+  'capture-choice-gallery': () => pickCaptureChoice('gallery'),
+  'capture-burst': () => burstCamera.open({ mode: 'auto' }),
   'capture-gallery': () => { pendingIngestMode = 'auto'; $('#galleryInput')?.click?.(); },
   'camera-shutter': () => burstCamera.shoot(),
   'camera-done': () => burstCamera.finish(),
-  'camera-system': () => { burstCamera.stop(); modal.close(); pendingIngestMode = 'auto'; $('#cameraInput')?.click?.(); },
+  'camera-system': () => {
+    const mode = burstCamera.ingestMode || 'auto';
+    burstCamera.stop();
+    if (modal.isOpen('cameraModal')) modal.close();
+    pendingIngestMode = mode;
+    $('#cameraInput')?.click?.();
+  },
+  'camera-pick-gallery': () => {
+    const mode = burstCamera.ingestMode || 'auto';
+    burstCamera.stop();
+    if (modal.isOpen('cameraModal')) modal.close();
+    pendingIngestMode = mode;
+    $('#galleryInput')?.click?.();
+  },
   'camera-del-shot': el => burstCamera.deleteShot(el.dataset.pid),
   'draft-assign': el => assignPoolPhoto(el.dataset.pid),
   'draft-quick': el => openQuickPhoto(el.dataset.pid),
   'draft-set-target': el => setActiveDraftGroup(el.dataset.gid),
   'draft-new-group': () => addDraftGroup(),
-  'draft-next-course': () => { pendingIngestMode = 'new-group'; $('#galleryInput')?.click?.(); },
+  'draft-next-course': () => openCaptureChoice({ mode: 'new-group' }),
   'draft-split-each': splitEachPoolToGroups,
   'draft-merge-up': el => mergeDraftGroupUp(el.dataset.gid),
   'draft-discard-pool': discardUnselectedPool,
@@ -1510,7 +1560,11 @@ const INPUT_HANDLERS = {
   customModelInput: () => { $('#currentModelTag').textContent = modalModelTagText(modalModel()); renderTierStatus(); syncApiDirty(); },
   apiKeyInput: () => { $('#apiVerifyStatus').classList.add('hidden'); renderTierStatus(); syncApiDirty(); },
   analysisModeSelect: syncApiDirty,
-  obKey: () => { onboarding.form.keyStatus = null; $('#obKeyStatus').innerHTML = ''; },
+  obKey: () => {
+    onboarding.form.keyStatus = null;
+    $('#obKeyStatus').innerHTML = '';
+    if (typeof syncOnboardingKeyActions === 'function') syncOnboardingKeyActions();
+  },
   dailyWeightInput: el => setFieldError(el, $('#weightError'), ''),
   dailyWaistInput: el => setFieldError(el, $('#waistError'), ''),
   newFavName: el => setFieldError(el, $('#favError'), ''),
@@ -1548,7 +1602,7 @@ const CHANGE_HANDLERS = {
   }
 };
 Object.assign(modal.onClose, {
-  cameraModal: () => burstCamera.stop(),
+  cameraModal: () => burstCamera.onModalClosed(),
   photoQuickModal: () => { quickPhotoPid = null; }
 });
 const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, waistForm: logWaistFromForm, favForm: addFavoriteFromForm, refForm: addRefFromForm };
@@ -1706,9 +1760,13 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => {
     screenWakeLock.sync();
     if (document.hidden) {
-      burstCamera.stop();
+      cancelVoiceRecording();
       if (modal.isOpen('cameraModal')) burstCamera.finish();
+      else burstCamera.stop();
     } else { tabTitle.reset(); resumeInterruptedJobs(); }
+  });
+  ['#galleryInput', '#cameraInput'].forEach(sel => {
+    $(sel)?.addEventListener?.('cancel', () => { pendingIngestMode = 'auto'; });
   });
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', () => {
