@@ -12,9 +12,11 @@ const state = {
   imageInfo: [null, null, null],     // size info for diagnostics
   /** The analysis result currently open in the editor, or null. `dirty` = edited since opening. */
   analysis: null,
+  analysisExpandedIdx: -1,           // expanded item row when analysis uses compact accordion (>= 6 items)
   portion: 1,                        // "portion eaten" slider, 0.1 – 1.5
   /** Saved meal being edited in #mealModal: { mealId, items } or null. */
   editing: null,
+  editExpandedIdx: -1,               // expanded item row when #mealModal uses compact accordion (>= 6 items)
   /** @type {AnalysisJob[]} persisted analysis queue */
   jobs: [],
   /** Calculator values while the goal modal is open; discarded on Cancel. */
@@ -432,7 +434,9 @@ const dirtyGuard = {
     return false;
   }
 };
-const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysis?.refining || !!state.analysisDirty || dirtyGuard.anyDirty();
+const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysis?.refining
+  || !!state.analysisDirty || dirtyGuard.anyDirty()
+  || (typeof hasDegradedDraftWork === 'function' && hasDegradedDraftWork());
 function onBeforeUnload(e) {
   if (!hasUnsavedWork()) return;
   e.preventDefault();
@@ -570,7 +574,7 @@ function undoable() {
       });
       return this;
     },
-    commit(message) {
+    commit(message, undoneMessage = null) {
       const after = Object.fromEntries(['meals', 'favs'].map(kind => [kind, new Map(read[kind]().map(x => [x.id, x]))]));
       toast(message, 'success', { label: t('undo'), run: () => {
         for (const kind of ['meals', 'favs']) {
@@ -584,7 +588,7 @@ function undoable() {
           }
           save[kind](list);
         }
-        renderAll(); toast(t('undone'));
+        renderAll(); toast(undoneMessage || t('undone'));
       } });
     }
   };

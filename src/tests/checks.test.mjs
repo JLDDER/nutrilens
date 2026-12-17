@@ -31,7 +31,7 @@ test('index.html <script src="js/..."> order matches scripts.json 100%', () => {
   const htmlScripts = matches(html, /<script\s+src="(js\/[^"]+)"><\/script>/g);
   assert.deepEqual(htmlScripts, JS_FILES);
   assert.equal(new Set(JS_FILES).size, JS_FILES.length, 'scripts.json must not contain duplicates');
-  assert.equal(JS_FILES.length, 18, 'scripts.json should define the 18 ordered modules');
+  assert.equal(JS_FILES.length, 19, 'scripts.json should define the 19 ordered modules');
 });
 
 test('non-photos modules never directly reference photos.* or photoStore.* (use photoHooks)', () => {
@@ -423,8 +423,8 @@ test('root production artifacts stay in sync with src/ (index.html, manifest.web
   for (let i = 0; i < inlineScripts.length; i++) {
     assert.doesNotThrow(() => new vm.Script(inlineScripts[i]), `inlined <script> #${i} in root index.html failed syntax parse`);
   }
-  assert.ok(Buffer.byteLength(rootHtml, 'utf8') < 780 * 1024,
-    `minified root index.html should stay < 780 KB, got ${Math.round(Buffer.byteLength(rootHtml, 'utf8') / 1024)} KB`);
+  assert.ok(Buffer.byteLength(rootHtml, 'utf8') < 860 * 1024,
+    `minified root index.html should stay < 860 KB, got ${Math.round(Buffer.byteLength(rootHtml, 'utf8') / 1024)} KB`);
 
   // manifest.webmanifest and icons/icon.svg (plus all icons/* and images/*) must match src/
   assert.equal(readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'), read('manifest.webmanifest'),

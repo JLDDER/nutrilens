@@ -20,18 +20,18 @@ async function handleImage(file, idx, inputEl = null) {
   state.thumbs[idx] = out.thumb || null;
   state.imageInfo[idx] = out.info;
   const preview = $('#preview' + idx);
-  preview.src = out.data; preview.alt = t(UPLOAD_SLOTS[idx].title);
-  preview.classList.remove('hidden'); $('#placeholder' + idx).classList.add('hidden');
-  $('#clearBtn' + idx).classList.replace('hidden', 'flex');
+  if (preview) { preview.src = out.data; preview.alt = t(UPLOAD_SLOTS[idx].title); preview.classList.remove('hidden'); }
+  $('#placeholder' + idx)?.classList.add('hidden');
+  $('#clearBtn' + idx)?.classList.replace('hidden', 'flex');
   renderUploadSlots();
 }
 function clearImage(idx) {
   state.images[idx] = null; state.keptImages[idx] = null; state.imageFiles[idx] = null;
   state.thumbs[idx] = null; state.imageInfo[idx] = null;
   const preview = $('#preview' + idx);
-  preview.removeAttribute('src'); preview.classList.add('hidden');
-  $('#placeholder' + idx).classList.remove('hidden');
-  $('#clearBtn' + idx).classList.replace('flex', 'hidden');
+  if (preview) { preview.removeAttribute('src'); preview.classList.add('hidden'); }
+  $('#placeholder' + idx)?.classList.remove('hidden');
+  $('#clearBtn' + idx)?.classList.replace('flex', 'hidden');
   const input = $(`[data-upload="${idx}"]`); if (input) input.value = '';
   renderUploadSlots();
 }
@@ -53,17 +53,47 @@ function resetCaptureForm() {
 
 async function upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles) {
   const { labelMaxDim } = CONFIG.image;
-  await Promise.all(activeSlots.map(async (slot, k) => {
-    const info = imageInfo[k], file = snapFiles[k];
+  for (let k = 0; k < activeSlots.length; k++) {
+    const slot = activeSlots[k], info = imageInfo[k], file = snapFiles[k];
     const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
-    if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) return;
+    if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) continue;
     const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
     if (upgraded) { images[k] = upgraded.data; imageInfo[k] = { ...upgraded.info, slot }; }
-  }));
+  }
+}
+
+/** Atomic job commit: saves photos to IDB and persists job queue before running onCommitted (e.g. clearing drafts). */
+async function enqueuePreparedJob(job, persistedImages, { queueOffline = false, onCommitted = null } = {}) {
+  if (persistedImages.length) {
+    const saved = await photoHooks.saveForJob(job, persistedImages);
+    if (queueOffline && saved === false) {
+      toast(t('storageFail'), 'error');
+      return false;
+    }
+  }
+  state.jobs.push(job);
+  if (!persistJobs()) {
+    state.jobs.pop();
+    renderJobs();
+    return false;
+  }
+  if (typeof onCommitted === 'function') await onCommitted();
+  renderJobs();
+  if (queueOffline) {
+    toast(t('offlineQueued'));
+    if (!isOffline()) flushOfflineQueue();
+    return true;
+  }
+  if (!IS_CLAUDE) toast(t('jobQueued'));   // the Claude build's card says it already
+  runJob(job);
+  return true;
 }
 
 async function submitAnalysis() {
   if (submitAnalysis.busy) return;
+  if (typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos()) {
+    return submitDraftAnalysis();
+  }
   const activeSlots = state.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
   const note = $('#mealNoteInput').value.trim();
   const apiKey = db.apiKey();
@@ -82,7 +112,7 @@ async function submitAnalysis() {
   if (!queueOffline) resetCaptureForm();
   const images = [...snapImages];
   const imageInfo = activeSlots.map((slot, k) => (snapInfo[k] ? { ...snapInfo[k], slot } : null));
-  submitAnalysis.busy = queueOffline;
+  submitAnalysis.busy = true;
   try {
     if (hasNutritionLabel) await upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles);
     /** @type {AnalysisJob} */
@@ -96,26 +126,10 @@ async function submitAnalysis() {
     const persistedImages = activeSlots
       .map((slot, k) => ((hasNutritionLabel || slot === CONFIG.image.labelSlot) ? images[k] : (snapKept[k] || images[k])))
       .filter(Boolean);
-    if (queueOffline) {
-      if (persistedImages.length && (await photoHooks.saveForJob(job, persistedImages)) === false) {
-        toast(t('storageFail'), 'error');
-        return;
-      }
-      state.jobs.push(job);
-      if (!persistJobs()) {
-        state.jobs.pop();
-        renderJobs();
-        return;
-      }
-      resetCaptureForm();
-      renderJobs(); toast(t('offlineQueued'));
-      if (!isOffline()) { flushOfflineQueue(); return; }
-      return;
-    }
-    state.jobs.push(job);
-    photoHooks.saveForJob(job, persistedImages);
-    persistJobs(); renderJobs(); if (!IS_CLAUDE) toast(t('jobQueued'));   // the Claude build's card says it already
-    runJob(job);
+    await enqueuePreparedJob(job, persistedImages, {
+      queueOffline,
+      onCommitted: queueOffline ? () => resetCaptureForm() : null
+    });
   } finally {
     submitAnalysis.busy = false;
   }
@@ -148,7 +162,8 @@ const screenWakeLock = {
 
 function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
   const aborted = err.name === 'AbortError' || ctrl.signal.aborted;
-  const timedOut = aborted && ctrl.signal.reason === 'TIMEOUT';
+  const timedOut = Boolean(err?.batchTimedOut) || (aborted && ctrl.signal.reason === 'TIMEOUT');
+  const timeoutSec = Math.round((err?.timeoutMs || totalTimeoutMs) / 1000);
   if (wasQueued && !aborted && !err.status && isOffline()) {
     job.status = 'queued';
     job.error = null;
@@ -168,11 +183,102 @@ function handleRunJobError(job, rec, err, { ctrl, wasQueued, totalTimeoutMs }) {
   }
   job.autoResumePending = false;
   job.status = aborted && !timedOut ? 'cancelled' : 'error';
-  job.error = timedOut ? t('analysisTimeout', { n: totalTimeoutMs / 1000 })
+  job.error = timedOut ? t('analysisTimeout', { n: timeoutSec })
     : aborted ? t('analysisCancelled') : friendlyError(err);
   rec.outcome = timedOut ? 'timeout' : aborted ? 'cancelled' : 'error';
   rec.error = String(err.message || err).slice(0, 300);
   if (job.status === 'error') toast(job.error, 'error');
+}
+
+function shapeJobResult(result, { angleCount, refCount, totalMs }) {
+  return {
+    name: String(result.name || '').slice(0, 120),
+    reasoning: String(result.reasoning || ''),
+    angleCount, refCount,
+    modelUsed: result.modelUsed, meta: result.meta, isDemo: !!result.isDemo, precise: !!result.precise, totalMs,
+    items: result.items.map(({ name, weight, cal, p, c, f, src, range, groupIdx, groupLabel, sharePct }) => ({
+      name, weight, cal, p, c, f,
+      ...(src ? { src, range } : {}),
+      ...(Number.isInteger(groupIdx) ? { groupIdx } : {}),
+      ...(groupLabel ? { groupLabel } : {}),
+      ...(Number.isFinite(sharePct) && sharePct !== 100 ? { sharePct } : {})
+    }))
+  };
+}
+
+/** Runs a multi-course BatchJob sequentially with per-group timeouts, checkpoints and resume skipping. */
+async function runBatchGroups(job, { apiKey, mode, ctrl, rec }) {
+  const total = job.groups.length;
+  for (let gi = 0; gi < total; gi++) {
+    const g = job.groups[gi];
+    if (g.status === 'done' && g.result && Array.isArray(g.result.items)) continue;
+    if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+    const offset = Math.max(0, Math.floor(num(g.photoOffset, 0)));
+    const count = Math.max(0, Math.floor(num(g.photoCount, 0)));
+    const gImgs = (job.images || []).slice(offset, offset + count);
+    const gFlags = Array.isArray(g.labelFlags) && g.labelFlags.length === gImgs.length ? g.labelFlags : null;
+    const gHasLabel = gFlags ? gFlags.some(Boolean) : Boolean(g.hasNutritionLabel);
+    const gNote = [g.note, job.note].filter(Boolean).join('；');
+    const subJob = {
+      id: `${job.id}-g${gi + 1}`, date: job.date, time: g.time || job.time, note: gNote,
+      images: gImgs, slots: gImgs.map((_, k) => k), labelFlags: gFlags, hasNutritionLabel: gHasLabel,
+      refs: job.refs || [], lang: job.lang, imageInfo: (job.imageInfo || []).slice(offset, offset + count)
+    };
+    job.batchProgress = { cur: gi + 1, total };
+    job.stage = 1;
+    renderJobs();
+
+    const gCtrl = new AbortController();
+    const forwardAbort = () => gCtrl.abort(ctrl.signal.reason);
+    ctrl.signal.addEventListener('abort', forwardAbort, { once: true });
+    const gStarted = Date.now(), runStart = rec.runs.length;
+    let gTimer = null, gTimeoutMs = jobTimeoutMs(mode, null, IS_CLAUDE ? 0 : modelTimeoutFor(job.model));
+    try {
+      const gRoute = apiKey ? await resolveJobRoute(apiKey, subJob, { signal: gCtrl.signal }) : null;
+      const gModel = gRoute ? gRoute.model : job.model;
+      if (gRoute) {
+        job.model = gModel;
+        rec.model = gModel;
+        rec.route = gRoute.routeKind;
+        gTimeoutMs = jobTimeoutMs(mode, gRoute.thinkingLevel, gRoute.timeoutMs || 0);
+      }
+      gTimer = armTimeout(() => gCtrl.abort('TIMEOUT'), gTimeoutMs);
+      const gRes = await analyzeJob(subJob, {
+        apiKey, model: gModel, signal: gCtrl.signal, rec, mode,
+        backups: gRoute?.backups, thinkingLevel: gRoute?.thinkingLevel ?? null, timeoutMs: gRoute?.timeoutMs ?? null,
+        autoMode: !!gRoute?.auto, freeModel: gRoute?.freeModel ?? null, routeKind: gRoute?.routeKind ?? null,
+        onStage: n => { job.stage = n; renderJobs(); },
+        onStatus: info => {
+          job.liveStatus = { ...info, batchCur: gi + 1, batchTotal: total };
+          if (typeof updateJobStatusEl === 'function') updateJobStatusEl(job.id, job);
+        }
+      });
+      g.result = shapeJobResult(gRes, { angleCount: gImgs.length, refCount: job.refs?.length || 0, totalMs: Date.now() - gStarted });
+      if (rec.precise) {
+        if (!Array.isArray(rec.preciseGroups)) rec.preciseGroups = [];
+        rec.preciseGroups.push({ group: gi, ...rec.precise });
+      }
+      g.status = 'done';
+      g.error = null;
+      persistJobs();
+    } catch (err) {
+      if (!ctrl.signal.aborted && gCtrl.signal.aborted && gCtrl.signal.reason === 'TIMEOUT') {
+        err.batchTimedOut = true;
+        err.timeoutMs = gTimeoutMs;
+      }
+      g.status = 'error';
+      g.error = String(err?.message || err).slice(0, 200);
+      throw err;
+    } finally {
+      clearTimeout(gTimer);
+      ctrl.signal.removeEventListener('abort', forwardAbort);
+      for (let ri = runStart; ri < rec.runs.length; ri++) rec.runs[ri].group = gi;
+    }
+  }
+  const merged = mergeBatchGroupResults(job.groups.map((g, idx) => ({
+    groupIdx: idx, label: g.label, time: g.time, sharePct: g.sharePct, result: g.result, photoCount: g.photoCount
+  })), { lang: job.lang });
+  return shapeJobResult(merged, { angleCount: merged.angleCount, refCount: job.refs?.length || 0, totalMs: merged.totalMs });
 }
 
 async function runJob(job) {
@@ -184,35 +290,38 @@ async function runJob(job) {
 
   const startedAt = Date.now();
   const rec = createDiagnosticRecord(job, model, apiKey ? 'api' : 'demo', mode);
+  if (Array.isArray(job.groups) && job.groups.length > 1) rec.groupCount = job.groups.length;
   const onVisibility = () => rec.visibility.push({ atMs: Date.now() - startedAt, state: document.visibilityState });
   document.addEventListener('visibilitychange', onVisibility);
   const ctrl = new AbortController(); liveJobs.set(job.id, ctrl);
   screenWakeLock.sync();
 
   try {
-    const route = apiKey ? await resolveJobRoute(apiKey, job, { signal: ctrl.signal }) : null;
-    if (route) {
-      model = route.model;
-      job.model = model;
-      rec.model = model;
-      rec.route = route.routeKind;
-      totalTimeoutMs = jobTimeoutMs(mode, route.thinkingLevel, route.timeoutMs || 0);
+    if (Array.isArray(job.groups) && job.groups.length >= 2) {
+      job.result = await runBatchGroups(job, { apiKey, mode, ctrl, rec });
+      job.result.totalMs = Date.now() - startedAt;
+    } else {
+      const route = apiKey ? await resolveJobRoute(apiKey, job, { signal: ctrl.signal }) : null;
+      if (route) {
+        model = route.model;
+        job.model = model;
+        rec.model = model;
+        rec.route = route.routeKind;
+        totalTimeoutMs = jobTimeoutMs(mode, route.thinkingLevel, route.timeoutMs || 0);
+      }
+      timeout = armTimeout(() => ctrl.abort('TIMEOUT'), totalTimeoutMs);
+      const rawRes = await analyzeJob(job, {
+        apiKey, model, signal: ctrl.signal, rec, mode,
+        backups: route?.backups, thinkingLevel: route?.thinkingLevel ?? null, timeoutMs: route?.timeoutMs ?? null,
+        autoMode: !!route?.auto, freeModel: route?.freeModel ?? null, routeKind: route?.routeKind ?? null,
+        onStage: n => { job.stage = n; renderJobs(); },
+        onStatus: info => { job.liveStatus = info; if (typeof updateJobStatusEl === 'function') updateJobStatusEl(job.id, job); }
+      });
+      const singleShare = Array.isArray(job.groups) && job.groups.length === 1 ? job.groups[0].sharePct : 100;
+      const result = singleShare && singleShare !== 100 ? applyGroupShare(rawRes, singleShare) : rawRes;
+      job.result = shapeJobResult(result, { angleCount: job.images.length, refCount: job.refs?.length || 0, totalMs: Date.now() - startedAt });
     }
-    timeout = armTimeout(() => ctrl.abort('TIMEOUT'), totalTimeoutMs);
-    const result = await analyzeJob(job, {
-      apiKey, model, signal: ctrl.signal, rec, mode,
-      backups: route?.backups, thinkingLevel: route?.thinkingLevel ?? null, timeoutMs: route?.timeoutMs ?? null,
-      autoMode: !!route?.auto, freeModel: route?.freeModel ?? null, routeKind: route?.routeKind ?? null,
-      onStage: n => { job.stage = n; renderJobs(); },
-      onStatus: info => { job.liveStatus = info; if (typeof updateJobStatusEl === 'function') updateJobStatusEl(job.id, job); }
-    });
-    job.result = {
-      name: String(result.name || '').slice(0, 120), reasoning: String(result.reasoning || ''), angleCount: job.images.length,
-      refCount: job.refs?.length || 0,
-      modelUsed: result.modelUsed, meta: result.meta, isDemo: !!result.isDemo, precise: !!result.precise, totalMs: Date.now() - startedAt,
-      items: result.items.map(({ name, weight, cal, p, c, f, src, range }) => ({ name, weight, cal, p, c, f, ...(src ? { src, range } : {}) }))
-    };
-    Object.assign(job, { status: 'done', finishedAt: Date.now() });
+    Object.assign(job, { status: 'done', finishedAt: Date.now(), batchProgress: null });
     rec.outcome = 'ok';
     const autoOpened = !state.analysis && findJob(job.id) === job;
     if (autoOpened) openJobResult(job.id, null, { scroll: !document.hidden && !$$('.modal.open').length });
@@ -226,7 +335,7 @@ async function runJob(job) {
     screenWakeLock.sync();
     document.removeEventListener('visibilitychange', onVisibility);
     rec.totalMs = Date.now() - startedAt;
-    if (rec.mode === 'api') { perfLog.push(rec); console.info('[NutriLens][perf]', rec); }
+    if (rec.mode === 'api') { perfLog.upsert(rec); console.info('[NutriLens][perf]', rec); }
     persistJobs(); renderJobs();
     if (job.status === 'interrupted' && job.autoResumePending && !document.hidden && !isOffline()) {
       resumeInterruptedJobs();

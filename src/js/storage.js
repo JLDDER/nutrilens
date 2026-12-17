@@ -86,7 +86,7 @@ const cloud = {
   meta: null,
   skip: () => new Set([STORAGE_KEYS.jobs, STORAGE_KEYS.perfLog, STORAGE_KEYS.apiKey, STORAGE_KEYS.model,
     STORAGE_KEYS.keyTier, STORAGE_KEYS.suggestCache, STORAGE_KEYS.searchOff, STORAGE_KEYS.modelCooldown,
-    STORAGE_KEYS.apiUsage, STORAGE_KEYS.fxRate]),
+    STORAGE_KEYS.apiUsage, STORAGE_KEYS.fxRate, STORAGE_KEYS.draft]),
   syncs(key) { return key.startsWith('nutrilens_') && !key.startsWith('nutrilens_cloud') && !this.skip().has(key); },
 
   /** { keys: {key: ts}, meals: {id: ts}, dels: {id: ts}, pend: [key], pendMeals: [id], seen } */
@@ -456,17 +456,24 @@ if (IS_CLAUDE) {
 }
 
 /* Sanitizers: everything read from storage or an imported file passes through these. */
-const sanitizeItem = it => ({
-  name: String(it?.name ?? '').slice(0, 80), weight: Math.max(0, num(it?.weight)),
-  cal: Math.max(0, num(it?.cal)), p: Math.max(0, num(it?.p)), c: Math.max(0, num(it?.c)), f: Math.max(0, num(it?.f))
-});
+const sanitizeItem = it => {
+  const out = {
+    name: String(it?.name ?? '').slice(0, 80), weight: Math.max(0, num(it?.weight)),
+    cal: Math.max(0, num(it?.cal)), p: Math.max(0, num(it?.p)), c: Math.max(0, num(it?.c)), f: Math.max(0, num(it?.f))
+  };
+  if (Number.isInteger(it?.groupIdx) && it.groupIdx >= 0 && it.groupIdx < CONFIG.photos.maxPerMeal) out.groupIdx = it.groupIdx;
+  if (typeof it?.groupLabel === 'string' && it.groupLabel.trim()) out.groupLabel = it.groupLabel.trim().slice(0, 40);
+  const sp = num(it?.sharePct, NaN);
+  if (Number.isFinite(sp) && sp >= 10 && sp <= 150 && Math.round(sp) !== 100) out.sharePct = Math.round(sp);
+  return out;
+};
 const sanitizeMeal = m => ({
   id: String(m?.id ?? uid()),
   date: DATE_RE.test(m?.date) ? m.date : todayStr(),
   time: TIME_RE.test(m?.time) ? m.time : '12:00',
   name: String(m?.name ?? '').slice(0, 120),
-  angleCount: clamp(Math.round(num(m?.angleCount, 1)), 0, 3),        // 0 = quick-logged from a favorite (no photo)
-  reasoning: String(m?.reasoning ?? '').slice(0, 1000),
+  angleCount: clamp(Math.round(num(m?.angleCount, 1)), 0, CONFIG.photos.maxPerMeal),
+  reasoning: String(m?.reasoning ?? '').slice(0, 2000),
   cal: Math.max(0, Math.round(num(m?.cal))), p: Math.max(0, Math.round(num(m?.p))),
   c: Math.max(0, Math.round(num(m?.c))), f: Math.max(0, Math.round(num(m?.f))),
   items: Array.isArray(m?.items) ? m.items.map(sanitizeItem) : [],
@@ -554,7 +561,7 @@ const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.
 const isValidWaistEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.cm, NaN))
   && num(w?.cm, NaN) >= CONFIG.waist.min && num(w?.cm, NaN) <= CONFIG.waist.max;
 const JOB_STATUSES = new Set(['queued', 'running', 'done', 'error', 'cancelled', 'interrupted']);
-const VALID_THUMB_RE = /^data:image\/(jpeg|png|webp);base64,/i;
+const VALID_THUMB_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
 function sanitizeJob(j) {
   if (!j || typeof j !== 'object' || Array.isArray(j)) return null;
   let status = JOB_STATUSES.has(j.status) ? j.status : 'error';
@@ -706,12 +713,40 @@ const db = {
 };
 const isAutoModel = () => !IS_CLAUDE && db.modelSetting() === AUTO_MODEL;
 
-/** Local-only diagnostics, one record per analysis. Never contains the API key, photos or note text. */
+/** Local-only diagnostics, one record per analysis (upsert merges retries on the same job id). Never contains key/photos/notes. */
 const perfLog = {
   all: () => { const v = store.get(STORAGE_KEYS.perfLog, []); return Array.isArray(v) ? v : []; },
   push(record) {
     if (!IS_CLAUDE) apiUsage.record(record);
     store.set(STORAGE_KEYS.perfLog, [...perfLog.all(), record].slice(-CONFIG.perfLog.maxRecords));
+  },
+  upsert(record) {
+    const hasBillable = runs => Array.isArray(runs) && runs.some(r => r && typeof r.model === 'string' && r.model && r.result !== 'aborted');
+    const list = perfLog.all();
+    const idx = record?.id ? list.findIndex(r => r?.id === record.id) : -1;
+    if (idx < 0) {
+      const runs = Array.isArray(record?.runs) ? record.runs : [];
+      const nextRec = { ...record, foldedRunCount: runs.length, opCounted: hasBillable(runs) };
+      if (!IS_CLAUDE) apiUsage.record(nextRec);
+      store.set(STORAGE_KEYS.perfLog, [...list, nextRec].slice(-CONFIG.perfLog.maxRecords));
+      return;
+    }
+    const prev = list[idx];
+    const prevRuns = Array.isArray(prev?.runs) ? prev.runs : [];
+    const newRuns = Array.isArray(record?.runs) ? record.runs : [];
+    const prevFolded = Number.isInteger(prev?.foldedRunCount) ? prev.foldedRunCount : prevRuns.length;
+    const prevOpCounted = typeof prev?.opCounted === 'boolean' ? prev.opCounted : hasBillable(prevRuns);
+    const mergedRuns = [...prevRuns, ...newRuns];
+    const merged = {
+      ...prev, ...record,
+      runs: mergedRuns,
+      totalMs: num(prev?.totalMs, 0) + num(record?.totalMs, 0),
+      foldedRunCount: mergedRuns.length,
+      opCounted: prevOpCounted || hasBillable(newRuns)
+    };
+    if (!IS_CLAUDE) apiUsage.record(merged, { fromRunIdx: prevFolded, countOp: !prevOpCounted });
+    list[idx] = merged;
+    store.set(STORAGE_KEYS.perfLog, list.slice(-CONFIG.perfLog.maxRecords));
   },
   clear: () => store.del(STORAGE_KEYS.perfLog)
 };
@@ -733,9 +768,9 @@ const apiUsage = {
     }
     return ledger;
   },
-  record(rec) {
+  record(rec, opts = {}) {
     if (IS_CLAUDE || typeof foldPerfIntoUsage !== 'function') return;
-    const next = foldPerfIntoUsage(this.get(), rec);
+    const next = foldPerfIntoUsage(this.get(), rec, CONFIG.gemini.usageRetentionDays, todayStr(), opts);
     store.set(STORAGE_KEYS.apiUsage, next);
   },
   clear() {
@@ -894,9 +929,12 @@ function persistJobs() {
     state.jobs.splice(i, 1);
   }
   // Keep full-size Base64 images out of localStorage (originals live in IndexedDB photoStore) to prevent quota deadlocks.
-  const slim = state.jobs.map(({ images, thumb, liveStatus: _ls, ...meta }) => ({
+  const slim = state.jobs.map(({ images, thumb, liveStatus: _ls, groups, ...meta }) => ({
     ...meta,
     images: [],
+    ...(Array.isArray(groups) ? {
+      groups: groups.map(({ result, ...g }) => (meta.status === 'done' ? g : { ...g, ...(result ? { result } : {}) }))
+    } : {}),
     ...(typeof thumb === 'string' && thumb.length <= 12_000 ? { thumb } : {})
   }));
   return db.saveJobs(slim);
@@ -928,7 +966,8 @@ async function exportJSON() {
       favorites: db.favs(), scaleRefs: db.scaleRefs(), scaleRefsOn: db.scaleRefsOn(), suggestPrefs: suggestPrefs(), exportedAt: new Date().toISOString(),
       photos: await photoHooks.exportFor(ids, (i, n) => toast(t('backupPreparing', { i, n })))
     };
-    const save = () => download(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), `NutriLens_Backup_${todayStr()}.json`)
+    const jsonText = data.photos.length ? JSON.stringify(data) : JSON.stringify(data, null, 2);
+    const save = () => download(new Blob([jsonText], { type: 'application/json' }), `NutriLens_Backup_${todayStr()}.json`)
       .then(ok => {                // only a file that was really handed over counts as a backup
         if (!ok) return;
         store.setStr(STORAGE_KEYS.lastBackup, todayStr());

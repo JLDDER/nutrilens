@@ -46,7 +46,8 @@ const STORAGE_KEYS = {
   searchOff: 'nutrilens_search_off_until_v1', // { hash, until } JSON (or legacy ms timestamp): Google Search off until then
   modelCooldown: 'nutrilens_model_cooldown_v1', // { hash, until: { [model]: ms } }: per-key short-term circuit breaker
   apiUsage: 'nutrilens_api_usage_v1',          // { v, seeded, byDate }: 6-month local daily API usage & cost ledger
-  fxRate: 'nutrilens_fx_usd_twd_v1'            // { date, rate, sourceDate, fetchedAt }: cached daily USD->TWD rate
+  fxRate: 'nutrilens_fx_usd_twd_v1',           // { date, rate, sourceDate, fetchedAt }: cached daily USD->TWD rate
+  draft: 'nutrilens_draft_v1'                  // local-only multi-photo draft metadata (images live in photoStore draft-*)
 };
 
 const AUTO_MODEL = 'auto';
@@ -149,7 +150,11 @@ const CONFIG = {
   /** Voice-to-Log audio recording guardrails (max duration, max recorded blob bytes, API timeout). */
   voice: { maxSeconds: 30, maxBytes: 2 * 1024 * 1024, timeoutMs: 30_000 },
   /** Meal photos are kept in IndexedDB; by default those older than retentionDays are deleted at startup. */
-  photos: { dbName: 'nutrilens_photos', retentionDays: 90, cloudPx: 512 },
+  photos: {
+    dbName: 'nutrilens_photos', retentionDays: 90, cloudPx: 512,
+    maxPerMeal: 12, maxGroupPhotos: 3, maxDraftPool: 24,
+    draftThumbDim: 240, draftThumbQuality: 0.65, cacheMaxImages: 45
+  },
   /** Share images: 1080 px wide; maxPixels keeps long day images under mobile canvas limits. */
   share: { maxPixels: 16_000_000, maxItems: 6, jpegQuality: 0.9 },
   jobs: { maxStored: 6, maxAutoResumes: 1, autoResumeMaxAgeMs: 15 * 60_000 },
@@ -479,6 +484,13 @@ function t(key, vars) {
 const PHOTO_HOOK_DEFAULTS = {
   saveForJob: () => Promise.resolve(true),
   getForJob: () => Promise.resolve([]),
+  putDraftPhoto: () => Promise.resolve(false),
+  getDraftPhoto: () => Promise.resolve(null),
+  getDraftPhotos: () => Promise.resolve(new Map()),
+  deleteDraftPhotos: () => Promise.resolve(),
+  listDraftPhotoIds: () => Promise.resolve([]),
+  appendToMeal: () => Promise.resolve(null),
+  removeById: () => Promise.resolve(),
   decorate: () => Promise.resolve(),
   prune: () => Promise.resolve(),
   exportFor: () => Promise.resolve([]),

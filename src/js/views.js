@@ -64,13 +64,18 @@ const uploadSlotTemplate = (s, i) => `
              hover:bg-rose-600 text-white rounded-full items-center justify-center
              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
   </div>`;
-/** Optional slots (side view, reference) and the nutrition-label hint are offered once there is a photo. */
+/** Syncs the unified capture tray (v17) and optional scale-ref / legacy label rows. */
 function renderUploadSlots() {
-  const anyPhoto = state.images.some(Boolean);
-  UPLOAD_SLOTS.forEach((s, i) => { if (!s.main) $(`[data-slot="${i}"]`).classList.toggle('hidden', !anyPhoto); });
+  const hasLegacy = state.images.some(Boolean);
+  const hasDraft = typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos();
+  if (typeof renderCaptureTray === 'function' && !hasLegacy) {
+    renderCaptureTray();
+  } else {
+    UPLOAD_SLOTS.forEach((s, i) => { if (!s.main) $(`[data-slot="${i}"]`)?.classList?.toggle('hidden', !hasLegacy); });
+  }
   const labelRow = $('#labelHintRow');
-  if (labelRow) labelRow.classList.toggle('hidden', !anyPhoto);
-  if (!anyPhoto) { const cb = $('#hasNutritionLabel'); if (cb) cb.checked = false; }
+  if (labelRow) labelRow.classList.toggle('hidden', !hasLegacy);
+  if (!hasLegacy && !hasDraft) { const cb = $('#hasNutritionLabel'); if (cb) cb.checked = false; }
   renderRefRow();
 }
 
@@ -123,7 +128,8 @@ const calcModeButton = m => `<button type="button" data-action="calc-mode" data-
 
 function renderStaticTemplates() {
   $('#macroBars').innerHTML = MACROS.map(macroBarTemplate).join('');
-  $('#uploadSlots').innerHTML = UPLOAD_SLOTS.map(uploadSlotTemplate).join('');
+  if (typeof renderCaptureTray === 'function') renderCaptureTray();
+  else $('#uploadSlots').innerHTML = UPLOAD_SLOTS.map(uploadSlotTemplate).join('');
   const modes = $('#calcModes');
   if (modes) modes.innerHTML = CALC_UI_MODES.map(calcModeButton).join('');
   $('#calcBody').innerHTML = CALC_SLIDERS.body.map(calcSliderTemplate).join('') + activitySelectTemplate();
@@ -238,6 +244,25 @@ const plateTemplate = m => {
     <div class="text-sm text-slate-500 dark:text-slate-400 mt-1">${esc(m.time)}</div>
     <div class="text-lg font-bold leading-tight mono">${fmtNum(kcal)}</div></div>`;
 };
+const draftPlateTemplate = d => {
+  const sub = t(d.total === 1 ? 'plateDraftSubOne' : 'plateDraftSub', { n: d.total });
+  return `
+  <button type="button" data-action="shoot-meal"
+    aria-label="${esc(`${t('plateDraftTitle')} ${sub}`)}"
+    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start rounded-xl
+           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+    <span class="relative w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600 dark:border-emerald-400
+                 bg-emerald-50/50 dark:bg-emerald-950/30 p-0.5 flex items-center justify-center">
+      ${d.leadThumb
+        ? `<img src="${esc(d.leadThumb)}" width="76" height="76" alt="" class="w-full h-full rounded-full object-cover" />`
+        : icon('camera', 'text-emerald-700 dark:text-emerald-300 text-xl')}
+      <span class="absolute -bottom-0.5 -right-0.5 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-700 text-white
+                   text-xs font-bold mono inline-flex items-center justify-center">${d.total}</span>
+    </span>
+    <span class="text-sm font-bold text-emerald-700 dark:text-emerald-300 mt-1">${t('plateDraftTitle')}</span>
+    <span class="text-xs text-slate-500 dark:text-night-muted mono">${sub}</span>
+  </button>`;
+};
 const nextPlateTemplate = () => `
   <button type="button" data-action="shoot-meal"
     class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start rounded-xl
@@ -247,11 +272,15 @@ const nextPlateTemplate = () => `
                  flex flex-col items-center justify-center gap-0.5">${icon('camera')}
       <span class="text-sm font-bold">${t('plateNext')}</span></span>
   </button>`;
-/** The day strip above the totals: meals in time order, plus an empty plate for the next one (today only). */
+/** The day strip above the totals: meals in time order, plus a Draft Plate (if local draft exists) or empty Next Plate. */
 function renderPlates(dayMeals, date) {
   const el = $('#plateStrip');
   const plates = [...dayMeals].sort((a, b) => String(a.time).localeCompare(String(b.time))).map(plateTemplate).join('');
-  el.innerHTML = plates + (date === todayStr() ? nextPlateTemplate() : '');
+  const draft = typeof draftSummary === 'function' ? draftSummary() : null;
+  const tail = draft && (date === todayStr() || date === draft.date)
+    ? draftPlateTemplate(draft)
+    : (date === todayStr() ? nextPlateTemplate() : '');
+  el.innerHTML = plates + tail;
   el.classList.toggle('hidden', !el.innerHTML.trim());
   // A plate whose photo is gone (expired, or not in the backup) looks and acts like a plate without one.
   photoHooks.decorate(el).then(() => $$('[data-plate-photo]', el).forEach(b => {
@@ -279,12 +308,35 @@ const mealItemTemplate = it => `
     </div>
   </div>`;
 
+const COMPACT_ITEM_MIN = 6;
+/** Returns true when items span at least two distinct course labels. */
+function hasMultipleCourses(items) {
+  let first = null;
+  for (const it of items || []) {
+    if (!it?.groupLabel) continue;
+    if (first === null) first = it.groupLabel;
+    else if (it.groupLabel !== first) return true;
+  }
+  return false;
+}
+/** Sums kcal across the contiguous run of items sharing the same course label from `start`. */
+function courseRunKcal(items, start, getKcal) {
+  const lbl = items[start]?.groupLabel;
+  let sum = 0;
+  for (let k = start; k < items.length && items[k]?.groupLabel === lbl; k++) sum += getKcal(items[k]);
+  return Math.round(sum);
+}
+
 /** Thumbnail of a meal's first photo; rendered hidden and shown by photoHooks.decorate() once loaded. */
 const mealThumbTemplate = m => !m.photoId ? '' : `
   <button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-photo-thumb="${esc(m.photoId)}"
-    class="hidden w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel
+    class="hidden relative w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel
            border border-slate-200 dark:border-night-border"
-    aria-label="${t('photoView')}"><img width="56" height="56" alt="" class="w-full h-full object-cover" /></button>`;
+    aria-label="${t('photoView')}"><img width="56" height="56" alt="" class="w-full h-full object-cover" />${
+      m.angleCount > 1
+        ? `<span class="absolute bottom-0.5 right-0.5 px-1 rounded bg-slate-900/80 text-white text-[11px] leading-tight mono font-bold">${m.angleCount}</span>`
+        : ''
+    }</button>`;
 
 const CHIP_CLASSES = {
   photo: 'text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/70 px-1.5 py-0.5 rounded border '
@@ -293,15 +345,27 @@ const CHIP_CLASSES = {
     + 'border-amber-100 dark:border-amber-800/50',
   demo: 'text-xs font-bold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/70 text-amber-800 dark:text-amber-300'
 };
-/** How the meal was logged: "2 angles" (a button that opens the photos when they were kept), "Description" or "Quick log". */
+/** How the meal was logged: "6 photos" (a button that opens the photos when they were kept), "Description" or "Quick log". */
 function mealSourceChip(m) {
   if (m.source === 'text') return `<span class="${CHIP_CLASSES.photo}">${icon('pencil', 'mr-0.5')}${t('textBadge')}</span>`;
   if (m.angleCount === 0) return `<span class="${CHIP_CLASSES.quick}">${icon('star', 'mr-0.5')}${t('quickBadge')}</span>`;
-  const label = `${icon('camera', 'mr-0.5')}${m.angleCount === 1 ? t('angle1') : t('angles', { n: m.angleCount })}`;
+  const label = `${icon('camera', 'mr-0.5')}${m.angleCount === 1 ? t('photoCountOne') : t('photoCountShort', { n: m.angleCount })}`;
   return m.photoId
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" title="${t('photoView')}"
          class="${CHIP_CLASSES.photo} min-h-[36px] inline-flex items-center px-2">${label}</button>`
     : `<span class="${CHIP_CLASSES.photo}">${label}</span>`;
+}
+
+function mealItemsGridHtml(items) {
+  const showCourses = hasMultipleCourses(items);
+  return items.map((it, i) => {
+    const head = showCourses && it.groupLabel && (i === 0 || items[i - 1].groupLabel !== it.groupLabel)
+      ? `<div class="sm:col-span-2 pt-1.5 first:pt-0 text-xs font-bold text-emerald-800 dark:text-emerald-300">${
+          esc(t('resCourseSub', { label: it.groupLabel, cal: fmtNum(courseRunKcal(items, i, x => num(x.cal))) }))
+        }</div>`
+      : '';
+    return head + mealItemTemplate(it);
+  }).join('');
 }
 
 function mealCardTemplate(m, isFavorite) {
@@ -355,7 +419,7 @@ function mealCardTemplate(m, isFavorite) {
         </span>` : ''}
       </summary>
       ${m.items.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
-        ${m.items.map(mealItemTemplate).join('')}
+        ${mealItemsGridHtml(m.items)}
       </div>` : ''}
       <div class="flex justify-end gap-2 mt-2">
         <button type="button" data-action="log-again" data-id="${esc(m.id)}"
@@ -731,12 +795,11 @@ const itemScaleChips = (scope, i) => `
              dark:focus-visible:ring-emerald-400">1.5×</button>
   </div>`;
 
-function analysisItemTemplate(it, i) {
-  const n = itemNutrients(it, state.portion);
+function analysisItemBodyHtml(it, i, n) {
   const sub = it.src
     ? `<p class="text-xs text-slate-500 dark:text-slate-400 min-w-0 flex-1">${esc(itemSourceText(it.src))}</p>`
     : `<span class="text-xs text-slate-400 dark:text-night-muted">${esc(t('scaleItemLabel'))}</span>`;
-  return `<div data-idx="${i}" class="py-3 first:pt-0 last:pb-0 space-y-2">
+  return `
     <div class="flex items-center gap-2">
       <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
         class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
@@ -754,7 +817,41 @@ function analysisItemTemplate(it, i) {
       ${itemNum('p', n.p, 'shortP')}
       ${itemNum('c', n.c, 'shortC')}
       ${itemNum('f', n.f, 'shortF')}
+    </div>`;
+}
+
+function analysisItemTemplate(it, i, compact = false, open = false, firstInCourse = false) {
+  const n = itemNutrients(it, state.portion);
+  const topCls = firstInCourse ? ' border-t-0' : '';
+  if (!compact) return `<div data-idx="${i}" class="py-3 first:pt-0 last:pb-0 space-y-2${topCls}">${analysisItemBodyHtml(it, i, n)}</div>`;
+  const w = Math.round(effectiveWeight(it, state.portion));
+  const uncertain = Boolean(it.src?.uncertain || it.src?.weightDisagreed);
+  const dot = uncertain
+    ? `<span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" title="${esc(t('resUncertainTip'))}" aria-hidden="true"></span>`
+      + `<span class="sr-only">${esc(t('resUncertainTip'))}</span>`
+    : '';
+  return `<div data-idx="${i}" class="py-1.5 first:pt-0 last:pb-0${topCls}">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <button type="button" data-action="toggle-analysis-row" data-idx="${i}" aria-expanded="${open}"
+        class="flex-1 min-w-0 min-h-[44px] px-1.5 flex items-center gap-2 text-left rounded-lg
+               hover:bg-slate-50 dark:hover:bg-night-panel/70 transition-colors
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400">
+        ${dot}
+        <span data-compact-name class="font-bold text-sm text-slate-800 dark:text-slate-100 truncate min-w-0 flex-1">${esc(it.name)}</span>
+        <span data-compact-w class="mono text-xs text-slate-500 dark:text-night-muted shrink-0">${fmtNum(w)} g</span>
+        <span data-compact-cal class="mono text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">${fmtNum(n.cal)} kcal</span>
+        ${icon('chevron-down', open ? 'text-xs text-slate-400 shrink-0 rotate-180 transition-transform' : 'text-xs text-slate-400 shrink-0 transition-transform')}
+      </button>
+      <button type="button" data-action="scale-item" data-scope="analysis" data-idx="${i}" data-mult="0.5"
+        aria-label="${esc(`${it.name} — ${t('scaleItemHalf')}`)}"
+        class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
+               border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
+               hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
+               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>
     </div>
+    ${open ? `<div class="pt-2.5 mt-1 border-t border-dashed border-slate-200 dark:border-night-border space-y-2">${analysisItemBodyHtml(it, i, n)}</div>` : ''}
   </div>`;
 }
 
@@ -847,9 +944,10 @@ const analysisModelText = a => {
 function analysisMetaText(a) {
   if (a.isDemo || !a.meta) return '';
   const modelLabel = a.modelUsed && a.meta.thinkingLevel ? `${a.modelUsed} (${a.meta.thinkingLevel})` : a.modelUsed;
+  const ms = num(a.meta.ms, num(a.totalMs, 0));
   const parts = [a.angleCount ? t('badge', { n: a.angleCount }) : t('badgeText'), a.refCount ? t('badgeRefs', { n: a.refCount }) : '', modelLabel,
-    a.meta.claude ? t('badgeSeconds', { s: Math.round((a.totalMs || a.meta.ms) / 1000) })   // Claude reports no token counts
-      : t('badgeMeta', { s: (a.meta.ms / 1000).toFixed(1), th: a.meta.thoughts, in: a.meta.prompt })];
+    a.meta.claude ? t('badgeSeconds', { s: Math.round((num(a.totalMs, 0) || ms) / 1000) })   // Claude reports no token counts
+      : t('badgeMeta', { s: (ms / 1000).toFixed(1), th: num(a.meta.thoughts, 0), in: num(a.meta.prompt, 0) })];
   if (a.meta.attempts > 1) parts.push(t('badgeRetries', { n: a.meta.attempts - 1 }));
   if (a.meta.searches?.length) parts.push(t('badgeSearchQueries', { q: a.meta.searches.join(lang === 'zh' ? '、' : ', ') }));
   else if (a.meta.searchOffered) parts.push(t('badgeSearchOffered'));
@@ -878,7 +976,34 @@ function renderAnalysis() {
   $('#resMeta').textContent = analysisMetaText(a);
   const diagRow = $('#resDiagRow');
   if (diagRow) diagRow.classList.toggle('hidden', !!a.isDemo || !a.meta || !db.perfLog().length);
-  $('#resTableBody').innerHTML = a.items.map(analysisItemTemplate).join('');
+  const compact = a.items.length >= COMPACT_ITEM_MIN;
+  const showCourses = hasMultipleCourses(a.items);
+  $('#resTableBody').innerHTML = a.items.map((it, i) => {
+    const startsCourse = showCourses && Boolean(it.groupLabel) && (i === 0 || a.items[i - 1].groupLabel !== it.groupLabel);
+    const head = startsCourse
+      ? `<div data-course-start="${i}" class="mt-2.5 first:mt-0 mb-1 px-2.5 py-1 rounded-lg border-t-0
+                 bg-emerald-50/60 dark:bg-emerald-950/30 text-xs font-bold text-emerald-800 dark:text-emerald-300">${
+          esc(t('resCourseSub', { label: it.groupLabel, cal: fmtNum(courseRunKcal(a.items, i, x => itemNutrients(x, state.portion).cal)) }))
+        }</div>`
+      : '';
+    return head + analysisItemTemplate(it, i, compact, state.analysisExpandedIdx === i, startsCourse);
+  }).join('');
+  const mergeBtn = $('#mergeMealBtn'), mergeTxt = $('#mergeMealBtnText');
+  if (mergeBtn) {
+    const candidate = !a.isDemo && typeof findMergeableMeal === 'function'
+      ? findMergeableMeal(db.meals(), a.date || selectedDate(), a.time || (typeof mealTime !== 'undefined' ? mealTime.current() : nowTime()))
+      : null;
+    mergeBtn.classList.toggle('hidden', !candidate);
+    if (candidate) {
+      const mergeLabel = t('resMergeMealBtn', { time: candidate.time, name: candidate.name });
+      mergeBtn.dataset.targetId = candidate.id;
+      mergeBtn.title = mergeLabel;
+      if (mergeTxt) mergeTxt.textContent = mergeLabel;
+    } else {
+      delete mergeBtn.dataset.targetId;
+      mergeBtn.removeAttribute?.('title');
+    }
+  }
   $('#firstResultHint').classList.toggle('hidden', store.has(STORAGE_KEYS.hintResult));
   renderRefineState();
   renderAnalysisTotals();
@@ -894,8 +1019,26 @@ function renderAnalysisTotals() {
       const input = $(`[data-item="${f}"]`, tr);
       if (input && input !== document.activeElement) input.value = n[f];   // never overwrite what is being typed
     }
+    const cw = $('[data-compact-w]', tr), cc = $('[data-compact-cal]', tr);
+    if (cw) cw.textContent = `${fmtNum(Math.round(effectiveWeight(a.items[i], state.portion)))} g`;
+    if (cc) cc.textContent = `${fmtNum(n.cal)} kcal`;
+  });
+  $$('#resTableBody > [data-course-start]').forEach(hd => {
+    const start = Number(hd.dataset.courseStart), lbl = a.items[start]?.groupLabel;
+    if (!lbl) return;
+    hd.textContent = t('resCourseSub', { label: lbl, cal: fmtNum(courseRunKcal(a.items, start, x => itemNutrients(x, state.portion).cal)) });
   });
   const total = roundedTotals(rows);
+  const topStrip = $('#resTopTotalStrip');
+  if (topStrip) {
+    const showTop = a.items.length >= COMPACT_ITEM_MIN;
+    topStrip.classList.toggle('hidden', !showTop);
+    if (showTop) {
+      const topCal = $('#resTopTotalCal'), topMacros = $('#resTopTotalMacros');
+      if (topCal) topCal.textContent = t('resTopTotal', { cal: fmtNum(total.cal) });
+      if (topMacros) topMacros.textContent = `P ${total.p} g · C ${total.c} g · F ${total.f} g`;
+    }
+  }
   // Precise mode: the plausible range, shown until the user edits (then the numbers are theirs)
   const ranged = !a.dirty && a.items.length && a.items.every(it => it.range);
   const lo = ranged ? Math.round(a.items.reduce((s, it) => s + it.range.lowCal, 0) * state.portion) : 0;
@@ -1121,18 +1264,22 @@ const jobFailedView = j => ({
 });
 /** Claude build, precise mode: which of the two steps is running. */
 const jobStageKey = j => (IS_CLAUDE && j.mode === 'precise' ? (j.stage === 2 ? 'claudeStage2' : 'claudeStage1') : 'jobRunning');
-/** Calm live subtitle for running job cards: shows fallback model switch or Stage 2 cross-check on Gemini builds. */
+/** Calm live subtitle for running job cards: shows batch course, fallback model switch or Stage 2 cross-check. */
 function jobStatusText(j) {
   if (IS_CLAUDE) return t('claudeKeepOpen', { range: t(/opus/.test(j.model || '') ? 'claudeTimeOpus' : 'claudeTimeDefault') });
   const st = j?.liveStatus;
-  if (st?.phase === 'fallback' && st.model) return t('jobFallbackStatus', { m: shortModel(st.model) });
-  if (st?.phase === 'stage2' && st.model) return t('jobStage2Status', { m: shortModel(st.model) });
-  return t('jobKeepOpen');
+  let base = t('jobKeepOpen');
+  if (st?.phase === 'fallback' && st.model) base = t('jobFallbackStatus', { m: shortModel(st.model) });
+  else if (st?.phase === 'stage2' && st.model) base = t('jobStage2Status', { m: shortModel(st.model) });
+  if (st?.batchTotal > 1 && st?.batchCur) return t('jobBatchSub', { cur: st.batchCur, total: st.batchTotal, sub: base });
+  return base;
 }
 function updateJobStatusEl(id, job) {
   const el = $$('[data-job-status]').find(n => n.dataset.jobStatus === id);
   if (el && job) el.textContent = jobStatusText(job);
 }
+const runningJobTitle = j => (j.batchProgress?.total > 1
+  ? t('jobBatchRunning', { cur: j.batchProgress.cur, total: j.batchProgress.total }) : t(jobStageKey(j)));
 const JOB_VIEWS = {
   queued: j => ({
     body: `
@@ -1150,7 +1297,7 @@ const JOB_VIEWS = {
     body: `
       <div class="flex items-center gap-1.5 text-sm font-bold">
         ${icon('loader', 'animate-spin text-emerald-600 dark:text-emerald-400')}
-        <span>${t(jobStageKey(j))}</span>
+        <span>${runningJobTitle(j)}</span>
         <span class="mono text-slate-500 font-normal" data-elapsed="${esc(j.id)}" aria-live="off">${elapsedSeconds(j)}s</span>
       </div>
       <div class="text-xs text-slate-600 dark:text-night-muted leading-snug break-words text-pretty mt-0.5"
@@ -1335,7 +1482,8 @@ const refManageRowTemplate = r => `
 /** Chips under the photos: shown once there is a photo, as the references only go with photos. */
 function renderRefRow() {
   const row = $('#refRow'); if (!row) return;
-  row.classList.toggle('hidden', !state.images.some(Boolean));
+  const anyPhoto = state.images.some(Boolean) || (typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos());
+  row.classList.toggle('hidden', !anyPhoto);
   const refs = db.scaleRefs(), on = new Set(db.scaleRefsOn());
   row.innerHTML = refs.length
     ? `<div class="flex flex-wrap items-center gap-1.5">
@@ -1361,8 +1509,8 @@ const editNum = (field, value, labelKey) => `<label class="${numSpan(field)} fle
   <input type="text" inputmode="decimal" data-numeric data-edit="${field}" value="${esc(value)}"
     class="field py-1.5 px-2 mono text-base sm:text-sm text-slate-900
            dark:text-slate-100 w-full" /></label>`;
-function editRowTemplate(it, i) {
-  return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">
+function editRowBodyHtml(it, i) {
+  return `
     <div class="flex items-center gap-2">
       <input type="text" data-edit="name" maxlength="80" value="${esc(it.name)}" aria-label="${esc(t('foodNameLabel'))}"
         class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm" />
@@ -1381,7 +1529,35 @@ function editRowTemplate(it, i) {
       ${editNum('p', round1(it.p), 'shortP')}
       ${editNum('c', round1(it.c), 'shortC')}
       ${editNum('f', round1(it.f), 'shortF')}
+    </div>`;
+}
+function editRowTemplate(it, i, compact = false, open = false) {
+  if (!compact) {
+    return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border p-3 space-y-2">${
+      editRowBodyHtml(it, i)
+    }</div>`;
+  }
+  return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border px-2.5 py-1.5">
+    <div class="flex items-center gap-1.5 min-w-0">
+      <button type="button" data-action="toggle-edit-row" data-idx="${i}" aria-expanded="${open}"
+        class="flex-1 min-w-0 min-h-[44px] px-1 flex items-center gap-2 text-left rounded-lg
+               hover:bg-slate-50 dark:hover:bg-night-hover/60 transition-colors
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400">
+        <span data-compact-name class="font-bold text-sm text-slate-800 dark:text-slate-100 truncate min-w-0 flex-1">${esc(it.name)}</span>
+        <span data-compact-w class="mono text-xs text-slate-500 dark:text-night-muted shrink-0">${fmtNum(Math.round(it.weight))} g</span>
+        <span data-compact-cal class="mono text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
+        ${icon('chevron-down', open ? 'text-xs text-slate-400 shrink-0 rotate-180 transition-transform' : 'text-xs text-slate-400 shrink-0 transition-transform')}
+      </button>
+      <button type="button" data-action="scale-item" data-scope="edit" data-idx="${i}" data-mult="0.5"
+        aria-label="${esc(`${it.name} — ${t('scaleItemHalf')}`)}"
+        class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
+               border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-card
+               hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
+               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>
     </div>
+    ${open ? `<div class="pt-2.5 mt-1 border-t border-dashed border-slate-200 dark:border-night-border space-y-2">${editRowBodyHtml(it, i)}</div>` : ''}
   </div>`;
 }
 function renderEditPortionButtons(pct = state.editing?.portionPct) {
@@ -1395,13 +1571,46 @@ function renderEditPortionButtons(pct = state.editing?.portionPct) {
   });
 }
 function renderMealEditor() {
-  const body = $('#editItemsBody');
-  if (body) body.innerHTML = state.editing.items.map(editRowTemplate).join('');
+  const body = $('#editItemsBody'), items = state.editing.items;
+  if (body) {
+    const compact = items.length >= COMPACT_ITEM_MIN;
+    const showCourses = hasMultipleCourses(items);
+    body.innerHTML = items.map((it, i) => {
+      const head = showCourses && it.groupLabel && (i === 0 || items[i - 1].groupLabel !== it.groupLabel)
+        ? `<div data-course-start="${i}" class="pt-2 pb-0.5 first:pt-0 text-xs font-bold text-emerald-800 dark:text-emerald-300">${
+            esc(t('resCourseSub', { label: it.groupLabel, cal: fmtNum(courseRunKcal(items, i, x => num(x.cal))) }))
+          }</div>`
+        : '';
+      return head + editRowTemplate(it, i, compact, state.editExpandedIdx === i);
+    }).join('');
+  }
   renderEditPortionButtons();
   renderMealEditorTotals();
 }
 function renderMealEditorTotals() {
-  const tot = roundedTotals(state.editing.items);
+  const items = state.editing.items;
+  const tot = roundedTotals(items);
+  items.forEach((it, i) => {
+    const tr = $(`#editItemsBody > [data-idx="${i}"]`); if (!tr) return;
+    const cw = $('[data-compact-w]', tr), cc = $('[data-compact-cal]', tr);
+    if (cw) cw.textContent = `${fmtNum(Math.round(it.weight))} g`;
+    if (cc) cc.textContent = `${fmtNum(Math.round(it.cal))} kcal`;
+  });
+  $$('#editItemsBody > [data-course-start]').forEach(hd => {
+    const start = Number(hd.dataset.courseStart), lbl = items[start]?.groupLabel;
+    if (!lbl) return;
+    hd.textContent = t('resCourseSub', { label: lbl, cal: fmtNum(courseRunKcal(items, start, x => num(x.cal))) });
+  });
+  const topStrip = $('#editTopTotalStrip');
+  if (topStrip) {
+    const showTop = items.length >= COMPACT_ITEM_MIN;
+    topStrip.classList.toggle('hidden', !showTop);
+    if (showTop) {
+      const topCal = $('#editTopTotalCal'), topMacros = $('#editTopTotalMacros');
+      if (topCal) topCal.textContent = t('resTopTotal', { cal: fmtNum(tot.cal) });
+      if (topMacros) topMacros.textContent = `P ${tot.p} g · C ${tot.c} g · F ${tot.f} g`;
+    }
+  }
   const el = $('#editTotals');
   if (el) el.textContent = `${fmtNum(tot.cal)} kcal · P ${tot.p} g · C ${tot.c} g · F ${tot.f} g`;
 }

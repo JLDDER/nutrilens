@@ -10,7 +10,8 @@
  *   (e.g. generativelanguage.googleapis.com / fonts).
  * ===================================================================== */
 
-const CACHE_NAME = 'nutrilens-v16-2';
+const CACHE_NAME = 'nutrilens-v17-0';
+const HTML_TIMEOUT_MS = 3_000;
 const PRECACHE = [
   './',
   './index.html',
@@ -52,8 +53,10 @@ function isStaticAsset(url) {
 async function networkFirstHtml(event) {
   const req = event.request;
   const cache = await caches.open(CACHE_NAME);
+  const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), HTML_TIMEOUT_MS) : null;
   try {
-    const res = await fetch(req);
+    const res = await fetch(req, ctrl ? { signal: ctrl.signal } : undefined);
     const ctype = res?.headers?.get?.('content-type') || '';
     if (res && res.status === 200 && res.type === 'basic' && /\btext\/html\b/i.test(ctype)) {
       const resA = res.clone(), resB = res.clone();
@@ -64,6 +67,8 @@ async function networkFirstHtml(event) {
     return (await cache.match('./index.html'))
       || (await cache.match('./'))
       || new Response('Offline', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

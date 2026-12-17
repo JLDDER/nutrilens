@@ -5075,7 +5075,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
       body, clone() { return { ...this }; }, ...extra
     });
     const sandbox = {
-      self: selfObj, URL, Response,
+      self: selfObj, URL, Response, AbortController, setTimeout, clearTimeout,
       caches: {
         open: async name => makeCache(name),
         keys: async () => [...cacheBuckets.keys()],
@@ -5095,14 +5095,14 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     handlers.install({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(skipped, true);
-    assert.ok(cacheBuckets.get('nutrilens-v16-2').has('https://example.com/nutrilens/index.html'));
+    assert.ok(cacheBuckets.get('nutrilens-v17-0').has('https://example.com/nutrilens/index.html'));
 
     // activate: removes old nutrilens-* caches only, preserves unrelated caches, calls clients.claim
     handlers.activate({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(claimed, true);
     assert.equal(cacheBuckets.has('nutrilens-v15-old'), false);
-    assert.equal(cacheBuckets.has('nutrilens-v16-2'), true);
+    assert.equal(cacheBuckets.has('nutrilens-v17-0'), true);
     assert.equal(cacheBuckets.has('other-app-v1'), true);
 
     const dispatchFetch = req => {
@@ -5124,7 +5124,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     const freshHtml = await navOnline.responded;
     await Promise.all(navOnline.waits);
     assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
-    const bucket = cacheBuckets.get('nutrilens-v16-2');
+    const bucket = cacheBuckets.get('nutrilens-v17-0');
     assert.equal(bucket.has('https://example.com/nutrilens/?date=2026-12-07&tab=history'), false,
       'SW must never cache query-stringed shell URLs as separate keys');
     assert.equal(bucket.get('https://example.com/nutrilens/index.html').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
@@ -6270,5 +6270,470 @@ describe('Unit 5: Independent optional waist (cm) tracking, trend, Undo & backup
   });
 });
 
+describe('v17 Unit 3: local draft persistence, 1-handed grouping, auto-advance, pool cleanup & Claude isolation', () => {
+  const JPEG = 'data:image/jpeg;base64,' + Buffer.from('draft-jpeg').toString('base64');
 
+  function mkDraftIdb(seed = new Map()) {
+    return {
+      putDraftPhoto: async (pid, rec) => { seed.set(pid, rec); return true; },
+      getDraftPhoto: async pid => seed.get(pid) || null,
+      getDraftPhotos: async pids => {
+        const m = new Map();
+        for (const id of pids) if (seed.has(id)) m.set(id, seed.get(id));
+        return m;
+      },
+      deleteDraftPhotos: async pids => { for (const id of pids) seed.delete(id); },
+      listDraftPhotoIds: async () => [...seed.keys()]
+    };
+  }
+
+  test('local draft survives app reload without Base64 in localStorage, and supports 1-handed assign + 3/3 auto-advance + discard/Undo', async () => {
+    const idbMap = new Map();
+    const a = loadApp();
+    a.run('renderUploadSlots = () => {}; renderPlates = () => {}; renderAll = () => {}; globalThis.__toasts = []; toast = (m, t, act) => globalThis.__toasts.push({ m, t, act });');
+    a.get('registerPhotoHooks')(mkDraftIdb(idbMap));
+
+    // Store 6 burst shots into local pool
+    const pids = [];
+    for (let i = 0; i < 6; i++) {
+      const m = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG, info: { w: 1280, h: 960 } }, { toPool: true });
+      pids.push(m.pid);
+    }
+    assert.equal(idbMap.size, 6);
+    const rawSaved = a.localStorage.getItem(a.get('STORAGE_KEYS').draft);
+    assert.ok(rawSaved, 'draft metadata must persist to STORAGE_KEYS.draft');
+    assert.equal(rawSaved.includes('data:image/'), false, 'STORAGE_KEYS.draft must NEVER hold Base64 image data');
+
+    // Simulate closing and reopening the app: fresh VM with same localStorage & IDB
+    const b = loadApp({ storage: { [a.get('STORAGE_KEYS').draft]: rawSaved } });
+    b.run('renderUploadSlots = () => {}; renderPlates = () => {}; renderAll = () => {}; globalThis.__toasts = []; toast = (m, t, act) => globalThis.__toasts.push({ m, t, act });');
+    b.get('registerPhotoHooks')(mkDraftIdb(idbMap));
+    await b.get('initCaptureDraft')();
+    assert.equal(b.get('draftTotalCount')(), 6, 'all 6 draft photos must hydrate after app reopen');
+
+    // Assign 3 photos into course 1 -> must auto-advance activeGroupId to course 2
+    b.get('assignPoolPhoto')(pids[0]);
+    b.get('assignPoolPhoto')(pids[1]);
+    const g1Id = b.run('draftState.activeGroupId');
+    b.get('assignPoolPhoto')(pids[2]);
+    const g2Id = b.run('draftState.activeGroupId');
+    assert.notEqual(g2Id, g1Id, 'reaching 3/3 with remaining pool photos must auto-advance activeGroupId');
+    assert.match(b.get('__toasts').at(-1).m, /已滿 3 張/);
+
+    // Discard remaining 3 unselected pool photos, then Undo restores them in both memory and IDB
+    await b.get('discardUnselectedPool')();
+    assert.equal(b.run('draftState.pool.length'), 0);
+    assert.equal(idbMap.size, 3, 'discarding unselected pool must delete their IDB records');
+    const undo = b.get('__toasts').at(-1)?.act;
+    assert.ok(undo && typeof undo.run === 'function');
+    await undo.run();
+    assert.equal(b.run('draftState.pool.length'), 3, 'Undo must restore discarded pool photos');
+    assert.equal(idbMap.size, 6, 'Undo must re-persist restored photos into IDB');
+
+    // Split remaining 3 pool photos each into its own course, then merge course 3 into course 2 (1 + 1 <= 3)
+    b.get('splitEachPoolToGroups')();
+    const groupsBefore = plain(b.run('draftState.groups'));
+    assert.equal(groupsBefore.length, 4, 'course 1 (3 photos) + 3 single-photo courses = 4');
+    b.get('mergeDraftGroupUp')(groupsBefore[2].id);
+    const groupsAfter = plain(b.run('draftState.groups'));
+    assert.equal(groupsAfter.length, 3);
+    assert.equal(groupsAfter[1].photos.length, 2, 'course 3 merged into course 2');
+  });
+
+  test('enforces 24-photo pool ceiling, 12-photo selection ceiling, stale detection, Claude isolation, and atomic draft submit', async () => {
+    const idbMap = new Map();
+    const savedJobs = [];
+    const a = loadApp();
+    a.run('renderUploadSlots = () => {}; renderPlates = () => {}; renderAll = () => {}; renderJobs = () => {}; toast = () => {}; runJob = () => {};');
+    a.get('registerPhotoHooks')({
+      ...mkDraftIdb(idbMap),
+      saveForJob: async (job, imgs) => { savedJobs.push({ id: job.id, count: imgs.length, groups: job.groups.length }); return true; }
+    });
+
+    // Pool cap at 24
+    for (let i = 0; i < 24; i++) {
+      const res = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+      assert.ok(res && res !== 'limit');
+    }
+    const over = await a.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    assert.equal(over, 'limit', '25th photo must be blocked by maxDraftPool = 24');
+
+    // Split caps selected photos at 12 (leaving 12 unselected in pool)
+    a.get('splitEachPoolToGroups')();
+    assert.equal(a.get('draftSelectedCount')(), 12);
+    assert.equal(a.run('draftState.pool.length'), 12);
+
+    // Flag photo 0 as nutrition label and submit -> atomic handoff saves 12 photos & auto-cleans remaining 12 pool photos
+    a.run('draftState.groups[0].photos[0].isLabel = true; draftState.groups[1].sharePct = 50;');
+    await a.get('submitDraftAnalysis')();
+    assert.equal(savedJobs.length, 1);
+    assert.equal(savedJobs[0].count, 12);
+    assert.equal(savedJobs[0].groups, 12);
+    assert.equal(a.get('draftTotalCount')(), 0, 'submitted + auto-cleaned draft must be empty after commit');
+    assert.equal(idbMap.size, 0, 'all 24 draft-* IDB records must be deleted after commit');
+    const submitted = plain(a.get('state').jobs.at(-1));
+    assert.deepEqual(submitted.groups[0].labelFlags, [true]);
+    assert.equal(submitted.groups[1].sharePct, 50);
+
+    // Stale cross-day draft detection
+    assert.equal(a.get('isDraftStale')({ date: '2026-01-01', updatedAt: Date.now(), pool: [{ pid: 'x' }], groups: [], staleDismissed: false }), true);
+
+    // Claude isolation: WebRTC disabled, degraded warning active, STORAGE_KEYS.draft never written
+    const cl = loadApp({ globals: { NUTRILENS_PROVIDER: 'claude' } });
+    cl.run('renderUploadSlots = () => {}; renderPlates = () => {};');
+    assert.equal(cl.get('burstCamera').canUseWebRTC(), false);
+    await cl.get('storeOneDraftEncoded')({ data: JPEG, thumb: JPEG, tinyThumb: JPEG }, { toPool: true });
+    assert.equal(cl.get('hasDegradedDraftWork')(), true);
+    assert.equal(cl.localStorage.getItem(cl.get('STORAGE_KEYS').draft), null);
+  });
+});
+
+describe('v17 Unit 4: Banquet compact accordion, post-analysis merge with Undo, and timeline photo/course UX', () => {
+  test('findMergeableMeal and mergeAnalysisIntoMeal enforce same-day ±3h, course tags, favId unlink & 12-photo cap', () => {
+    const a = loadApp();
+    const meals = [
+      { id: 'demo1', demo: true, date: '2026-12-16', time: '18:30', name: '示範晚餐', cal: 500, p: 30, c: 50, f: 15, items: [] },
+      { id: 'lunch', date: '2026-12-16', time: '12:00', name: '午餐', cal: 600, p: 35, c: 65, f: 18, items: [] },
+      { id: 'prevday', date: '2026-12-15', time: '18:45', name: '昨天晚餐', cal: 700, p: 40, c: 70, f: 20, items: [] },
+      {
+        id: 'dinner', date: '2026-12-16', time: '18:30', name: '聚餐主菜', favId: 'fav-1', angleCount: 10,
+        cal: 800, p: 50, c: 60, f: 35, reasoning: '主菜估計', photoId: 'p-existing',
+        items: [{ name: '牛排', weight: 250, cal: 600, p: 45, c: 5, f: 30 }, { name: '沙拉', weight: 120, cal: 200, p: 5, c: 55, f: 5 }]
+      }
+    ];
+    assert.equal(plain(a.get('findMergeableMeal')(meals, '2026-12-16', '19:45'))?.id, 'dinner');
+    assert.equal(a.get('findMergeableMeal')(meals, '2026-12-16', '22:00'), null, '>3h must not match');
+    assert.equal(a.get('findMergeableMeal')(meals, '2026-12-17', '18:30'), null, 'other date must not match');
+
+    const addition = {
+      id: 'add-1', date: '2026-12-16', time: '19:45', name: '甜點提拉米蘇', angleCount: 5,
+      cal: 360, p: 6, c: 38, f: 20, reasoning: '甜點估計',
+      items: [{ name: '提拉米蘇', weight: 110, cal: 360, p: 6, c: 38, f: 20 }]
+    };
+    const merged = plain(a.get('mergeAnalysisIntoMeal')(meals[3], addition, { lang: 'zh' }));
+    assert.equal(merged.id, 'dinner');
+    assert.equal(merged.favId, undefined, 'merged meal must unlink favId');
+    assert.equal(merged.angleCount, 12, 'angleCount must cap at CONFIG.photos.maxPerMeal (12)');
+    assert.equal(merged.items.length, 3);
+    assert.equal(merged.items[0].groupLabel, '聚餐主菜');
+    assert.equal(merged.items[2].groupLabel, '甜點提拉米蘇');
+    assert.equal(merged.cal, 1160);
+    assert.equal(merged.p, 56);
+    assert.match(merged.reasoning, /主菜估計\n甜點估計/);
+  });
+
+  test('compact accordion (>=6 items), uncertain auto-expand, portion rescale, merge-into-meal + Undo, and timeline badge', async () => {
+    const mkEl = (id = '') => {
+      const cls = new Set();
+      return {
+        id, value: '', textContent: '', innerHTML: '', dataset: {},
+        classList: {
+          add: (...c) => c.forEach(x => cls.add(x)),
+          remove: (...c) => c.forEach(x => cls.delete(x)),
+          toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+          contains: c => cls.has(c)
+        },
+        querySelector: () => null, querySelectorAll: () => [],
+        setAttribute() {}, removeAttribute() {}, scrollIntoView() {}
+      };
+    };
+    const els = new Map([
+      'analysisResultBox', 'resMealName', 'resBadge', 'resModelBadge', 'resSearchBadge', 'resReasoning', 'resMeta',
+      'resDiagRow', 'resTableBody', 'resTopTotalStrip', 'resTopTotalCal', 'resTopTotalMacros', 'resRange', 'resFatLedger',
+      'resFatLedgerLine', 'resFatRange', 'resTotalCal', 'resTotalP', 'resTotalC', 'resTotalF', 'firstResultHint',
+      'mergeMealBtn', 'mergeMealBtnText', 'refineInput', 'refineBtn', 'refineBtnText', 'refineIcon', 'portionSlider',
+      'portionPctText', 'editItemsBody', 'editTopTotalStrip', 'editTopTotalCal', 'editTopTotalMacros', 'editTotals',
+      'editPortionPctText', 'editMealName', 'editMealDate', 'editMealTime', 'mealModalTitleText', 'mealEditHintText',
+      'scopeFav', 'scopeTwins', 'scopeFavRow', 'scopeTwinsRow', 'scopeFavText', 'scopeTwinsText', 'editScopeWrap'
+    ].map(id => ['#' + id, mkEl(id)]));
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, hidden: false, title: '', body: { style: {} },
+      documentElement: { classList: mkEl().classList, lang: 'zh-Hant' },
+      querySelector: sel => els.get(sel) || null,
+      querySelectorAll: () => [],
+      getElementById: id => els.get('#' + id) || null,
+      createElement: () => mkEl()
+    };
+    const app = loadApp({ globals: { document: doc } });
+    const toasts = [];
+    app.run('__t = []; toast = (m, type, act) => __t.push({ m, type, act }); renderAll = () => {}; renderJobs = () => {}; modal.open = () => {};');
+    const today = app.get('todayStr')();
+    app.get('db').saveMeals([{
+      id: 'existing-dinner', date: today, time: '18:30', name: '合菜晚餐', angleCount: 3, photoId: 'p-dinner',
+      cal: 600, p: 40, c: 50, f: 22, reasoning: '原有紀錄',
+      items: [{ name: '白飯', weight: 200, cal: 300, p: 6, c: 66, f: 1 }]
+    }]);
+
+    // 6-item multi-course result with uncertain item at index 2 -> compact mode opens index 2 by default
+    const sixItems = Array.from({ length: 6 }, (_, i) => ({
+      name: `菜色${i + 1}`, weight: 100, cal: 150, p: 10, c: 15, f: 5,
+      groupIdx: i < 3 ? 0 : 1, groupLabel: i < 3 ? '第 1 道' : '第 2 道',
+      ...(i === 2 ? { src: { kind: 'model', key: '菜色3', uncertain: true } } : {})
+    }));
+    const job = {
+      id: 'job-feast', status: 'done', date: today, time: '19:15', images: ['data:image/jpeg;base64,/9j/4A=='],
+      imageInfo: [{}], slots: [0],
+      result: { name: '續攤甜點', reasoning: '多道分析', angleCount: 1, items: sixItems, isDemo: false, precise: true }
+    };
+    app.get('state').jobs = [job];
+    app.get('openJobResult')('job-feast', null, { scroll: false });
+
+    assert.equal(app.get('state').analysisExpandedIdx, 2, 'compact mode must auto-expand first uncertain item');
+    assert.equal(els.get('#resTopTotalStrip').classList.contains('hidden'), false, 'top live total strip visible for >=6 items');
+    assert.match(els.get('#resTableBody').innerHTML, /data-action="toggle-analysis-row"/);
+    assert.match(els.get('#resTableBody').innerHTML, /第 1 道（450 kcal）/);
+    assert.match(els.get('#resTableBody').innerHTML, /第 2 道（450 kcal）/);
+    assert.equal(els.get('#mergeMealBtn').classList.contains('hidden'), false, 'same-day ±3h merge button must be shown');
+    assert.match(els.get('#mergeMealBtnText').textContent, /18:30 合菜晚餐/);
+
+    // Toggling row 4 switches expansion; applyPortion(50) succeeds cleanly even with collapsed rows
+    app.get('toggleAnalysisRow')(4);
+    assert.equal(app.get('state').analysisExpandedIdx, 4);
+    app.get('applyPortion')(50);
+    assert.equal(els.get('#resTotalCal').textContent, '450');
+
+    // Merge into existing meal + Undo restores exact original meal
+    let appended = null;
+    app.get('registerPhotoHooks')({
+      appendToMeal: async (pid, imgs) => { appended = { pid, len: imgs.length }; return { photoId: pid, count: 4 }; }
+    });
+    await app.get('mergeAnalysisIntoExisting')(els.get('#mergeMealBtn'));
+    assert.equal(app.get('state').analysis, null);
+    assert.deepEqual(appended, { pid: 'p-dinner', len: 1 });
+    const afterMerge = plain(app.get('db').meals());
+    assert.equal(afterMerge.length, 1);
+    assert.equal(afterMerge[0].items.length, 7);
+    assert.equal(afterMerge[0].angleCount, 4);
+    const undoAct = app.get('__t').at(-1)?.act;
+    assert.ok(undoAct && typeof undoAct.run === 'function');
+    undoAct.run();
+    const afterUndo = plain(app.get('db').meals());
+    assert.equal(afterUndo[0].items.length, 1, 'Undo must restore pre-merge item list');
+    assert.equal(afterUndo[0].angleCount, 3, 'Undo must restore pre-merge angleCount');
+    assert.match(app.get('__t').at(-1).m, /已還原合併前的紀錄/);
+
+    // Timeline mealCardTemplate shows {n} 張 chip, thumb count badge, and course headers
+    const cardHtml = app.get('mealCardTemplate')({
+      id: 'm-feast', date: today, time: '19:00', name: '多人桌菜', angleCount: 6, photoId: 'p6',
+      cal: 900, p: 60, c: 90, f: 30, items: sixItems
+    }, false);
+    assert.match(cardHtml, /6 張/);
+    assert.match(cardHtml, /第 1 道（450 kcal）/);
+    assert.match(cardHtml, /第 2 道（450 kcal）/);
+
+    // #mealModal compact accordion for 6 items
+    app.get('db').saveMeals([{
+      id: 'm-edit6', date: today, time: '19:00', name: '六項大餐', angleCount: 6,
+      cal: 900, p: 60, c: 90, f: 30, items: sixItems
+    }]);
+    app.get('openMealEditor')('m-edit6');
+    assert.equal(els.get('#editTopTotalStrip').classList.contains('hidden'), false);
+    assert.match(els.get('#editItemsBody').innerHTML, /data-action="toggle-edit-row"/);
+    app.get('toggleEditRow')(1);
+    assert.equal(app.get('state').editExpandedIdx, 1);
+  });
+});
+
+describe('v17 Golden-5 regressions: text-only submit, merge TOCTOU/COW Undo, batch meta, perfLog opCounted, refine labelFlags & share scaling', () => {
+  test('text-only submitAnalysis succeeds with zero photos when legacy #preview/#placeholder/#clearBtn nodes are absent', () => {
+    const mkEl = (id = '', value = '') => {
+      const cls = new Set();
+      return {
+        id, value, textContent: '', innerHTML: '', dataset: {}, checked: false, disabled: false,
+        classList: {
+          add: (...c) => c.forEach(x => cls.add(x)),
+          remove: (...c) => c.forEach(x => cls.delete(x)),
+          toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+          contains: c => cls.has(c)
+        },
+        querySelector: () => null, querySelectorAll: () => [],
+        setAttribute() {}, removeAttribute() {}, scrollIntoView() {}
+      };
+    };
+    const els = new Map([
+      ['#mealNoteInput', mkEl('mealNoteInput', '無糖豆漿 400ml 加茶葉蛋 2 顆')],
+      ['#refChecks', mkEl('refChecks')],
+      ['#nutritionLabelCheck', mkEl('nutritionLabelCheck')]
+    ]);
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, hidden: false, title: '', body: { style: {} },
+      documentElement: { classList: mkEl().classList, lang: 'zh-Hant' },
+      querySelector: sel => els.get(sel) || null,
+      querySelectorAll: () => [],
+      getElementById: id => els.get('#' + id) || null,
+      createElement: () => mkEl()
+    };
+    const a = loadApp({ globals: { document: doc } });
+    a.run('store.setStr(STORAGE_KEYS.apiKey, "AIzaTestKey123"); renderAll = () => {}; renderJobs = () => {}; renderPlates = () => {}; runJob = () => {};');
+    // Must not throw TypeError when #preview0/#placeholder0/#clearBtn0 do not exist in v17 DOM
+    a.get('clearImage')(0);
+    a.get('submitAnalysis')();
+    const jobs = plain(a.get('state').jobs);
+    assert.equal(jobs.length, 1, 'text-only submitAnalysis must enqueue a job without crashing');
+    assert.equal(jobs[0].note, '無糖豆漿 400ml 加茶葉蛋 2 顆');
+    assert.equal(jobs[0].images.length, 0);
+  });
+
+  test('mergeAnalysisIntoExisting reloads full getForJob photos, restores meal + analysis on COW Undo, and aborts cleanly on TOCTOU', async () => {
+    const mkEl = (id = '') => {
+      const cls = new Set();
+      return {
+        id, value: '', textContent: '', innerHTML: '', dataset: {},
+        classList: {
+          add: (...c) => c.forEach(x => cls.add(x)),
+          remove: (...c) => c.forEach(x => cls.delete(x)),
+          toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+          contains: c => cls.has(c)
+        },
+        querySelector: () => null, querySelectorAll: () => [],
+        setAttribute() {}, removeAttribute() {}, scrollIntoView() {}
+      };
+    };
+    const els = new Map(['resMealName', 'analysisResultBox', 'portionSlider', 'portionPctText', 'mergeMealBtn', 'mergeMealBtnText']
+      .map(id => ['#' + id, mkEl(id)]));
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, hidden: false, title: '', body: { style: {} },
+      documentElement: { classList: mkEl().classList, lang: 'zh-Hant' },
+      querySelector: sel => els.get(sel) || null, querySelectorAll: () => [],
+      getElementById: id => els.get('#' + id) || null, createElement: () => mkEl()
+    };
+    const a = loadApp({ globals: { document: doc } });
+    a.run('__t = []; toast = (m, type, act) => __t.push({ m, type, act }); renderAll = () => {}; renderJobs = () => {}; renderAnalysis = () => {};');
+    const today = a.get('todayStr')();
+    const fullThree = ['data:image/jpeg;base64,A1', 'data:image/jpeg;base64,A2', 'data:image/jpeg;base64,A3'];
+    a.get('db').saveMeals([{
+      id: 'm-target', date: today, time: '18:30', name: '合菜', angleCount: 2, photoId: 'p-old',
+      cal: 600, p: 40, c: 50, f: 22, items: [{ name: '白飯', weight: 200, cal: 300, p: 6, c: 66, f: 1 }]
+    }]);
+    let appendedArgs = null;
+    const removedIds = [];
+    a.get('registerPhotoHooks')({
+      getForJob: async id => (id === 'job-3p' ? fullThree : []),
+      appendToMeal: async (pid, imgs, opts) => {
+        appendedArgs = { pid, count: imgs.length, captions: opts?.captions };
+        return { photoId: 'p-cow-new', count: 5 };
+      },
+      removeById: async id => { removedIds.push(id); }
+    });
+
+    // 1. a.images has only 1 thumbnail while angleCount === 3 -> must reload all 3 via getForJob
+    a.get('state').analysis = {
+      name: '加點三道', reasoning: '說明', angleCount: 3, jobId: 'job-3p', photoId: 'job-3p',
+      date: today, time: '19:10', images: [fullThree[0]], slots: [0, 1, 2],
+      items: [a.get('toEditableItem')({ name: '甜點', weight: 100, cal: 250, p: 5, c: 30, f: 12 })],
+      baseItems: []
+    };
+    a.get('state').portion = 1;
+    await a.get('mergeAnalysisIntoExisting')({ dataset: { targetId: 'm-target' } });
+    assert.equal(appendedArgs.count, 3, 'merge must reload all 3 job photos instead of truncating to 1 thumb');
+    assert.equal(a.get('db').meals()[0].photoId, 'p-cow-new');
+    assert.equal(a.get('state').analysis, null);
+
+    // Undo restores original meal (p-old, angleCount 2), removes p-cow-new, AND restores state.analysis with all 3 images
+    a.get('__t').at(-1).act.run();
+    assert.equal(a.get('db').meals()[0].photoId, 'p-old');
+    assert.equal(a.get('db').meals()[0].angleCount, 2);
+    assert.deepEqual(removedIds, ['p-cow-new']);
+    assert.ok(a.get('state').analysis, 'Undo must restore state.analysis so user does not lose unmerged result');
+    assert.equal(a.get('state').analysis.images.length, 3);
+
+    // 2. TOCTOU: if target meal disappears while appendToMeal awaits, abort and clean up newly created photoId
+    let resolveAppend;
+    a.get('registerPhotoHooks')({
+      getForJob: async () => fullThree,
+      appendToMeal: () => new Promise(r => { resolveAppend = () => r({ photoId: 'p-orphan-cow', count: 5 }); }),
+      removeById: async id => { removedIds.push(id); }
+    });
+    const mergeP = a.get('mergeAnalysisIntoExisting')({ dataset: { targetId: 'm-target' } });
+    await Promise.resolve();
+    await Promise.resolve();
+    a.get('db').saveMeals([]); // concurrent deletion during await
+    resolveAppend();
+    await mergeP;
+    assert.ok(removedIds.includes('p-orphan-cow'), 'TOCTOU abort must delete orphaned copy-on-write photoId');
+    assert.ok(a.get('state').analysis, 'TOCTOU abort must preserve state.analysis');
+  });
+
+  test('mergeBatchGroupResults aggregates real meta fields without NaN and applyGroupShare scales extra fat/label fields', () => {
+    const a = loadApp();
+    const g1 = {
+      name: '牛排', reasoning: '第 1 道說明', angleCount: 2, refCount: 1, modelUsed: 'gemini-3-flash-preview',
+      precise: true, totalMs: 3200,
+      meta: { ms: 3200, attempts: 1, thoughts: 120, prompt: 800, out: 150, cached: 400, searches: ['牛排熱量'], searchOffered: true, thinkingLevel: 'medium', claude: false },
+      items: [{
+        name: '肋眼', weight: 200, cal: 500, p: 40, c: 2, f: 36,
+        src: { kind: 'model', key: '肋眼', oilG: 6, drizzleG: 4, sauceOilG: 2, soupOilG: 0, packageKcal: 500, labelKcal: 500, estimates: [190, 210] }
+      }]
+    };
+    const g2 = {
+      name: '拉麵', reasoning: '第 2 道說明', angleCount: 1, refCount: 0, modelUsed: 'gemini-3-flash-preview',
+      precise: true, totalMs: 2800,
+      meta: { ms: 2800, attempts: 2, thoughts: 80, prompt: 600, out: 120, cached: 0, searches: ['拉麵熱量', '牛排熱量'], searchOffered: true, thinkingLevel: 'medium', claude: false },
+      items: [{
+        name: '拉麵', weight: 400, cal: 600, p: 20, c: 70, f: 24,
+        src: { kind: 'model', key: '拉麵', oilG: 0, drizzleG: 0, sauceOilG: 0, soupOilG: 12, estimates: [380, 420] }
+      }]
+    };
+    const scaled1 = plain(a.get('applyGroupShare')(g1, 50));
+    assert.equal(scaled1.items[0].src.drizzleG, 2);
+    assert.equal(scaled1.items[0].src.sauceOilG, 1);
+    assert.equal(scaled1.items[0].src.packageKcal, 250);
+    assert.equal(scaled1.items[0].src.labelKcal, 250);
+    assert.deepEqual(scaled1.items[0].src.estimates, [95, 105]);
+
+    const merged = plain(a.get('mergeBatchGroupResults')([
+      { group: { id: 'g1', sharePct: 50, photos: [{ pid: '1' }, { pid: '2' }] }, result: g1 },
+      { group: { id: 'g2', sharePct: 100, photos: [{ pid: '3' }] }, result: g2 }
+    ], 'zh'));
+    assert.equal(merged.meta.ms, 6000);
+    assert.equal(merged.meta.attempts, 3);
+    assert.equal(merged.meta.thoughts, 200);
+    assert.equal(merged.meta.prompt, 1400);
+    assert.equal(merged.meta.out, 270);
+    assert.equal(merged.meta.cached, 400);
+    assert.deepEqual(merged.meta.searches, ['牛排熱量', '拉麵熱量']);
+    assert.equal(merged.meta.thinkingLevel, 'medium');
+    const metaText = a.get('analysisMetaText')(merged);
+    assert.doesNotMatch(metaText, /NaN|undefined/);
+    assert.match(metaText, /6\.0/);
+  });
+
+  test('perfLog.upsert tracks opCounted across aborted-then-retried attempts and normalizeRefineOpts preserves labelFlags', () => {
+    const a = loadApp();
+    const perfLog = a.get('perfLog');
+    const apiUsage = a.get('apiUsage');
+    const at = new Date().toISOString();
+    // 1. First attempt aborted -> ops stays 0
+    perfLog.upsert({
+      id: 'job-retry-op', at, mode: 'standard', status: 'aborted', totalMs: 1200,
+      runs: [{ model: 'gemini-3-flash-preview', result: 'aborted', prompt: 0, out: 0, thoughts: 0, cached: 0 }]
+    });
+    assert.equal(Object.keys(plain(apiUsage.get()).byDate).length, 0, 'aborted attempt must not count op');
+
+    // 2. Retry succeeds -> ops increments to 1
+    perfLog.upsert({
+      id: 'job-retry-op', at, mode: 'standard', status: 'ok', totalMs: 2400,
+      runs: [{ model: 'gemini-3-flash-preview', result: 'ok', prompt: 900, out: 180, thoughts: 40, cached: 0 }]
+    });
+    const dKey2 = Object.keys(plain(apiUsage.get()).byDate)[0];
+    assert.equal(plain(apiUsage.get()).byDate[dKey2].ops, 1, 'retry after abort must increment day ops to 1');
+    assert.equal(plain(apiUsage.get()).byDate[dKey2].byKind.analyze.ops, 1);
+
+    // 3. Second billable course upsert on same job -> ops stays 1 (no double-count), calls increments to 2
+    perfLog.upsert({
+      id: 'job-retry-op', at, mode: 'standard', status: 'ok', totalMs: 2000,
+      runs: [{ model: 'gemini-3-flash-preview', result: 'ok', prompt: 700, out: 150, thoughts: 30, cached: 0 }]
+    });
+    assert.equal(plain(apiUsage.get()).byDate[dKey2].ops, 1, 'subsequent batch course must not double-count op');
+    assert.equal(plain(apiUsage.get()).byDate[dKey2].calls, 2, 'subsequent batch course must count its API call');
+
+    // 4. normalizeRefineOpts preserves per-photo labelFlags
+    a.run('store.setStr(STORAGE_KEYS.apiKey, "AIzaTestKey123");');
+    const norm = plain(a.get('normalizeRefineOpts')({
+      currentName: '便當', currentItems: [], instruction: '少飯',
+      images: ['img1', 'img2'], labelFlags: [false, true], hasNutritionLabel: true
+    }));
+    assert.deepEqual(norm.labelFlags, [false, true]);
+  });
+});
 

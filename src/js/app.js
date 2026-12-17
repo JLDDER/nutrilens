@@ -2,7 +2,7 @@
 /* =====================================================================
  * NutriLens AI — application orchestration, CRUD, event wiring & boot
  * ---------------------------------------------------------------------
- * Zero-bundler architecture: src/scripts.json defines the 18 ordered
+ * Zero-bundler architecture: src/scripts.json defines the 19 ordered
  * scripts loaded by index.html and inlined into dist/index.html by
  * build.mjs. Non-photos modules communicate with photos.js exclusively
  * through photoHooks / registerPhotoHooks(...) defined in config.js.
@@ -16,7 +16,7 @@
 const mealTime = {
   auto: true,
   current: () => (mealTime.auto ? nowTime() : $('#mealTimeInput').value || nowTime()),
-  refresh() { if (mealTime.auto) $('#mealTimeInput').value = nowTime(); },
+  refresh() { const el = $('#mealTimeInput'); if (mealTime.auto && el) el.value = nowTime(); },
   reset() { mealTime.auto = true; mealTime.refresh(); }
 };
 function setSelectedDate(date) {
@@ -57,6 +57,8 @@ function applyLanguage(next) {
   applyI18n(); renderAll(); renderAnalysis(); renderCalc();
   renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest(); renderVoiceButton();
   if (modal.isOpen('apiModal')) { fillModelSelect([], modalModel()); renderTierStatus(); }
+  if (modal.isOpen('photoQuickModal') && typeof renderQuickPhotoModal === 'function') renderQuickPhotoModal();
+  if (modal.isOpen('photoModal') && typeof renderPhotoViewer === 'function') renderPhotoViewer();
   if (!$('#onboarding').classList.contains('hidden')) {
     const step = $('#obBack').dataset.step;
     showOnboardingStep(step === 'welcome' ? 'welcome' : Number(step));
@@ -117,12 +119,17 @@ function openJobResult(id, el, { scroll = true } = {}) {
     jobId: job.id, date: job.date, time: job.time, mealType: slotOf(job.time), dirty: false, refining: false,
     images: Array.isArray(job.images) ? [...job.images] : [],
     slots: Array.isArray(job.slots) ? [...job.slots] : (job.images || []).map((_, i) => i),
+    labelFlags: Array.isArray(job.labelFlags) ? [...job.labelFlags] : null,
+    photoCaptions: Array.isArray(job.photoCaptions) ? [...job.photoCaptions] : null,
     note: job.note || '', refs: Array.isArray(job.refs) ? [...job.refs] : [],
     hasNutritionLabel: Boolean(job.hasNutritionLabel),
     baseItems: items.map(it => ({ ...it, d: { ...it.d } })), items,
     photoId: (job.imageInfo?.length || job.images.length) ? job.id : undefined,     // photos were kept under the job id
     source: r.angleCount === 0 ? 'text' : undefined
   };
+  state.analysisExpandedIdx = items.length >= 6
+    ? items.findIndex(it => Boolean(it.src?.uncertain || it.src?.weightDisagreed))
+    : -1;
   setPortion(100);
   confirmTwice.reset();
   renderAnalysis();
@@ -146,15 +153,22 @@ function applyPortion(percent) {
   if (state.analysis) state.analysis.dirty = true;
   $$('#resTableBody > [data-idx]').forEach(tr => {               // cards only (buttons also carry data-idx)
     const it = state.analysis?.items[Number(tr.dataset.idx)];
-    if (it) $('[data-item="weight"]', tr).value = Math.round(effectiveWeight(it, state.portion));
+    const wEl = it ? $('[data-item="weight"]', tr) : null;
+    if (wEl) wEl.value = Math.round(effectiveWeight(it, state.portion));
   });
   renderAnalysisTotals();
 }
 const onPortionInput = el => applyPortion(Number(el.value));
 function onItemInput(el) {
-  const it = state.analysis?.items[Number(el.closest('[data-idx]').dataset.idx)]; if (!it) return;
+  const rowEl = el.closest('[data-idx]');
+  const it = state.analysis?.items[Number(rowEl?.dataset.idx)]; if (!it) return;
   state.analysis.dirty = true;
-  if (el.dataset.item === 'name') { it.name = el.value; return; }
+  if (el.dataset.item === 'name') {
+    it.name = el.value;
+    const sumName = $('[data-compact-name]', rowEl);
+    if (sumName) sumName.textContent = el.value;
+    return;
+  }
   const v = num(el.value, NaN), field = el.dataset.item;
   if (!Number.isFinite(v) || v < 0) return;
   if (field === 'weight') {
@@ -173,11 +187,18 @@ function onItemInput(el) {
   }
   renderAnalysisTotals();
 }
+function toggleAnalysisRow(idx) {
+  if (!state.analysis || !Number.isInteger(idx) || idx < 0 || idx >= state.analysis.items.length) return;
+  state.analysisExpandedIdx = state.analysisExpandedIdx === idx ? -1 : idx;
+  renderAnalysis();
+  $(`#resTableBody [data-action="toggle-analysis-row"][data-idx="${idx}"]`)?.focus?.();
+}
 function addAnalysisItem() {
   if (!state.analysis) return;
   const weight = state.portion > 0 ? 100 / state.portion : 100;
   state.analysis.items.push(toEditableItem({ name: t('newItem'), weight, cal: 0, p: 0, c: 0, f: 0 }));
   state.analysis.dirty = true;
+  if (state.analysis.items.length >= 6) state.analysisExpandedIdx = state.analysis.items.length - 1;
   renderAnalysis();
   $('#resTableBody > [data-idx]:last-child [data-item="name"]')?.select?.();
 }
@@ -210,6 +231,7 @@ function pickFoodRow(scope, key) {
     const item = toEditRow({ name: row.key, weight: 100, cal, p: row.p, c: row.c, f: row.f });
     ed.items.push(item);
     if (Array.isArray(ed.baseItems)) ed.baseItems.push(scaleEditRow(item, editBaseFactor(ed)));
+    if (ed.items.length >= 6) state.editExpandedIdx = ed.items.length - 1;
     syncEditDirty();
     clearFoodSearch('edit');
     renderMealEditor();
@@ -228,6 +250,7 @@ function pickFoodRow(scope, key) {
     p: row.p * factor, c: row.c * factor, f: row.f * factor, src
   }));
   a.dirty = true;
+  if (a.items.length >= 6) state.analysisExpandedIdx = a.items.length - 1;
   clearFoodSearch('analysis');
   renderAnalysis();
   $('#resTableBody > [data-idx]:last-child [data-item="weight"]')?.select?.();
@@ -242,6 +265,7 @@ function scaleItem(scope, idx, mult) {
     ed.portionPct = null;
     syncEditDirty();
     renderMealEditor();
+    $(`#editItemsBody [data-action="scale-item"][data-scope="edit"][data-idx="${idx}"][data-mult="${mult}"]`)?.focus?.();
     return;
   }
   const it = state.analysis?.items?.[idx]; if (!it) return;
@@ -253,15 +277,16 @@ function scaleItem(scope, idx, mult) {
   if (wEl) wEl.value = Math.round(effectiveWeight(it, state.portion));
   renderAnalysisTotals();
 }
-/** Ensures full multi-angle photos are loaded for a post-scan refinement request. */
+/** Ensures full multi-angle photos are loaded for a post-scan refinement request (text-only for >4-photo feasts). */
 async function loadRefineImages(a) {
-  let images = Array.isArray(a.images) && a.images.length ? a.images : [];
   const expectedPhotos = Math.max(Array.isArray(a.slots) ? a.slots.length : 0, a.angleCount || 0);
+  if (expectedPhotos > 4) return [];
+  let images = Array.isArray(a.images) && a.images.length ? a.images : [];
   if (a.jobId && (!images.length || images.length < expectedPhotos)) {
     const stored = await photoHooks.getForJob(a.jobId).catch(() => []);
     if (Array.isArray(stored) && stored.length > images.length) { images = [...stored]; a.images = images; }
   }
-  return images;
+  return images.length > 4 ? [] : images;
 }
 
 /** Builds the ai.refineAnalysis input payload from current scaled analysis items. */
@@ -274,8 +299,8 @@ function buildRefineInput(a, instruction, images, signal) {
   const currentName = ((nameEl ? nameEl.value : '') || a.name || '').trim();
   return {
     currentName, currentItems, instruction, note: a.note || '', refs: a.refs || [],
-    hasNutritionLabel: Boolean(a.hasNutritionLabel), images, slots: a.slots,
-    jobId: a.jobId, replyLang: lang, signal
+    hasNutritionLabel: Boolean(a.hasNutritionLabel), labelFlags: a.labelFlags || null,
+    images, slots: a.slots, jobId: a.jobId, replyLang: lang, signal
   };
 }
 
@@ -293,6 +318,7 @@ function applyRefineResult(a, res, currentName, noPhoto, inp) {
     totalMs: res.totalMs || a.totalMs,
     isDemo: false, precise: true, dirty: true, refining: false
   });
+  state.analysisExpandedIdx = -1;
   setPortion(100);
   if (inp) inp.value = '';
   clearFoodSearch('analysis');
@@ -333,13 +359,33 @@ function discardAnalysis(el) {
     clearFoodSearch('analysis');
     const inp = $('#refineInput'); if (inp) inp.value = '';
     state.analysis = null;
+    state.analysisExpandedIdx = -1;
     renderAnalysis();
     toast(t('analysisDiscarded'));
   };
   if (state.analysis.dirty && el) return confirmTwice(el, 'discardEdits', run);
   run();
 }
-function removeAnalysisItem(idx) { if (!state.analysis) return; state.analysis.items.splice(idx, 1); state.analysis.dirty = true; renderAnalysis(); }
+function removeAnalysisItem(idx) {
+  if (!state.analysis) return;
+  state.analysis.items.splice(idx, 1);
+  if (state.analysisExpandedIdx === idx) state.analysisExpandedIdx = -1;
+  else if (state.analysisExpandedIdx > idx) state.analysisExpandedIdx--;
+  state.analysis.dirty = true;
+  renderAnalysis();
+}
+
+function finishClearedAnalysis(a) {
+  store.setStr(STORAGE_KEYS.hintResult, '1');
+  if (a.jobId && findJob(a.jobId)) dismissJob(a.jobId);
+  abortRefine();
+  clearFoodSearch('analysis');
+  const inp = $('#refineInput'); if (inp) inp.value = '';
+  confirmTwice.reset();
+  state.analysis = null;
+  state.analysisExpandedIdx = -1;
+  renderAnalysis();
+}
 
 function saveAnalysisAsMeal() {
   const a = state.analysis; if (!a) return;
@@ -360,14 +406,88 @@ function saveAnalysisAsMeal() {
     renderJobs();
     if (!db.addMeal(meal)) return;
   }
-  store.setStr(STORAGE_KEYS.hintResult, '1');
-  if (a.jobId && findJob(a.jobId)) dismissJob(a.jobId);
-  abortRefine();
-  clearFoodSearch('analysis');
-  const inp = $('#refineInput'); if (inp) inp.value = '';
-  confirmTwice.reset();
-  state.analysis = null; renderAnalysis();
+  finishClearedAnalysis(a);
   toast(t('mealSaved')); renderAll();
+}
+
+let mergingMeal = false;
+async function mergeAnalysisIntoExisting(el) {
+  const a = state.analysis; if (!a || mergingMeal) return;
+  const validItems = a.items.filter(it => String(it.name || '').trim());
+  if (!validItems.length) return toast(t('mealNeedItem'), 'error');
+  const date = a.date || selectedDate(), time = a.time || mealTime.current();
+  const initialMeals = db.meals();
+  const targetId = el?.dataset?.targetId;
+  const initialTarget = (targetId ? initialMeals.find(m => m.id === targetId && !m.demo) : null)
+    || findMergeableMeal(initialMeals, date, time);
+  if (!initialTarget) return saveAnalysisAsMeal();
+  mergingMeal = true;
+  let newPhotoId = null;
+  try {
+    const editedName = $('#resMealName')?.value.trim() || a.name;
+    const savedPortion = state.portion;
+    const addition = mealFromAnalysis({ ...a, items: validItems }, {
+      portion: savedPortion, name: editedName, date, time,
+      reasoning: a.isDemo ? t('demoReasoning') : a.reasoning
+    });
+    const expectedPhotos = Math.max(Array.isArray(a.slots) ? a.slots.length : 0, a.angleCount || 0);
+    let addImgs = Array.isArray(a.images) && a.images.length ? [...a.images] : [];
+    if (a.jobId && a.photoId && (!addImgs.length || addImgs.length < expectedPhotos)) {
+      const stored = await photoHooks.getForJob(a.jobId).catch(() => []);
+      if (Array.isArray(stored) && stored.length > addImgs.length) addImgs = [...stored];
+    }
+    let photoRes = null;
+    if (addImgs.length) {
+      const addCaps = Array.isArray(a.photoCaptions) && a.photoCaptions.length === addImgs.length
+        ? a.photoCaptions : addImgs.map(() => addition.name.slice(0, 24));
+      photoRes = await photoHooks.appendToMeal(initialTarget.photoId || null, addImgs, {
+        date: initialTarget.date, captions: addCaps
+      }).catch(() => null);
+      if (photoRes?.photoId && photoRes.photoId !== initialTarget.photoId) newPhotoId = photoRes.photoId;
+    }
+    // Re-verify live state after await so concurrent edits, deletions, or switched results are never clobbered.
+    const latestMeals = db.meals();
+    const freshTarget = latestMeals.find(m => m.id === initialTarget.id && !m.demo);
+    if (state.analysis !== a || !freshTarget || freshTarget.photoId !== initialTarget.photoId) {
+      if (newPhotoId) photoHooks.removeById(newPhotoId);
+      return;
+    }
+    const merged = mergeAnalysisIntoMeal(freshTarget, addition, { lang });
+    if (photoRes?.photoId) {
+      merged.photoId = photoRes.photoId;
+      if (photoRes.count) merged.angleCount = Math.min(CONFIG.photos.maxPerMeal, Math.max(merged.angleCount, photoRes.count));
+    }
+    const mergedSnap = JSON.stringify(merged);
+    if (!db.saveMeals(latestMeals.map(m => (m.id === freshTarget.id ? merged : m)))) {
+      if (newPhotoId) photoHooks.removeById(newPhotoId);
+      return;
+    }
+    const analysisSnap = { ...a, name: editedName, images: addImgs };
+    const createdPhotoId = newPhotoId;
+    finishClearedAnalysis(a);
+    renderAll();
+    toast(t('resMergedToast', { name: freshTarget.name }), 'success', {
+      label: t('undo'),
+      run: () => {
+        const cur = db.meals();
+        const idx = cur.findIndex(m => m.id === freshTarget.id);
+        if (idx >= 0 && JSON.stringify(cur[idx]) === mergedSnap) {
+          cur[idx] = freshTarget;
+          db.saveMeals(cur);
+        }
+        if (createdPhotoId) photoHooks.removeById(createdPhotoId);
+        if (!state.analysis) {
+          state.analysis = analysisSnap;
+          setPortion(Math.round(savedPortion * 100));
+          renderAnalysis();
+        }
+        renderAll();
+        toast(t('resMergeUndone'));
+      }
+    });
+  } finally {
+    mergingMeal = false;
+  }
 }
 
 /* 10.5 Meals & favorites (meals link to the favorite they came from via favId) */
@@ -526,6 +646,7 @@ function openMealEditor(mealId) {
   const meal = db.meals().find(m => m.id === mealId); if (!meal) return;
   const items = editableItems(meal);
   state.editing = { mealId, items, baseItems: items.map(cloneEditRow), portionPct: 100, scalePct: 100 };
+  state.editExpandedIdx = -1;
   setEditorMode(false);
   clearFoodSearch('edit');
   $('#editMealName').value = meal.name; $('#editMealDate').value = meal.date; $('#editMealTime').value = meal.time;
@@ -540,6 +661,7 @@ function openFavoriteEditor(idx) {
   modal.close();
   const items = editableItems(fav);
   state.editing = { favId: fav.id, items, baseItems: items.map(cloneEditRow), portionPct: 100, scalePct: 100 };
+  state.editExpandedIdx = -1;
   setEditorMode(true);
   clearFoodSearch('edit');
   $('#editMealName').value = fav.name;
@@ -578,12 +700,20 @@ function renderEditScope(meal) {
   $('#editScopeWrap').classList.toggle('hidden', !fav && !twins.length);
 }
 
+function toggleEditRow(idx) {
+  if (!state.editing || !Number.isInteger(idx) || idx < 0 || idx >= state.editing.items.length) return;
+  state.editExpandedIdx = state.editExpandedIdx === idx ? -1 : idx;
+  renderMealEditor();
+  $(`#editItemsBody [data-action="toggle-edit-row"][data-idx="${idx}"]`)?.focus?.();
+}
 function onEditInput(el) {
-  const tr = el.closest('[data-idx]'), i = Number(tr.dataset.idx), ed = state.editing, item = ed?.items[i]; if (!item) return;
+  const tr = el.closest('[data-idx]'), i = Number(tr?.dataset.idx), ed = state.editing, item = ed?.items[i]; if (!item) return;
   const field = el.dataset.edit;
   if (field === 'name') {
     item.name = el.value;
     if (ed.baseItems?.[i]) ed.baseItems[i].name = el.value;
+    const sumName = $('[data-compact-name]', tr);
+    if (sumName) sumName.textContent = el.value;
     syncEditDirty();
     return;
   }
@@ -592,11 +722,11 @@ function onEditInput(el) {
   if (field === 'weight') {
     row = rescaleEditRow(item, Math.round(v));
     ed.items[i] = row;
-    EDIT_FIELDS.forEach(f => { $(`[data-edit="${f}"]`, tr).value = row[f]; });
+    EDIT_FIELDS.forEach(f => { const inp = $(`[data-edit="${f}"]`, tr); if (inp) inp.value = row[f]; });
   } else {
     row = setEditRowValue(item, field, v);
     ed.items[i] = row;
-    if (field !== 'cal') $('[data-edit="cal"]', tr).value = row.cal;
+    if (field !== 'cal') { const cEl = $('[data-edit="cal"]', tr); if (cEl) cEl.value = row.cal; }
   }
   if (Array.isArray(ed.baseItems) && ed.baseItems[i]) {
     ed.baseItems[i] = scaleEditRow(row, editBaseFactor(ed));
@@ -611,6 +741,7 @@ function addEditItem() {
   if (Array.isArray(state.editing.baseItems)) {
     state.editing.baseItems.push(scaleEditRow(row, editBaseFactor(state.editing)));
   }
+  if (state.editing.items.length >= 6) state.editExpandedIdx = state.editing.items.length - 1;
   syncEditDirty();
   renderMealEditor();
   $('#editItemsBody > [data-idx]:last-child [data-edit="name"]')?.select();
@@ -618,6 +749,8 @@ function addEditItem() {
 function removeEditItem(idx) {
   state.editing.items.splice(idx, 1);
   state.editing.baseItems?.splice(idx, 1);
+  if (state.editExpandedIdx === idx) state.editExpandedIdx = -1;
+  else if (state.editExpandedIdx > idx) state.editExpandedIdx--;
   syncEditDirty();
   renderMealEditor();
 }
@@ -946,6 +1079,7 @@ function clearAll() {
   db.resetGoals(goalsFromMacros(computeMacros(DEFAULT_CALC)));
   liveJobs.forEach(ctrl => ctrl.abort('USER'));
   state.jobs = []; persistJobs(); renderJobs();
+  if (typeof clearLocalDraft === 'function') clearLocalDraft({ deletePhotos: false });
   photoHooks.clear();
   cancelVoiceRecording();
   abortRefine();
@@ -1228,9 +1362,9 @@ const ACTIONS = {
   'weight-range': el => { state.weightRange = normalizeWeightRange(el.dataset.range); renderWeight(); },
   'open-modal': el => (MODAL_OPENERS[el.dataset.modal] || modal.open)(el.dataset.modal),
   'open-suggest': () => openSuggest(),
-  'shoot-meal': () => {                                    // the empty plate in the day strip
-    $('#uploadSlots').scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
-    $('[data-upload="0"]').click();
+  'shoot-meal': () => {                                    // the draft or empty plate in the day strip
+    if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: !hasLocalDraftPhotos() });
+    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' }); $('[data-upload="0"]')?.click?.(); }
   },
   'suggest-slot': el => toggleSuggestSlot(el.dataset.id),
   'suggest-place': el => toggleSuggestPlace(el.dataset.id),
@@ -1249,7 +1383,28 @@ const ACTIONS = {
   'scale-item': el => scaleItem(el.dataset.scope, Number(el.dataset.idx), Number(el.dataset.mult)),
   'pick-food-row': el => pickFoodRow(el.dataset.scope, el.dataset.key),
   'delete-meal-edit': deleteMealFromEditor,
-  // photos & analysis
+  // photos, local draft, burst camera & analysis
+  'capture-burst': () => burstCamera.open(),
+  'capture-gallery': () => { pendingIngestMode = 'auto'; $('#galleryInput')?.click?.(); },
+  'camera-shutter': () => burstCamera.shoot(),
+  'camera-done': () => burstCamera.finish(),
+  'camera-system': () => { burstCamera.stop(); modal.close(); pendingIngestMode = 'auto'; $('#cameraInput')?.click?.(); },
+  'camera-del-shot': el => burstCamera.deleteShot(el.dataset.pid),
+  'draft-assign': el => assignPoolPhoto(el.dataset.pid),
+  'draft-quick': el => openQuickPhoto(el.dataset.pid),
+  'draft-set-target': el => setActiveDraftGroup(el.dataset.gid),
+  'draft-new-group': () => addDraftGroup(),
+  'draft-next-course': () => { pendingIngestMode = 'new-group'; $('#galleryInput')?.click?.(); },
+  'draft-split-each': splitEachPoolToGroups,
+  'draft-merge-up': el => mergeDraftGroupUp(el.dataset.gid),
+  'draft-discard-pool': discardUnselectedPool,
+  'draft-clear-all': el => (el ? confirmTwice(el, 'capClearConfirm', () => clearLocalDraft()) : clearLocalDraft()),
+  'draft-date-keep': keepStaleDraftDate,
+  'draft-date-today': useTodayForDraftDate,
+  'quick-move-group': el => moveQuickPhotoToGroup(el.dataset.gid, false),
+  'quick-move-new': () => moveQuickPhotoToGroup(null, true),
+  'quick-to-pool': returnQuickPhotoToPool,
+  'quick-delete': deleteQuickPhoto,
   'clear-image': el => clearImage(Number(el.dataset.idx)),
   'toggle-voice': toggleVoiceInput,
   'analyze': submitAnalysis,
@@ -1259,15 +1414,18 @@ const ACTIONS = {
   'job-dismiss': el => dismissJob(el.dataset.id),
   'job-open': el => openJobResult(el.dataset.id, el),
   'add-analysis-item': addAnalysisItem,
+  'toggle-analysis-row': el => toggleAnalysisRow(Number(el.dataset.idx)),
   'discard-analysis': el => discardAnalysis(el),
   'remove-item': el => removeAnalysisItem(Number(el.dataset.idx)),
   'save-meal': saveAnalysisAsMeal,
+  'merge-into-meal': el => mergeAnalysisIntoExisting(el),
   // meals & favorites
   'log-again': el => logMealAgain(el.dataset.id),
   'snooze-backup': () => snoozeReminder({ backupSnoozedUntil: shiftDate(todayStr(), CONFIG.reminders.backupSnoozeDays) }),
   'snooze-recalc': () => snoozeReminder({ recalcSnoozedAt: db.weights().filter(w => !w.demo).at(-1)?.weight ?? null }),
   'edit-fav': el => openFavoriteEditor(Number(el.dataset.idx)),
   'edit-meal': el => openMealEditor(el.dataset.id),
+  'toggle-edit-row': el => toggleEditRow(Number(el.dataset.idx)),
   'edit-add-item': addEditItem,
   'edit-remove-item': el => removeEditItem(Number(el.dataset.idx)),
   'save-meal-edit': saveMealEdit,
@@ -1370,6 +1528,10 @@ const INPUT_HANDLERS = {
 const CHANGE_HANDLERS = {
   importFile: el => { importJSON(el.files[0]); el.value = ''; },
   obImportFile: el => { importJSON(el.files[0], () => { onboarding.save({ status: 'done', step: 0 }); closeOnboarding(); }); el.value = ''; },
+  cameraInput: el => { ingestCapturedFiles(el.files); el.value = ''; },
+  galleryInput: el => { ingestCapturedFiles(el.files); el.value = ''; },
+  quickLabelCb: el => toggleQuickPhotoLabel(el.checked),
+  draftAutoCleanCb: el => { draftState.autoCleanPool = Boolean(el.checked); saveDraftMeta(); },
   selectedDate: el => setSelectedDate(el.value),
   mealTimeInput: () => { mealTime.auto = false; },
   apiModelSelect: onModelSelectInput,
@@ -1385,6 +1547,10 @@ const CHANGE_HANDLERS = {
     if (sum) sum.textContent = diet || t('dietPrefsNone');
   }
 };
+Object.assign(modal.onClose, {
+  cameraModal: () => burstCamera.stop(),
+  photoQuickModal: () => { quickPhotoPid = null; }
+});
 const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, waistForm: logWaistFromForm, favForm: addFavoriteFromForm, refForm: addRefFromForm };
 
 /** Closes open FOOD_TABLE dropdown(s) for `scopes` (returns true if any was open). */
@@ -1498,6 +1664,8 @@ function bindEvents() {
     else if (el.dataset.calcCustom) onCalcCustomInput(el);
     else if (el.dataset.item) onItemInput(el);
     else if (el.dataset.edit) onEditInput(el);
+    else if (el.dataset.draftNote) setDraftGroupNote(el.dataset.draftNote, el.value);
+    else if (el.dataset.draftCustomShare) setDraftGroupCustomShare(el.dataset.draftCustomShare, el.value);
     else INPUT_HANDLERS[el.id]?.(el);
   });
   // Tapping a number selects it, so typing replaces the value instead of appending to it (no need to clear first)
@@ -1513,6 +1681,8 @@ function bindEvents() {
   document.addEventListener('change', e => {
     const el = e.target;
     if (el.dataset.upload !== undefined) handleImage(el.files[0], Number(el.dataset.upload), el);
+    else if (el.dataset.draftShare) setDraftGroupShare(el.dataset.draftShare, el.value);
+    else if (el.dataset.draftCustomShare) setDraftGroupCustomShare(el.dataset.draftCustomShare, el.value, { commit: true, el });
     else if (el.dataset.valPhoto !== undefined) onValidationPhoto(el);
     else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre' || el.id === 'valHasLabel') updateValidationCost();
     else if (el.dataset.calc && el.type === 'text') onCalcCommit(el);
@@ -1535,10 +1705,17 @@ function bindEvents() {
   });
   document.addEventListener('visibilitychange', () => {
     screenWakeLock.sync();
-    if (!document.hidden) { tabTitle.reset(); resumeInterruptedJobs(); }
+    if (document.hidden) {
+      burstCamera.stop();
+      if (modal.isOpen('cameraModal')) burstCamera.finish();
+    } else { tabTitle.reset(); resumeInterruptedJobs(); }
   });
   window.addEventListener('beforeunload', onBeforeUnload);
-  window.addEventListener('pagehide', cancelVoiceRecording);
+  window.addEventListener('pagehide', () => {
+    cancelVoiceRecording();
+    burstCamera.stop();
+    if (modal.isOpen('cameraModal')) modal.close();
+  });
   window.addEventListener('online', () => { renderOfflineBadge(); flushOfflineQueue(); resumeInterruptedJobs(); });
   window.addEventListener('offline', renderOfflineBadge);
 }
@@ -1573,5 +1750,6 @@ window.addEventListener('DOMContentLoaded', async () => {
   else if (ob.status === 'setup') openOnboarding(ob.step || 1);   // resume after leaving for AI Studio or a reload
   setInterval(clockTick, 1000);
   appReady();
+  initCaptureDraft();
   if (!IS_CLAUDE && !isOffline()) { flushOfflineQueue(); resumeInterruptedJobs(); }
 });

@@ -647,4 +647,268 @@ describe('photos.js robustness', () => {
   });
 });
 
+describe('v17 Unit 1: storage, iOS resilience, draft photo hooks & 12-photo limits', () => {
+  test('photoStore.run automatically reopens and retries once on silent iOS stale IDB handle', async () => {
+    const idb = makeFakeIDB([{ id: 'p1', date: '2026-12-16', images: [JPEG] }]);
+    const app = loadApp({ globals: { indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    const store = app.get('photoStore');
+
+    const db1 = await store.open();
+    assert.equal(idb.openCount, 1);
+    // Simulate iOS Safari terminating handle WITHOUT firing onclose
+    db1.closed = true;
+    const rec = await store.get('p1');
+    assert.equal(rec.id, 'p1', 'stale handle must auto-reopen and succeed on 1x retry');
+    assert.equal(idb.openCount, 2);
+  });
+
+  test('draft photo hooks persist per-photo records, prune() protects active drafts and cleans orphan draft-* keys', async () => {
+    const idb = makeFakeIDB([
+      { id: 'draft-orphan', date: '2025-01-01', data: JPEG, thumb: JPEG },
+      { id: 'draft-active1', date: '2025-01-01', data: JPEG, thumb: JPEG }
+    ]);
+    const app = loadApp({ globals: { indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    const hooks = app.get('photoHooks');
+    const STORAGE_KEYS = app.get('STORAGE_KEYS');
+    const store = app.get('store');
+
+    assert.equal(await hooks.putDraftPhoto('active2', { date: '2025-01-01', data: PNG, thumb: PNG }), true);
+    store.set(STORAGE_KEYS.draft, {
+      v: 2, pool: [{ pid: 'active1' }],
+      groups: [{ id: 'g1', photos: [{ pid: 'active2' }] }]
+    });
+
+    await hooks.prune();
+    assert.equal(idb.records.has('draft-orphan'), false, 'unreferenced draft-* orphan must be pruned');
+    assert.equal(idb.records.has('draft-active1'), true, 'active pool draft photo must survive prune even if old date');
+    assert.equal(idb.records.has('draft-active2'), true, 'active group draft photo must survive prune');
+    assert.deepEqual(plain(await hooks.listDraftPhotoIds()).sort(), ['active1', 'active2']);
+
+    const loaded = await hooks.getDraftPhotos(['active1', 'active2']);
+    assert.equal(loaded.size, 2);
+    assert.equal(loaded.get('active2').data, PNG);
+
+    await hooks.deleteDraftPhotos(['active1']);
+    assert.equal(idb.records.has('draft-active1'), false);
+  });
+
+  test('importList, sanitizeMeal, photoCache image cap, encodeImage cleanup, empty-MIME accept & cloud.skip(draft)', async () => {
+    const idb = makeFakeIDB();
+    let lastCanvas = null;
+    const app = loadApp({ globals: { indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    app.run('renderAll = () => {}');
+    const doc = app.get('document');
+    const origCreate = doc.createElement.bind(doc);
+    doc.createElement = tag => {
+      if (tag === 'canvas') {
+        lastCanvas = { width: 0, height: 0, getContext: () => ({ drawImage() {} }), toDataURL: () => JPEG };
+        return lastCanvas;
+      }
+      return origCreate(tag);
+    };
+
+    // 1. 12-photo ceiling in importList and sanitizeMeal
+    const twelve = Array.from({ length: 14 }, () => JPEG);
+    await app.get('photoHooks').importList([{ id: 'meal12', date: '2026-12-16', images: twelve }]);
+    assert.equal(idb.records.get('meal12').images.length, 12, 'importList must cap at CONFIG.photos.maxPerMeal (12)');
+    const sm = plain(app.get('sanitizeMeal')({ name: '大餐', angleCount: 14, items: [{ name: '牛排', groupIdx: 1, groupLabel: '第 2 道', sharePct: 50 }] }));
+    assert.equal(sm.angleCount, 12);
+    assert.equal(sm.items[0].groupIdx, 1);
+    assert.equal(sm.items[0].groupLabel, '第 2 道');
+    assert.equal(sm.items[0].sharePct, 50);
+
+    // 2. photoCache image-count cap (<= 45 total images)
+    const cachePhoto = app.get('cachePhoto');
+    const photoCache = app.get('photoCache');
+    photoCache.clear();
+    for (let i = 0; i < 6; i++) cachePhoto(`m${i}`, Array.from({ length: 10 }, () => JPEG));
+    let totalImgs = 0;
+    for (const arr of photoCache.values()) totalImgs += arr.length;
+    assert.ok(totalImgs <= 45, `photoCache must bound total cached images <= 45, got ${totalImgs}`);
+
+    // 3. encodeImage releases canvas backing store
+    const out = app.get('encodeImage')({ naturalWidth: 2000, naturalHeight: 1500 }, 1024, 0.85);
+    assert.equal(out.w, 1024);
+    assert.equal(lastCanvas.width, 0, 'encodeImage must zero canvas.width in finally');
+    assert.equal(lastCanvas.height, 0, 'encodeImage must zero canvas.height in finally');
+
+    // 4. Empty-MIME mobile image acceptance + SVG rejection
+    const isAccepted = app.get('isAcceptedImageFile');
+    assert.equal(isAccepted({ type: '', name: 'IMG_001.HEIC' }), true);
+    assert.equal(isAccepted({ type: '', name: 'photo.jpg' }), true);
+    assert.equal(isAccepted({ type: '', name: 'evil.svg' }), false);
+    assert.equal(isAccepted({ type: 'image/svg+xml', name: 'a.jpg' }), false);
+
+    // 5. cloud.skip excludes STORAGE_KEYS.draft
+    assert.equal(app.get('cloud').syncs(app.get('STORAGE_KEYS').draft), false);
+  });
+
+  test('v17 Unit 4: photo viewer filmstrip + 4+ caption fix & share card collage + top-6 kcal sort', async () => {
+    const idb = makeFakeIDB();
+    const canvases = [];
+    const mkCtx = () => {
+      const draws = [], images = [];
+      return {
+        font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, textAlign: 'left', textBaseline: 'alphabetic',
+        draws, images,
+        scale() {}, fillRect() {}, beginPath() {}, moveTo() {}, arcTo() {}, arc() {}, closePath() {},
+        fill() {}, stroke() {}, save() {}, clip() {}, restore() {},
+        drawImage(img, ...rest) { images.push({ img, rest }); },
+        measureText: text => ({ width: String(text).length * 14 }),
+        fillText(text, x, y) { draws.push({ text, x, y, font: this.font }); }
+      };
+    };
+    const mkEl = (id = '') => {
+      const cls = new Set();
+      return {
+        id, src: '', alt: '', textContent: '', innerHTML: '', dataset: {},
+        classList: {
+          add: (...c) => c.forEach(x => cls.add(x)),
+          remove: (...c) => c.forEach(x => cls.delete(x)),
+          toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+          contains: c => cls.has(c)
+        },
+        scrollTo() {}, setAttribute() {}, removeAttribute() {}, querySelector: () => null, querySelectorAll: () => []
+      };
+    };
+    const els = {
+      '#photoTitle': mkEl('photoTitle'), '#photoImg': mkEl('photoImg'), '#photoScroller': mkEl('photoScroller'),
+      '#photoCounter': mkEl('photoCounter'), '#photoFilmstrip': mkEl('photoFilmstrip'), '#photoZoomBtn': mkEl('photoZoomBtn')
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, body: { style: {} }, hidden: false, title: '',
+      documentElement: { classList: mkEl().classList, lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || null,
+      createElement: tag => {
+        if (tag === 'canvas') { const ctx = mkCtx(); const c = { width: 0, height: 0, ctx, getContext: () => ctx }; canvases.push(c); return c; }
+        return mkEl();
+      },
+      fonts: { load: async () => [] }
+    };
+    class FakeImage {
+      constructor() { this.width = 800; this.height = 600; }
+      set src(v) { this._src = v; queueMicrotask(() => this.onload?.()); }
+      get src() { return this._src; }
+    }
+    const app = loadApp({ globals: { document: doc, Image: FakeImage, indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    app.run('modal.close = () => {}; modal.open = () => {};');
+
+    // Store 6 photos with custom captions on 2 of them
+    const sixImgs = Array.from({ length: 6 }, (_, i) => `data:image/jpeg;base64,IMG${i + 1}`);
+    const caps = ['第 1 道・前菜', '第 1 道・特寫', '', '', '第 3 道・甜點', ''];
+    idb.records.set('p-banquet', { id: 'p-banquet', date: '2026-12-16', images: sixImgs, captions: caps });
+    app.get('db').saveMeals([{
+      id: 'm-banquet', date: '2026-12-16', time: '19:00', name: '慶功宴', angleCount: 6, photoId: 'p-banquet',
+      cal: 1800, p: 110, c: 180, f: 65,
+      items: [
+        { name: '毛豆', weight: 50, cal: 60 },
+        { name: '牛排', weight: 280, cal: 680 },
+        { name: '小菜', weight: 40, cal: 40 },
+        { name: '炒飯', weight: 260, cal: 460 },
+        { name: '烤雞腿', weight: 180, cal: 310 },
+        { name: '濃湯', weight: 200, cal: 190 },
+        { name: '沙拉', weight: 100, cal: 120 },
+        { name: '提拉米蘇', weight: 120, cal: 340 }
+      ]
+    }]);
+
+    // 1. Photo viewer: filmstrip renders 6 jump buttons; photo #4 (index 3) shows "第 4 張" (never "正上方")
+    await app.get('openPhotoViewer')('m-banquet');
+    assert.equal(els['#photoFilmstrip'].classList.contains('hidden'), false);
+    assert.equal((els['#photoFilmstrip'].innerHTML.match(/data-action="photo-jump"/g) || []).length, 6);
+    assert.match(els['#photoCounter'].textContent, /1\/6 第 1 道・前菜/);
+    app.get('jumpPhoto')(3);
+    assert.match(els['#photoCounter'].textContent, /4\/6 第 4 張/, '4th photo without caption must show 第 4 張, never 正上方');
+    assert.doesNotMatch(els['#photoCounter'].textContent, /正上方/);
+    app.get('jumpPhoto')(4);
+    assert.match(els['#photoCounter'].textContent, /5\/6 第 3 道・甜點/);
+
+    // 2. Share card: 2x2 collage (4 drawImage calls) + "+2" badge + top-6 kcal sort + remaining summary (100 kcal)
+    await app.get('renderMealShare')(app.get('db').meals()[0]);
+    const finalCtx = canvases.at(-1).ctx;
+    assert.equal(finalCtx.images.length, 4, '6-photo meal share card must draw 2x2 collage of 4 images');
+    assert.ok(finalCtx.draws.some(d => d.text === '+2'), '6-photo collage must draw +2 badge on 4th tile');
+    assert.ok(finalCtx.draws.some(d => d.text.includes('牛排')), 'top-calorie item 牛排 must appear');
+    assert.ok(finalCtx.draws.some(d => d.text.includes('提拉米蘇')), 'top-6 calorie item 提拉米蘇 must appear');
+    assert.equal(finalCtx.draws.some(d => d.text.includes('毛豆')), false, 'low-cal 7th item 毛豆 must be rolled into summary');
+    assert.equal(finalCtx.draws.some(d => d.text.includes('小菜')), false, 'low-cal 8th item 小菜 must be rolled into summary');
+    assert.ok(finalCtx.draws.some(d => d.text.includes('還有 2 項（共 100 kcal）')), 'remaining summary must show count + kcal sum');
+  });
+
+  test('Golden-5 regressions: copy-on-write appendToMeal + removeById, strict data URL validation, filmstrip escaping, and prune pendingWrites guard', async () => {
+    const idb = makeFakeIDB([
+      { id: 'p-orig', date: '2026-12-16', images: [JPEG, PNG], captions: ['主菜', '配菜'] }
+    ]);
+    const mkEl = (id = '') => {
+      const cls = new Set();
+      return {
+        id, src: '', alt: '', textContent: '', innerHTML: '', dataset: {},
+        classList: {
+          add: (...c) => c.forEach(x => cls.add(x)),
+          remove: (...c) => c.forEach(x => cls.delete(x)),
+          toggle: (c, f) => (f === undefined ? (cls.has(c) ? cls.delete(c) : cls.add(c)) : (f ? cls.add(c) : cls.delete(c))),
+          contains: c => cls.has(c)
+        },
+        scrollTo() {}, setAttribute() {}, removeAttribute() {}, querySelector: () => null, querySelectorAll: () => []
+      };
+    };
+    const els = {
+      '#photoTitle': mkEl('photoTitle'), '#photoImg': mkEl('photoImg'), '#photoScroller': mkEl('photoScroller'),
+      '#photoCounter': mkEl('photoCounter'), '#photoFilmstrip': mkEl('photoFilmstrip'), '#photoZoomBtn': mkEl('photoZoomBtn')
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {}, body: { style: {} }, hidden: false, title: '',
+      documentElement: { classList: mkEl().classList, lang: 'zh-Hant' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [], getElementById: id => els['#' + id] || null,
+      createElement: () => mkEl()
+    };
+    const app = loadApp({ globals: { document: doc, indexedDB: idb.indexedDB, IDBKeyRange: idb.IDBKeyRange } });
+    app.run('renderAll = () => {};');
+    const hooks = app.get('photoHooks');
+
+    // 1. Copy-on-write appendToMeal allocates a fresh photoId and leaves p-orig untouched
+    const mergedRes = plain(await hooks.appendToMeal('p-orig', [WEBP], { date: '2026-12-16', captions: ['甜點'] }));
+    assert.ok(mergedRes?.photoId && mergedRes.photoId !== 'p-orig', 'appendToMeal must allocate a fresh copy-on-write photoId');
+    assert.equal(mergedRes.count, 3);
+    assert.equal(idb.records.get('p-orig').images.length, 2, 'original p-orig IDB record must remain immutable');
+    assert.equal(idb.records.get(mergedRes.photoId).images.length, 3);
+    assert.deepEqual(plain(idb.records.get(mergedRes.photoId).captions), ['主菜', '配菜', '甜點']);
+
+    // 2. removeById deletes only the new copy-on-write record and keeps p-orig intact
+    await hooks.removeById(mergedRes.photoId);
+    assert.equal(idb.records.has(mergedRes.photoId), false, 'removeById must remove the newly allocated record');
+    assert.equal(idb.records.has('p-orig'), true, 'removeById must never disturb original shared photo record');
+
+    // 3. Strict PHOTO_DATA_URL_RE rejects attribute-breakout payload; filmstrip escapes src and includes caption in aria-label
+    await hooks.importList([
+      { id: 'bad-xss', date: '2026-12-16', images: ['data:image/jpeg;base64,AAAA" onerror="alert(1)'] },
+      { id: 'bad-ws', date: '2026-12-16', images: ['data:image/jpeg;base64,AAAA BBBB'] },
+      { id: 'good-b64', date: '2026-12-16', images: [JPEG] }
+    ]);
+    assert.equal(idb.records.has('bad-xss'), false, 'HTML quote injection in data URL must be rejected');
+    assert.equal(idb.records.has('bad-ws'), false, 'whitespace in base64 payload must be rejected');
+    assert.equal(idb.records.has('good-b64'), true);
+
+    app.run(`viewer.mealId = 'm-xss'; viewer.images = ['data:image/jpeg;base64,AA" onclick="x', ${JSON.stringify(PNG)}]; viewer.captions = ['第 1 道', '']; viewer.idx = 0;`);
+    app.get('renderPhotoViewer')();
+    assert.doesNotMatch(els['#photoFilmstrip'].innerHTML, /" onclick="/, 'filmstrip src must be HTML-escaped');
+    assert.match(els['#photoFilmstrip'].innerHTML, /width="44" height="44"/);
+    assert.match(els['#photoFilmstrip'].innerHTML, /第 1 道/);
+
+    // 4. photos.prune() awaits IDB keys first and protects in-flight pendingWrites
+    const photoStore = app.get('photoStore');
+    const origPut = photoStore.put.bind(photoStore);
+    let releasePut;
+    photoStore.put = rec => new Promise(res => {
+      idb.records.set(rec.id, rec);
+      releasePut = () => res(origPut(rec));
+    });
+    const inFlight = hooks.putDraftPhoto('inflight1', { date: '2025-01-01', data: JPEG, thumb: JPEG });
+    await Promise.resolve();
+    await hooks.prune();
+    assert.equal(idb.records.has('draft-inflight1'), true, 'prune() must protect IDs in pendingWrites');
+    releasePut();
+    await inFlight;
+  });
+});
 

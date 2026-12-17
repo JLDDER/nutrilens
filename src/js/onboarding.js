@@ -444,8 +444,8 @@ function finishOnboarding(shoot) {
   closeOnboarding();
   toast(t('obDone'));
   if (shoot) {
-    $('#uploadSlots').scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
-    $('[data-upload="0"]').click();                      // opens the camera / photo picker
+    if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: true });
+    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' }); $('[data-upload="0"]')?.click?.(); }
   }
 }
 /** "Look at the demo": new users already have demo data; on a replay it is added next to the real

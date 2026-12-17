@@ -183,6 +183,7 @@
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
     <symbol id="i-chart-line" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 15 4-5 3 3 5-6"/></symbol>
     <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 0-15-6.7L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 15 6.7L21 16"/><path d="M16 16h5v5"/></symbol>
     <symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/></symbol>
     <symbol id="i-ruler" viewBox="0 0 24 24"><path d="m3 17 14-14 4 4L7 21z"/><path d="m7 13 2 2M10 10l2 2M13 7l2 2"/></symbol>
@@ -381,8 +382,28 @@
         </label>
       </div>
 
-      <!-- Slot 1 is the main photo button; slots 2–3 appear once a photo is chosen -->
-      <div class="grid grid-cols-2 gap-3 mb-3" id="uploadSlots"></div>
+      <!-- Accessible file inputs for native camera fallback and multi-photo gallery picker -->
+      <input
+        type="file"
+        accept="image/*"
+        capture="environment"
+        id="cameraInput"
+        tabindex="-1"
+        aria-hidden="true"
+        class="sr-only"
+        data-i18n-aria-label="capBurstBtn" />
+      <input
+        type="file"
+        accept="image/*"
+        multiple
+        id="galleryInput"
+        tabindex="-1"
+        aria-hidden="true"
+        class="sr-only"
+        data-i18n-aria-label="capPickBtn" />
+
+      <!-- Unified smart capture tray (js: renderCaptureTray) -->
+      <div class="mb-3 space-y-2" id="uploadSlots"></div>
 
       <!-- Measured scale references in the photo (js: renderRefRow); shown once there is a photo -->
       <div id="refRow" class="hidden mb-2.5"></div>
@@ -518,8 +539,25 @@
           </details>
         </div>
 
+        <!-- Live totals strip shown when analysis uses compact accordion (>= 6 items) -->
+        <div
+          id="resTopTotalStrip"
+          class="hidden flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl
+                 bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200/70
+                 dark:border-emerald-800/50 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="resTopTotalCal" class="font-bold text-sm mono text-emerald-800 dark:text-emerald-300"></span>
+            <span
+              id="resCompactBadge"
+              class="px-2 py-0.5 rounded-full bg-white/80 dark:bg-night-card text-emerald-700
+                     dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60"
+              data-i18n="resCompactBadge"></span>
+          </div>
+          <span id="resTopTotalMacros" class="mono text-slate-600 dark:text-slate-300"></span>
+        </div>
+
         <!-- One row per food item: name, then grams / kcal / P / C / F (same layout as the meal editor) -->
-        <div id="resTableBody" class="divide-y divide-slate-100 dark:divide-night-border"></div>
+        <div id="resTableBody" class="divide-y divide-slate-100 dark:divide-night-border scroll-mb-40 sm:scroll-mb-28"></div>
 
         <!-- Inline 332-item FOOD_TABLE live search -->
         <div class="relative">
@@ -534,12 +572,12 @@
             data-food-search="analysis"
             data-i18n-placeholder="foodSearchPh"
             data-i18n-aria-label="foodSearchLabel"
-            class="field w-full py-1.5 text-base sm:text-sm" />
+            class="field w-full py-1.5 text-base sm:text-sm scroll-mb-40 sm:scroll-mb-28" />
           <div
             id="resFoodResults"
             role="listbox"
             data-i18n-aria-label="foodSearchLabel"
-            class="hidden mt-1 panel max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-night-border"></div>
+            class="hidden mt-1 panel max-h-56 overflow-y-auto overscroll-contain divide-y divide-slate-100 dark:divide-night-border scroll-mb-40 sm:scroll-mb-28"></div>
           <div
             id="resFoodEmpty"
             role="status"
@@ -570,7 +608,7 @@
               maxlength="300"
               data-i18n-placeholder="refinePlaceholder"
               data-i18n-aria-label="refineLabel"
-              class="field flex-1 min-w-0 py-1.5 text-base sm:text-sm" />
+              class="field flex-1 min-w-0 py-1.5 text-base sm:text-sm scroll-mb-40 sm:scroll-mb-28" />
             <button
               type="button"
               id="refineBtn"
@@ -582,28 +620,47 @@
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div class="text-sm">
-            <span data-i18n="mealTotalLabel"></span>
-            <span
-              class="text-emerald-700 dark:text-emerald-400 font-bold text-xl mono"
-              id="resTotalCal">0</span> <span class="text-sm font-bold text-slate-500">kcal</span>
-            <div class="text-sm text-slate-500 mono">P <b id="resTotalP">0</b> g · C <b id="resTotalC">0</b> g ·
-              F <b id="resTotalF">0</b> g</div>
-            <div id="resRange" class="hidden text-xs text-slate-500"></div>
-            <div id="resFatLedger" class="hidden text-xs text-slate-500 mt-1 space-y-0.5">
-              <div id="resFatLedgerLine"></div>
-              <div id="resFatRange"></div>
-              <div data-i18n="ledgerWeekly"></div>
+        <!-- Plausible calorie range & fat ledger sit outside the sticky bar so the bar stays compact on mobile -->
+        <div class="space-y-1 text-xs text-slate-500">
+          <div id="resRange" class="hidden"></div>
+          <div id="resFatLedger" class="hidden space-y-0.5">
+            <div id="resFatLedgerLine"></div>
+            <div id="resFatRange"></div>
+            <div data-i18n="ledgerWeekly"></div>
+          </div>
+        </div>
+
+        <div
+          class="sticky bottom-0 z-10 -mx-5 px-5 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))]
+                 bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200/80
+                 dark:border-night-border/80">
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="text-sm min-w-0">
+              <span data-i18n="mealTotalLabel"></span>
+              <span
+                class="text-emerald-700 dark:text-emerald-400 font-bold text-xl mono"
+                id="resTotalCal">0</span> <span class="text-sm font-bold text-slate-500">kcal</span>
+              <div class="text-xs sm:text-sm text-slate-500 mono">P <b id="resTotalP">0</b> g · C <b id="resTotalC">0</b> g ·
+                F <b id="resTotalF">0</b> g</div>
+            </div>
+            <div class="flex flex-col sm:items-end gap-1.5 w-full sm:w-auto min-w-0">
+              <button
+                type="button"
+                data-action="save-meal"
+                class="btn btn-primary px-5 py-2.5 w-full sm:w-auto text-base sm:text-sm">
+                <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                <span data-i18n="btnSaveMeal"></span>
+              </button>
+              <button
+                type="button"
+                id="mergeMealBtn"
+                data-action="merge-into-meal"
+                class="hidden btn btn-soft px-3.5 py-2 w-full sm:w-auto max-w-full text-xs text-emerald-800 dark:text-emerald-300">
+                <svg class="icon shrink-0" aria-hidden="true"><use href="#i-plus"/></svg>
+                <span id="mergeMealBtnText" class="min-w-0 truncate"></span>
+              </button>
             </div>
           </div>
-          <button
-            type="button"
-            data-action="save-meal"
-            class="btn btn-primary px-5 py-3 w-full sm:w-auto text-base sm:text-sm">
-            <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
-            <span data-i18n="btnSaveMeal"></span>
-          </button>
         </div>
 
         <details class="text-sm border-t border-slate-100 dark:border-night-border pt-3">
@@ -1584,6 +1641,12 @@
         class="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-1/2 -translate-y-1/2 w-11 h-11 rounded-full bg-black/50 inline-flex items-center
                justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
         data-i18n-aria-label="nextPhoto"><svg class="icon text-xl" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
+      <div
+        id="photoFilmstrip"
+        class="hidden flex items-center justify-start gap-2 overflow-x-auto py-1.5
+               pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] shrink-0"
+        role="navigation"
+        data-i18n-aria-label="photoNavLabel"></div>
       <p class="text-center text-xs text-slate-300 pb-3 shrink-0" data-i18n="photoZoomHint"></p>
     </div>
   </div>
@@ -1747,6 +1810,16 @@
         </div>
       </div>
 
+      <!-- Live totals strip shown when #mealModal uses compact accordion (>= 6 items) -->
+      <div
+        id="editTopTotalStrip"
+        class="hidden flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl
+               bg-emerald-50/70 dark:bg-emerald-950/35 border border-emerald-200/70
+               dark:border-emerald-800/50 text-xs">
+        <span id="editTopTotalCal" class="font-bold text-sm mono text-emerald-800 dark:text-emerald-300"></span>
+        <span id="editTopTotalMacros" class="mono text-slate-600 dark:text-slate-300"></span>
+      </div>
+
       <!-- One card per food item: name, grams and the four nutrient values -->
       <div id="editItemsBody" class="space-y-2"></div>
 
@@ -1897,6 +1970,111 @@
   </div>
 
 
+  <!-- In-app burst camera (WebRTC getUserMedia; saves every shot straight to local IndexedDB) -->
+  <div id="cameraModal" class="modal !p-0 !bg-black" role="dialog" aria-modal="true" aria-labelledby="cameraTitle">
+    <div
+      class="relative w-full h-full flex flex-col text-white pt-[env(safe-area-inset-top)]
+             pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+      <div id="cameraFlash" class="hidden absolute inset-0 bg-white/80 pointer-events-none z-20" aria-hidden="true"></div>
+      <div class="flex items-center justify-between gap-2 px-3 py-2.5 shrink-0">
+        <button
+          type="button"
+          data-action="close-modal"
+          class="btn px-3 py-1.5 text-xs bg-white/15 hover:bg-white/25 text-white border-0
+                 focus-visible:ring-emerald-400 focus-visible:ring-offset-black"
+          data-i18n="btnClose"></button>
+        <div class="text-center min-w-0">
+          <h3 id="cameraTitle" tabindex="-1" class="sr-only" data-i18n="camTitle"></h3>
+          <span
+            id="cameraCountBadge"
+            role="status"
+            aria-live="polite"
+            class="inline-block px-3 py-1 rounded-full bg-emerald-600/90 text-xs font-bold mono"></span>
+        </div>
+        <button
+          type="button"
+          data-action="camera-system"
+          class="btn px-3 py-1.5 text-xs bg-white/15 hover:bg-white/25 text-white border-0
+                 focus-visible:ring-emerald-400 focus-visible:ring-offset-black"
+          data-i18n="camSystemBtn"></button>
+      </div>
+      <div class="flex-1 min-h-0 relative bg-black flex items-center justify-center overflow-hidden">
+        <video id="cameraVideo" playsinline autoplay muted class="w-full h-full object-cover"></video>
+        <p
+          class="absolute bottom-2 inset-x-4 text-center text-xs text-white/90 bg-black/50 rounded-full
+                 px-3 py-1 max-w-xs mx-auto pointer-events-none"
+          data-i18n="camHint"></p>
+      </div>
+      <div id="cameraStrip" class="flex items-center gap-2.5 overflow-x-auto px-3 pt-3 pb-2 pr-4 min-h-[80px] bg-black/80 shrink-0"></div>
+      <div class="flex items-center justify-between gap-4 px-6 py-4 bg-black shrink-0">
+        <div class="w-16" aria-hidden="true"></div>
+        <button
+          type="button"
+          id="cameraShutterBtn"
+          data-action="camera-shutter"
+          data-i18n-aria-label="camShutter"
+          class="w-16 h-16 rounded-full border-4 border-white flex items-center justify-center
+                 active:scale-95 transition-transform focus-visible:outline-none focus-visible:ring-2
+                 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-black">
+          <span class="w-12 h-12 rounded-full bg-white block" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          data-action="camera-done"
+          class="btn bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2 text-sm min-w-[64px]
+                 focus-visible:ring-emerald-400 focus-visible:ring-offset-black"
+          data-i18n="camDone"></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick photo inspect sheet: full clarity preview, per-photo nutrition label toggle, move course & delete -->
+  <div id="photoQuickModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="quickPhotoTitle">
+    <div
+      class="modal-panel max-w-md space-y-4 pb-[calc(1.25rem_+_env(safe-area-inset-bottom))] sm:pb-6">
+      <div class="flex items-center justify-between gap-3">
+        <h3 id="quickPhotoTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="quickPhotoTitle"></h3>
+        <button
+          type="button"
+          data-action="close-modal"
+          class="icon-btn"
+          data-i18n-aria-label="btnClose"><svg class="icon" aria-hidden="true"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel border border-slate-200 dark:border-night-border max-h-72 flex items-center justify-center">
+        <img
+          id="quickPhotoImg"
+          src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E"
+          alt=""
+          class="max-w-full max-h-72 object-contain" />
+      </div>
+      <label
+        for="quickLabelCb"
+        class="flex items-start gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-night-border
+               bg-slate-50/80 dark:bg-night-panel/60 cursor-pointer select-none min-h-[44px]">
+        <input
+          type="checkbox"
+          id="quickLabelCb"
+          class="w-4 h-4 mt-0.5 shrink-0 rounded accent-emerald-600 dark:accent-emerald-400" />
+        <span class="min-w-0">
+          <span class="block text-sm font-bold text-slate-800 dark:text-slate-100" data-i18n="quickLabelTitle"></span>
+          <span class="block text-xs text-slate-500 dark:text-night-muted mt-0.5 text-pretty" data-i18n="quickLabelDesc"></span>
+        </span>
+      </label>
+      <div class="space-y-2">
+        <div id="quickMoveTitle" class="text-xs font-bold text-slate-600 dark:text-slate-300" data-i18n="quickMoveTitle"></div>
+        <div id="quickMoveBtns" role="group" aria-labelledby="quickMoveTitle" class="flex flex-wrap gap-2"></div>
+      </div>
+      <button
+        type="button"
+        data-action="quick-delete"
+        class="btn w-full py-2.5 text-sm border border-rose-200 dark:border-rose-800/60
+               bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-950/60
+               text-rose-700 dark:text-rose-300"
+        data-i18n="quickDeletePhoto"></button>
+    </div>
+  </div>
+
+
 <script src="js/i18n.js"></script>
 <script src="js/foods.js"></script>
 <script src="js/fat.js"></script>
@@ -1911,6 +2089,7 @@
 <script src="js/onboarding.js"></script>
 <script src="js/validation.js"></script>
 <script src="js/suggest.js"></script>
+<script src="js/capture.js"></script>
 <script src="js/jobs.js"></script>
 <script src="js/voice.js"></script>
 <script src="js/app.js"></script>

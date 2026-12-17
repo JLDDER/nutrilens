@@ -443,12 +443,20 @@ const mealPeriod = time => {
   return MEAL_PERIODS.find(p => h >= p.from && h < p.to) || LATE_PERIOD;
 };
 
+const itemGroupMeta = it => {
+  const meta = {};
+  if (Number.isInteger(it?.groupIdx) && it.groupIdx >= 0) meta.groupIdx = it.groupIdx;
+  if (typeof it?.groupLabel === 'string' && it.groupLabel) meta.groupLabel = it.groupLabel;
+  if (Number.isFinite(it?.sharePct) && it.sharePct !== 100) meta.sharePct = it.sharePct;
+  return meta;
+};
 /* Editable analysis items store per-gram density `d`. Weight and portion edits
  * recompute nutrients from the density, so repeated edits never accumulate error. */
 function toEditableItem(raw) {
   const weight = Math.max(1, num(raw.weight, 100));
   return { name: String(raw.name || '').slice(0, 80), weight,
     d: { cal: num(raw.cal) / weight, p: num(raw.p) / weight, c: num(raw.c) / weight, f: num(raw.f) / weight },
+    ...itemGroupMeta(raw),
     ...(raw.src ? { src: raw.src, range: raw.range } : {}) };
 }
 const effectiveWeight = (item, portion) => item.weight * portion;
@@ -490,9 +498,183 @@ function per100gToAbsolute(apiItem) {
 
 /** Builds the Meal to store from the analysis being edited (portion already applied). */
 function mealFromAnalysis(analysis, { portion, name, date, time, reasoning }) {
-  const items = analysis.items.map(it => roundItem({ name: it.name, weight: Math.round(effectiveWeight(it, portion)), ...itemNutrients(it, portion) }));
-  return { id: uid(), date, time, name, angleCount: analysis.angleCount, reasoning: String(reasoning || '').slice(0, 1000), ...roundedTotals(items), items,
+  const items = analysis.items.map(it => ({
+    ...roundItem({ name: it.name, weight: Math.round(effectiveWeight(it, portion)), ...itemNutrients(it, portion) }),
+    ...itemGroupMeta(it)
+  }));
+  return { id: uid(), date, time, name, angleCount: analysis.angleCount, reasoning: String(reasoning || '').slice(0, 2000),
+    ...roundedTotals(items), items,
     ...(analysis.photoId ? { photoId: analysis.photoId } : {}), ...(analysis.source ? { source: analysis.source } : {}) };
+}
+
+/** Deterministically scales one course result by a shared-dish multiplier (10–150%, default 100%). Pure. */
+function applyGroupShare(result, sharePct = 100) {
+  if (!result || !Array.isArray(result.items)) return result;
+  const pct = clamp(Math.round(num(sharePct, 100)), 10, 150);
+  if (pct === 100) return result;
+  const k = pct / 100;
+  const scaleLedger = l => (l ? { A: round1(num(l.A) * k), B: round1(num(l.B) * k), C: round1(num(l.C) * k), D: round1(num(l.D) * k) } : l);
+  const items = result.items.map(it => {
+    const next = {
+      ...it,
+      weight: Math.max(1, round1(num(it.weight) * k)),
+      cal: round1(num(it.cal) * k), p: round1(num(it.p) * k), c: round1(num(it.c) * k), f: round1(num(it.f) * k),
+      sharePct: pct
+    };
+    if (it.range) {
+      const lo = Math.round(num(it.range.lowCal) * k), hi = Math.round(num(it.range.highCal) * k);
+      next.range = { lowCal: Math.min(lo, hi), highCal: Math.max(lo, hi) };
+    }
+    if (it.src) {
+      next.src = {
+        ...it.src,
+        ...(it.src.oilG != null ? { oilG: round1(num(it.src.oilG) * k) } : {}),
+        ...(it.src.drizzleG != null ? { drizzleG: round1(num(it.src.drizzleG) * k) } : {}),
+        ...(it.src.sauceOilG != null ? { sauceOilG: round1(num(it.src.sauceOilG) * k) } : {}),
+        ...(it.src.soupOilG != null ? { soupOilG: round1(num(it.src.soupOilG) * k) } : {}),
+        ...(it.src.coatingCarbG != null ? { coatingCarbG: round1(num(it.src.coatingCarbG) * k) } : {}),
+        ...(it.src.packageKcal != null ? { packageKcal: Math.max(1, Math.round(num(it.src.packageKcal) * k)) } : {}),
+        ...(it.src.labelKcal != null ? { labelKcal: Math.max(1, Math.round(num(it.src.labelKcal) * k)) } : {}),
+        ...(Array.isArray(it.src.estimates) ? { estimates: it.src.estimates.map(v => Math.max(1, Math.round(num(v) * k))) } : {}),
+        ...(it.src.ledger ? { ledger: scaleLedger(it.src.ledger) } : {}),
+        ...(Array.isArray(it.src.fatRange) ? { fatRange: it.src.fatRange.map(v => round1(num(v) * k)) } : {})
+      };
+    }
+    return next;
+  });
+  return { ...result, items, sharePct: pct };
+}
+
+/** Deterministically merges multiple independently analyzed course outputs into one unified AnalysisResult. Pure. */
+function mergeBatchGroupResults(groupOutputs, { lang: l = 'zh' } = {}) {
+  const list = (Array.isArray(groupOutputs) ? groupOutputs : []).filter(g => g?.result && Array.isArray(g.result.items));
+  const items = [];
+  const names = [], reasons = [], models = [], searches = [], seenSearch = new Set();
+  let angleCount = 0, totalMs = 0, metaMs = 0, attempts = 0, thoughts = 0, prompt = 0, out = 0, cached = 0;
+  let thinkingLevel = null, searchOffered = false, isClaude = false;
+  let anyPrecise = false, allDemo = list.length > 0;
+  list.forEach((entry, idx) => {
+    const sharePct = clamp(Math.round(num(entry.sharePct, 100)), 10, 150);
+    const scaled = applyGroupShare(entry.result, sharePct);
+    const groupIdx = Number.isInteger(entry.groupIdx) ? entry.groupIdx : idx;
+    const label = String(entry.label || (l === 'en' ? `Course ${idx + 1}` : `第 ${idx + 1} 道`)).slice(0, 40);
+    if (scaled.name) names.push(String(scaled.name).trim());
+    if (scaled.reasoning) reasons.push(list.length > 1 ? `【${label}】${String(scaled.reasoning).trim()}` : String(scaled.reasoning).trim());
+    if (scaled.modelUsed && !models.includes(scaled.modelUsed)) models.push(scaled.modelUsed);
+    const m = scaled.meta;
+    if (m && typeof m === 'object') {
+      metaMs += Math.max(0, num(m.ms, num(scaled.totalMs, 0)));
+      attempts += Math.max(0, Math.round(num(m.attempts, 1)));
+      thoughts += Math.max(0, Math.round(num(m.thoughts, 0)));
+      prompt += Math.max(0, Math.round(num(m.prompt, 0)));
+      out += Math.max(0, Math.round(num(m.out, 0)));
+      cached += Math.max(0, Math.round(num(m.cached, 0)));
+      if (!thinkingLevel && m.thinkingLevel) thinkingLevel = m.thinkingLevel;
+      if (m.searchOffered) searchOffered = true;
+      if (m.claude) isClaude = true;
+      if (Array.isArray(m.searches)) {
+        for (const q of m.searches) {
+          const s = String(q || '').trim();
+          if (s && !seenSearch.has(s)) { seenSearch.add(s); searches.push(s); }
+        }
+      }
+    }
+    angleCount += Math.max(0, Math.round(num(entry.photoCount ?? scaled.angleCount, 0)));
+    totalMs += Math.max(0, num(scaled.totalMs, 0));
+    if (scaled.precise) anyPrecise = true;
+    if (!scaled.isDemo) allDemo = false;
+    for (const it of scaled.items) {
+      items.push({ ...it, groupIdx, groupLabel: label, ...(sharePct !== 100 ? { sharePct } : {}) });
+    }
+  });
+  const sep = l === 'en' ? ', ' : '、';
+  let name = names[0] || (l === 'en' ? 'Multi-course meal' : '多道餐點');
+  if (names.length === 2) name = `${names[0]}${sep}${names[1]}`;
+  else if (names.length >= 3) {
+    name = l === 'en'
+      ? `${names[0]}, ${names[1]} + ${names.length - 2} more`
+      : `${names[0]}、${names[1]} 等 ${names.length} 道`;
+  }
+  const totals = roundedTotals(items);
+  return {
+    name: name.slice(0, 120),
+    reasoning: reasons.join('\n').slice(0, 2000),
+    angleCount,
+    ...totals,
+    items,
+    modelUsed: models[0] || '',
+    meta: {
+      model: models[0] || '', ms: metaMs || totalMs, attempts: Math.max(1, attempts),
+      thoughts, prompt, out, cached, searches, searchOffered,
+      ...(thinkingLevel ? { thinkingLevel } : {}),
+      ...(isClaude ? { claude: true } : {})
+    },
+    precise: anyPrecise,
+    isDemo: allDemo,
+    totalMs,
+    groupCount: list.length
+  };
+}
+
+/** Converts HH:MM to minutes since midnight (NaN if invalid). Pure. */
+function timeToMinutes(hhmm) {
+  if (typeof hhmm !== 'string' || !TIME_RE.test(hhmm)) return NaN;
+  const [h, m] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+}
+
+/** Finds the closest non-demo meal on the same date within ±maxDiffMin (default 180 min / 3h). Pure. */
+function findMergeableMeal(meals, date, time, maxDiffMin = 180) {
+  if (!Array.isArray(meals) || !DATE_RE.test(date)) return null;
+  const targetMin = timeToMinutes(time);
+  if (!Number.isFinite(targetMin)) return null;
+  let best = null, bestDiff = Infinity;
+  for (const m of meals) {
+    if (!m || m.demo || m.date !== date) continue;
+    const mm = timeToMinutes(m.time);
+    if (!Number.isFinite(mm)) continue;
+    const diff = Math.abs(mm - targetMin);
+    if (diff <= maxDiffMin && (diff < bestDiff || (diff === bestDiff && (!best || String(m.time) >= String(best.time))))) {
+      best = m; bestDiff = diff;
+    }
+  }
+  return best;
+}
+
+/** Merges a new analysis Meal into an existing Meal, tagging course labels and recomputing rounded totals. Pure. */
+function mergeAnalysisIntoMeal(existing, addition, { lang: l = 'zh' } = {}) {
+  const baseLabel = String(existing.name || (l === 'en' ? 'Earlier' : '原有餐點')).trim().slice(0, 24);
+  const addLabel = String(addition.name || (l === 'en' ? 'Added' : '加點')).trim().slice(0, 24);
+  const rawBase = Array.isArray(existing.items) && existing.items.length
+    ? existing.items
+    : [{ name: existing.name, weight: 0, cal: existing.cal, p: existing.p, c: existing.c, f: existing.f }];
+  const baseItems = rawBase.map(it => ({
+    ...roundItem(it),
+    ...itemGroupMeta(it),
+    ...(it.groupLabel ? {} : { groupIdx: 0, groupLabel: baseLabel })
+  }));
+  const maxBaseGroup = baseItems.reduce((mx, it) => (Number.isInteger(it.groupIdx) && it.groupIdx > mx ? it.groupIdx : mx), 0);
+  const addItems = (Array.isArray(addition.items) ? addition.items : []).map(it => ({
+    ...roundItem(it),
+    ...itemGroupMeta(it),
+    groupIdx: Number.isInteger(it.groupIdx) ? maxBaseGroup + 1 + it.groupIdx : maxBaseGroup + 1,
+    groupLabel: it.groupLabel || addLabel
+  }));
+  const items = [...baseItems, ...addItems];
+  const angleCount = Math.min(CONFIG.photos.maxPerMeal, Math.max(0, Math.round(num(existing.angleCount)))
+    + Math.max(0, Math.round(num(addition.angleCount))));
+  const reasoning = [existing.reasoning, addition.reasoning].map(s => String(s || '').trim()).filter(Boolean).join('\n').slice(0, 2000);
+  const merged = {
+    ...existing,
+    favId: undefined,
+    angleCount,
+    reasoning,
+    ...roundedTotals(items),
+    items,
+    ...(existing.photoId || addition.photoId ? { photoId: existing.photoId || addition.photoId } : {})
+  };
+  if (angleCount > 0 && merged.source === 'text') delete merged.source;
+  return merged;
 }
 
 /* Saved-meal editor rows keep the displayed (rounded) values plus a per-gram density `d`.
@@ -500,7 +682,10 @@ function mealFromAnalysis(analysis, { portion, name, date, time, reasoning }) {
  * error; a nutrient edit updates the density, so a later weight edit keeps that correction. */
 const EDIT_FIELDS = ['cal', 'p', 'c', 'f'];
 function toEditRow(it) {
-  const row = roundItem({ name: it.name, weight: Math.max(0, Math.round(num(it.weight))), cal: it.cal, p: it.p, c: it.c, f: it.f });
+  const row = {
+    ...roundItem({ name: it.name, weight: Math.max(0, Math.round(num(it.weight))), cal: it.cal, p: it.p, c: it.c, f: it.f }),
+    ...itemGroupMeta(it)
+  };
   row.d = row.weight > 0 ? Object.fromEntries(EDIT_FIELDS.map(k => [k, num(it[k]) / num(it.weight)])) : null;
   return row;
 }
@@ -508,7 +693,7 @@ function toEditRow(it) {
  *  (user clearing the field before typing), so 150 → 0 → 150 restores the original values.
  *  Rows that never had a density keep their values and derive one from the new weight. */
 function rescaleEditRow(row, weight) {
-  if (row.d) return { ...roundItem({ ...row, weight, ...Object.fromEntries(EDIT_FIELDS.map(k => [k, row.d[k] * weight])) }), d: row.d };
+  if (row.d) return { ...roundItem({ ...row, weight, ...Object.fromEntries(EDIT_FIELDS.map(k => [k, row.d[k] * weight])) }), ...itemGroupMeta(row), d: row.d };
   return { ...row, weight, d: weight > 0 ? Object.fromEntries(EDIT_FIELDS.map(k => [k, num(row[k]) / weight])) : null };
 }
 /** Editing protein/carbs/fat recomputes kcal (4/4/9) so the row stays consistent;
@@ -521,8 +706,11 @@ function setEditRowValue(row, field, value) {
 }
 /** Returns `meal` with new name/time/items and totals recomputed from the items. */
 function withEditedItems(meal, { name, time, date, items }) {
-  const clean = items.map(it => roundItem({ name: String(it.name).trim().slice(0, 80), weight: Math.max(0, Math.round(num(it.weight))),
-    cal: Math.max(0, num(it.cal)), p: Math.max(0, num(it.p)), c: Math.max(0, num(it.c)), f: Math.max(0, num(it.f)) }));
+  const clean = items.map(it => ({
+    ...roundItem({ name: String(it.name).trim().slice(0, 80), weight: Math.max(0, Math.round(num(it.weight))),
+      cal: Math.max(0, num(it.cal)), p: Math.max(0, num(it.p)), c: Math.max(0, num(it.c)), f: Math.max(0, num(it.f)) }),
+    ...itemGroupMeta(it)
+  }));
   return { ...meal, name: name || meal.name, time: TIME_RE.test(time) ? time : meal.time, date: DATE_RE.test(date) ? date : meal.date,
     items: clean, ...roundedTotals(clean) };
 }
@@ -714,12 +902,15 @@ const ownObj = (map, key) => (isPlainObj(map) && Object.hasOwn(map, key) && isPl
 
 /**
  * Folds one diagnostics record into a compact daily ledger ({ v: 1, seeded: true, byDate: { [YYYY-MM-DD]: day } })
- * and prunes days older than maxDays. Ignores demo runs and records without non-aborted API runs. Pure.
+ * and prunes days older than maxDays. Ignores demo runs and records without non-aborted API runs.
+ * Optional `fromRunIdx` and `countOp` allow idempotent incremental folding on BatchJob checkpoint resumes. Pure.
  */
-function foldPerfIntoUsage(ledger, rec, maxDays = CONFIG.gemini.usageRetentionDays, today = todayStr()) {
+function foldPerfIntoUsage(ledger, rec, maxDays = CONFIG.gemini.usageRetentionDays, today = todayStr(), opts = {}) {
   const base = isPlainObj(ledger) && isPlainObj(ledger.byDate) ? ledger : { v: 1, seeded: true, byDate: {} };
   if (!rec || rec.mode === 'demo' || !Array.isArray(rec.runs)) return base;
-  const runs = rec.runs.filter(r => r && typeof r.model === 'string' && r.model && r.result !== 'aborted');
+  const fromIdx = Math.max(0, Math.floor(num(opts?.fromRunIdx, 0)));
+  const countOp = opts?.countOp !== false ? 1 : 0;
+  const runs = rec.runs.slice(fromIdx).filter(r => r && typeof r.model === 'string' && r.model && r.result !== 'aborted');
   if (!runs.length) return base;
   const date = localDateFromIso(rec.at, today);
   const rawPrev = ownObj(base.byDate, date) || {};
@@ -737,11 +928,11 @@ function foldPerfIntoUsage(ledger, rec, maxDays = CONFIG.gemini.usageRetentionDa
     };
   }
   const kind = usageKindOf(rec), prevK = ownObj(byKind, kind) || {};
-  byKind[kind] = { ops: num(prevK.ops, 0) + 1, usd: num(prevK.usd, 0) + recUsd };
+  byKind[kind] = { ops: num(prevK.ops, 0) + countOp, usd: num(prevK.usd, 0) + recUsd };
   const nextByDate = {
     ...base.byDate,
     [date]: {
-      usd: num(rawPrev.usd, 0) + recUsd, ops: num(rawPrev.ops, 0) + 1, calls: num(rawPrev.calls, 0) + runs.length, byKind, byModel
+      usd: num(rawPrev.usd, 0) + recUsd, ops: num(rawPrev.ops, 0) + countOp, calls: num(rawPrev.calls, 0) + runs.length, byKind, byModel
     }
   };
   const cutoff = shiftDate(today, -(Math.max(1, maxDays) - 1));

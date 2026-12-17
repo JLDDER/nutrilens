@@ -18,8 +18,13 @@
  * ===================================================================== */
 
 /* ── P1. Photo storage ──────────────────────────────────────────────── */
-const PHOTO_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,/i;
+const PHOTO_DATA_URL_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
 const PHOTO_CACHE_MAX = 40;
+const DRAFT_PREFIX = 'draft-';
+const pendingWrites = new Set();
+const isDraftKey = id => typeof id === 'string' && id.startsWith(DRAFT_PREFIX);
+const isStaleIdbError = err => err?.name === 'InvalidStateError' || err?.name === 'AbortError'
+  || /InvalidStateError|connection.*clos|database.*clos/i.test(String(err?.message || ''));
 const photoStore = {
   dbPromise: null,
   open() {
@@ -37,16 +42,25 @@ const photoStore = {
     }).catch(err => { this.dbPromise = null; throw err; });     // allow a later retry
     return this.dbPromise;
   },
-  /** Runs `fn(objectStore)` in one transaction; resolves with the result of the request `fn` returns. */
-  async run(mode, fn) {
+  async runOnce(mode, fn) {
     const idb = await this.open();
     return new Promise((resolve, reject) => {
       let tx, req;
       try { tx = idb.transaction('photos', mode); req = fn(tx.objectStore('photos')); }
       catch (err) { this.dbPromise = null; return reject(err); }
       tx.oncomplete = () => resolve(req?.result);
-      tx.onerror = tx.onabort = () => reject(tx.error);
+      tx.onerror = tx.onabort = () => reject(tx.error || new DOMException('Transaction aborted', 'AbortError'));
     });
+  },
+  /** Runs `fn(objectStore)` in one transaction, retrying once if iOS Safari closed the cached IDB handle. */
+  async run(mode, fn) {
+    try {
+      return await this.runOnce(mode, fn);
+    } catch (err) {
+      if (!isStaleIdbError(err)) throw err;
+      this.dbPromise = null;
+      return this.runOnce(mode, fn);
+    }
   },
   put: record => photoStore.run('readwrite', s => s.put(record)),
   get: id => photoStore.run('readonly', s => s.get(id)),
@@ -54,7 +68,7 @@ const photoStore = {
   keys: () => photoStore.run('readonly', s => s.getAllKeys()),
   /** Ids of photos of meals dated before `date` (YYYY-MM-DD). */
   keysBefore: date => photoStore.run('readonly', s => s.index('date').getAllKeys(IDBKeyRange.upperBound(date, true))),
-  remove: ids => photoStore.run('readwrite', s => { ids.forEach(id => s.delete(id)); }),
+  remove: ids => (ids?.length ? photoStore.run('readwrite', s => { ids.forEach(id => s.delete(id)); }) : Promise.resolve()),
   clear: () => photoStore.run('readwrite', s => s.clear())
 };
 
@@ -77,16 +91,20 @@ const cloudPhotos = {
     map[id] = present ? ts : -ts;
     store.setStr(STORAGE_KEYS.photoCloud, JSON.stringify(map));
   },
-  /** A JPEG data URL at most `px` on its long side. */
+  /** A JPEG data URL at most `px` on its long side (releases canvas & image buffers immediately). */
   shrink: (src, px, quality) => new Promise((resolve, reject) => {
     const img = new Image();
+    const release = () => { img.onload = img.onerror = null; img.src = ''; };
     img.onload = () => {
       const k = Math.min(1, px / Math.max(img.width, img.height));
       const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
-      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/jpeg', quality));
+      try {
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', quality));
+      } catch (err) { reject(err); } finally { c.width = 0; c.height = 0; release(); }
     };
-    img.onerror = reject; img.src = src;
+    img.onerror = err => { release(); reject(err); };
+    img.src = src;
   }),
   /** Resolves [src] when found, [] when confirmed missing/invalid, or null on network/unavailable error (do not cache). */
   async fetch(id) {
@@ -144,24 +162,32 @@ const cloudPhotos = {
 };
 
 const ANGLE_LABELS = ['photoAngle1', 'photoAngle2', 'photoAngle3'];
-/** Loaded photos by id ([] = known to be missing), LRU-capped so re-renders stay fast without unbounded RAM growth. */
+/** Loaded photos by id ([] = known to be missing), LRU-capped by record count AND total images for mobile RAM safety. */
 const photoCache = new Map();
 const photoSlotsCache = new Map();
+const photoCaptionsCache = new Map();
 const inFlight = new Map();
 let cacheGen = 0;
 const normalizePhotoSlots = (slots, len) => (Array.isArray(slots) && slots.length === len
   && slots.every(s => Number.isInteger(s) && s >= 0 && s < ANGLE_LABELS.length) ? [...slots] : null);
-function cachePhoto(id, images, slots = undefined) {
+const normalizePhotoCaptions = (caps, len) => (Array.isArray(caps) && caps.length === len
+  ? caps.map(c => (typeof c === 'string' ? c.slice(0, 48) : '')) : null);
+function cachedImageCount() {
+  let n = 0;
+  for (const imgs of photoCache.values()) n += imgs.length;
+  return n;
+}
+function cachePhoto(id, images, slots = undefined, captions = undefined) {
   photoCache.delete(id);
   photoCache.set(id, images);
-  if (slots !== undefined) {
-    photoSlotsCache.delete(id);
-    photoSlotsCache.set(id, slots);
-  }
-  while (photoCache.size > PHOTO_CACHE_MAX) {
+  if (slots !== undefined) { photoSlotsCache.delete(id); photoSlotsCache.set(id, slots); }
+  if (captions !== undefined) { photoCaptionsCache.delete(id); photoCaptionsCache.set(id, captions); }
+  const maxImgs = CONFIG.photos.cacheMaxImages || 45;
+  while (photoCache.size > PHOTO_CACHE_MAX || (photoCache.size > 1 && cachedImageCount() > maxImgs)) {
     const oldest = photoCache.keys().next().value;
     photoCache.delete(oldest);
     photoSlotsCache.delete(oldest);
+    photoCaptionsCache.delete(oldest);
   }
 }
 async function loadPhotos(id) {
@@ -174,11 +200,12 @@ async function loadPhotos(id) {
   if (inFlight.has(id)) return inFlight.get(id);
   const gen = cacheGen;
   const p = (async () => {
-    let images = [], slots = null, idbFailed = false;
+    let images = [], slots = null, captions = null, idbFailed = false;
     try {
       const rec = await photoStore.get(id);
       images = rec?.images || [];
       slots = normalizePhotoSlots(rec?.slots, images.length);
+      captions = normalizePhotoCaptions(rec?.captions, images.length);
     } catch { idbFailed = true; }
     if (!images.length && IS_CLAUDE) {
       if (!cloud.photoCol) return [];                                  // not connected yet: try again on the next render
@@ -187,7 +214,7 @@ async function loadPhotos(id) {
       images = fetched;
     }
     if (!images.length && idbFailed) return [];                        // IndexedDB error + no cloud hit: never cache []
-    if (gen === cacheGen) cachePhoto(id, images, slots);
+    if (gen === cacheGen) cachePhoto(id, images, slots, captions);
     return images;
   })().finally(() => { if (inFlight.get(id) === p) inFlight.delete(id); });
   inFlight.set(id, p);
@@ -195,22 +222,41 @@ async function loadPhotos(id) {
 }
 const photoRetention = () => (store.str(STORAGE_KEYS.photoRetention) === 'forever' ? 'forever' : 'days');
 
+/** Collects active `draft-<pid>` keys referenced by STORAGE_KEYS.draft so startup prune never deletes live drafts. */
+function activeDraftPhotoKeys() {
+  const keys = new Set();
+  const d = store.get(STORAGE_KEYS.draft, null);
+  if (!d || typeof d !== 'object') return keys;
+  const add = p => { if (typeof p?.pid === 'string' && p.pid) keys.add(DRAFT_PREFIX + p.pid); };
+  if (Array.isArray(d.pool)) d.pool.forEach(add);
+  if (Array.isArray(d.groups)) d.groups.forEach(g => { if (Array.isArray(g?.photos)) g.photos.forEach(add); });
+  return keys;
+}
+
 /* ── P2. Hooks used by app.js ───────────────────────────────────────── */
 const photos = {
   /** A new analysis job: keep its photos (`images`: the copies to keep, which can be smaller than those sent to the
    *  model; default the job's own). Failure only means the meal will have no photo. */
   async saveForJob(job, images = job.images) {
     if (!images.length) return true;
+    pendingWrites.add(job.id);
     try {
-      const slots = normalizePhotoSlots(job?.slots, images.length);
-      cachePhoto(job.id, [...images], slots);
-      if (IS_CLAUDE) cloudPhotos.pending.set(job.id, [...images]);   // the cloud copy does not depend on IndexedDB
-      await photoStore.put({ id: job.id, date: job.date, savedAt: Date.now(), images: [...images], ...(slots ? { slots } : {}) });
+      const capped = images.slice(0, CONFIG.photos.maxPerMeal);
+      const slots = normalizePhotoSlots(job?.slots, capped.length);
+      const captions = normalizePhotoCaptions(job?.photoCaptions, capped.length);
+      cachePhoto(job.id, capped, slots, captions);
+      if (IS_CLAUDE) cloudPhotos.pending.set(job.id, capped.slice(0, 1));   // cloud keeps only the lead photo
+      await photoStore.put({
+        id: job.id, date: job.date, savedAt: Date.now(), images: capped,
+        ...(slots ? { slots } : {}), ...(captions ? { captions } : {})
+      });
       navigator.storage?.persist?.().catch(() => {});              // ask the browser not to evict the data
       return true;
     } catch (err) {
       console.warn('[NutriLens] photos not saved', err);
       return false;
+    } finally {
+      pendingWrites.delete(job.id);
     }
   },
 
@@ -220,6 +266,89 @@ const photos = {
       const rec = await photoStore.get(id);
       return Array.isArray(rec?.images) ? [...rec.images] : [];
     } catch { return []; }
+  },
+
+  /** Persists a single local draft photo under `draft-<pid>` so burst shots never rewrite the whole draft set. */
+  async putDraftPhoto(pid, rec) {
+    if (!pid || !rec?.data || !PHOTO_DATA_URL_RE.test(rec.data)) return false;
+    const key = DRAFT_PREFIX + pid;
+    pendingWrites.add(key);
+    try {
+      await photoStore.put({
+        id: key, date: DATE_RE.test(rec.date) ? rec.date : todayStr(), savedAt: Date.now(),
+        data: rec.data, thumb: rec.thumb || rec.data, tinyThumb: rec.tinyThumb || '', info: rec.info || null
+      });
+      navigator.storage?.persist?.().catch(() => {});
+      return true;
+    } catch { return false; }
+    finally { pendingWrites.delete(key); }
+  },
+
+  async getDraftPhoto(pid) {
+    if (!pid) return null;
+    try { return (await photoStore.get(DRAFT_PREFIX + pid)) || null; } catch { return null; }
+  },
+
+  async getDraftPhotos(pids) {
+    const out = new Map();
+    const list = [...new Set((pids || []).filter(Boolean))];
+    for (let i = 0; i < list.length; i += 4) {
+      const batch = await Promise.all(list.slice(i, i + 4).map(async pid => [pid, await photos.getDraftPhoto(pid)]));
+      for (const [pid, rec] of batch) if (rec) out.set(pid, rec);
+    }
+    return out;
+  },
+
+  async deleteDraftPhotos(pids) {
+    const keys = [...new Set((pids || []).filter(Boolean))].map(pid => DRAFT_PREFIX + pid);
+    if (!keys.length) return;
+    await photoStore.remove(keys).catch(() => {});
+  },
+
+  async listDraftPhotoIds() {
+    try {
+      return (await photoStore.keys()).filter(isDraftKey).map(k => k.slice(DRAFT_PREFIX.length));
+    } catch { return []; }
+  },
+
+  /**
+   * Copy-on-write merge: combines existing meal photos (if any) with extraImages under a fresh photoId,
+   * leaving `targetPhotoId` immutable so Undo and copied meals sharing `targetPhotoId` are never corrupted.
+   */
+  async appendToMeal(targetPhotoId, extraImages, { date = todayStr(), captions = null } = {}) {
+    const incoming = (extraImages || []).filter(s => typeof s === 'string' && PHOTO_DATA_URL_RE.test(s));
+    if (!incoming.length) return targetPhotoId ? { photoId: targetPhotoId, count: 0 } : null;
+    const id = uid();
+    pendingWrites.add(id);
+    try {
+      const prevImgs = targetPhotoId ? await loadPhotos(targetPhotoId) : [];
+      const prevRec = targetPhotoId ? await photoStore.get(targetPhotoId).catch(() => null) : null;
+      const merged = [...prevImgs, ...incoming].slice(0, CONFIG.photos.maxPerMeal);
+      const cachedCaps = targetPhotoId && photoCaptionsCache.has(targetPhotoId) ? photoCaptionsCache.get(targetPhotoId) : null;
+      const prevCaps = cachedCaps || normalizePhotoCaptions(prevRec?.captions, prevImgs.length) || prevImgs.map(() => '');
+      const addCaps = Array.isArray(captions) ? captions.map(c => String(c || '').slice(0, 48)) : incoming.map(() => '');
+      const mergedCaps = [...prevCaps, ...addCaps].slice(0, merged.length);
+      const hasCaps = mergedCaps.some(Boolean);
+      const rec = {
+        id, date: prevRec?.date || (DATE_RE.test(date) ? date : todayStr()), savedAt: Date.now(), images: merged,
+        ...(hasCaps ? { captions: mergedCaps } : {})
+      };
+      await photoStore.put(rec);
+      cachePhoto(id, merged, null, hasCaps ? mergedCaps : null);
+      if (IS_CLAUDE) cloudPhotos.pending.set(id, merged.slice(0, 1));
+      return { photoId: id, count: merged.length };
+    } catch { return null; }
+    finally { pendingWrites.delete(id); }
+  },
+
+  /** Removes a single photo record by id from IDB, caches, and cloud pending queue (used by merge Undo). */
+  async removeById(id) {
+    if (!id) return;
+    photoCache.delete(id);
+    photoSlotsCache.delete(id);
+    photoCaptionsCache.delete(id);
+    cloudPhotos.pending.delete(id);
+    await photoStore.remove([id]).catch(() => {});
   },
 
   /** Fills thumbnails synchronously from photoCache when warm (no flicker), and loads cold ones in parallel. */
@@ -245,9 +374,14 @@ const photos = {
     return pending.length ? Promise.all(pending).then(() => undefined) : Promise.resolve();
   },
 
-  /** Startup housekeeping: deletes photos past the retention period and photos no meal or job uses. */
+  /** Startup housekeeping: awaits IDB keys first, then reads live references so concurrent captures are never pruned. */
   async prune() {
     try {
+      const cutoff = photoRetention() === 'days' ? shiftDate(todayStr(), -CONFIG.photos.retentionDays) : '';
+      const [allKeys, oldKeys] = await Promise.all([
+        photoStore.keys(),
+        cutoff ? photoStore.keysBefore(cutoff) : Promise.resolve([])
+      ]);
       const latestMealDate = new Map();
       for (const m of db.meals()) {
         if (!m.photoId) continue;
@@ -255,19 +389,18 @@ const photos = {
         if (!prev || m.date > prev) latestMealDate.set(m.photoId, m.date);
       }
       const jobIds = new Set(state.jobs.map(j => j.id).filter(Boolean));
-      const used = new Set([...latestMealDate.keys(), ...jobIds]);
-      const orphans = (await photoStore.keys()).filter(id => !used.has(id));
-      const cutoff = photoRetention() === 'days' ? shiftDate(todayStr(), -CONFIG.photos.retentionDays) : '';
-      const expired = cutoff
-        ? (await photoStore.keysBefore(cutoff)).filter(id => {
-          if (jobIds.has(id)) return false;
-          const latest = latestMealDate.get(id);
-          return !latest || latest < cutoff;                           // keep shared photoId if any referencing meal is recent
-        }) : [];
+      const draftKeys = activeDraftPhotoKeys();
+      const used = new Set([...latestMealDate.keys(), ...jobIds, ...draftKeys, ...pendingWrites]);
+      const orphans = allKeys.filter(id => !used.has(id));
+      const expired = oldKeys.filter(id => {
+        if (jobIds.has(id) || draftKeys.has(id) || pendingWrites.has(id)) return false;
+        const latest = latestMealDate.get(id);
+        return !latest || latest < cutoff;                           // keep shared photoId if any referencing meal is recent
+      });
       const ids = [...new Set([...orphans, ...expired])];
       if (!ids.length) return;
       await photoStore.remove(ids);
-      ids.forEach(id => { photoCache.delete(id); photoSlotsCache.delete(id); });
+      ids.forEach(id => { photoCache.delete(id); photoSlotsCache.delete(id); photoCaptionsCache.delete(id); });
       renderAll();
     } catch { /* IndexedDB unavailable: nothing to prune */ }
   },
@@ -281,7 +414,8 @@ const photos = {
       const rec = await photoStore.get(id).catch(() => null);
       if (rec?.images?.length) {
         const slots = normalizePhotoSlots(rec.slots, rec.images.length);
-        out.push({ id, date: rec.date, images: rec.images, ...(slots ? { slots } : {}) });
+        const captions = normalizePhotoCaptions(rec.captions, rec.images.length);
+        out.push({ id, date: rec.date, images: rec.images, ...(slots ? { slots } : {}), ...(captions ? { captions } : {}) });
       } else {
         const fromCloud = IS_CLAUDE ? (await cloudPhotos.fetch(id)) || [] : [];   // the Claude build: also the photos only in the cloud
         if (fromCloud.length) out.push({ id, date: db.meals().find(m => m.photoId === id)?.date || todayStr(), images: fromCloud });
@@ -295,14 +429,18 @@ const photos = {
   /** From a backup file: photos are kept on this device; the Claude build also sends each logged meal's top view to
    *  the cloud, from the file itself when this browser cannot store it. Anything malformed is skipped. */
   async importList(list) {
-    const ok = p => typeof p?.id === 'string' && /^[\w-]{1,40}$/.test(p.id) && Array.isArray(p.images)
+    const ok = p => typeof p?.id === 'string' && /^[\w-]{1,40}$/.test(p.id) && !isDraftKey(p.id) && Array.isArray(p.images)
       && p.images.length && p.images.every(src => typeof src === 'string' && PHOTO_DATA_URL_RE.test(src) && src.length < 4_000_000);
     for (const p of list.filter(ok)) {
-      const imgs = p.images.slice(0, 3);
+      const imgs = p.images.slice(0, CONFIG.photos.maxPerMeal);
       const slots = normalizePhotoSlots(p.slots, imgs.length);
-      const rec = { id: p.id, date: DATE_RE.test(p.date) ? p.date : todayStr(), savedAt: Date.now(), images: imgs, ...(slots ? { slots } : {}) };
-      cachePhoto(rec.id, rec.images, slots);
-      if (IS_CLAUDE) cloudPhotos.pending.set(rec.id, rec.images);
+      const captions = normalizePhotoCaptions(p.captions, imgs.length);
+      const rec = {
+        id: p.id, date: DATE_RE.test(p.date) ? p.date : todayStr(), savedAt: Date.now(), images: imgs,
+        ...(slots ? { slots } : {}), ...(captions ? { captions } : {})
+      };
+      cachePhoto(rec.id, rec.images, slots, captions);
+      if (IS_CLAUDE) cloudPhotos.pending.set(rec.id, rec.images.slice(0, 1));
       await photoStore.put(rec).catch(() => {});
     }
     renderAll(); photos.scheduleCloudSync();
@@ -316,7 +454,7 @@ const photos = {
 
   /** "Delete all data" (not undoable: the cloud photos go at once). */
   clear() {
-    cacheGen++; photoCache.clear(); photoSlotsCache.clear(); inFlight.clear();
+    cacheGen++; photoCache.clear(); photoSlotsCache.clear(); photoCaptionsCache.clear(); inFlight.clear();
     if (IS_CLAUDE) { cloudPhotos.ids().forEach(id => cloudPhotos.goneSince.set(id, 0)); photos.scheduleCloudSync(); }
     return photoStore.clear().catch(() => {});
   },
@@ -327,7 +465,8 @@ const photos = {
     select.value = photoRetention();
     $('#photoForeverWarn').classList.toggle('hidden', select.value !== 'forever');
     try {
-      const [count, estimate] = await Promise.all([photoStore.count(), navigator.storage?.estimate?.().catch(() => null)]);
+      const [keys, estimate] = await Promise.all([photoStore.keys(), navigator.storage?.estimate?.().catch(() => null)]);
+      const count = keys.filter(id => !isDraftKey(id)).length;
       $('#photoUsage').textContent = IS_CLAUDE ? t('photoCloudCount', { n: cloudPhotos.ids().length })   // what survives is the cloud copy
         : estimate?.usage ? t('photoUsage', { n: count, mb: Math.max(0.1, estimate.usage / 1048576).toFixed(1) }) : t('photoCount', { n: count });
     } catch { $('#photoUsage').textContent = t('photoUnavailable'); }
@@ -341,7 +480,7 @@ const photos = {
 
 /* ── P3. Photo viewer ───────────────────────────────────────────────── */
 const SWIPE_MIN_PX = 50;
-const viewer = { mealId: null, mealName: '', images: [], slots: null, idx: 0, touchStart: null };
+const viewer = { mealId: null, mealName: '', images: [], slots: null, captions: null, idx: 0, touchStart: null };
 let viewSeq = 0;
 
 function setPhotoZoom(zoomed) {
@@ -381,32 +520,88 @@ async function openPhotoViewer(mealId) {
   if (seq !== viewSeq || modal.seq !== modalSeq) return;
   if (!images.length) return toast(t(meal.photoId ? 'photoGone' : 'photoNone'), 'error');
   let slots = photoSlotsCache.has(meal.photoId) ? photoSlotsCache.get(meal.photoId) : null;
-  if (meal.photoId && !photoSlotsCache.has(meal.photoId)) {
+  let captions = photoCaptionsCache.has(meal.photoId) ? photoCaptionsCache.get(meal.photoId) : null;
+  if (meal.photoId && (!photoSlotsCache.has(meal.photoId) || !photoCaptionsCache.has(meal.photoId))) {
     const rec = await photoStore.get(meal.photoId).catch(() => null);
     if (seq !== viewSeq || modal.seq !== modalSeq) return;
     slots = normalizePhotoSlots(rec?.slots, images.length);
+    captions = normalizePhotoCaptions(rec?.captions, images.length);
     if (slots) photoSlotsCache.set(meal.photoId, slots);
+    if (captions) photoCaptionsCache.set(meal.photoId, captions);
   }
-  Object.assign(viewer, { mealId, mealName: meal.name || '', images, slots, idx: 0 });
+  Object.assign(viewer, { mealId, mealName: meal.name || '', images, slots, captions, idx: 0 });
   $('#photoTitle').textContent = meal.name;
   renderPhotoViewer();
   modal.close(); modal.open('photoModal');
 }
+function photoViewerCaption(images, slots, captions, idx) {
+  const cap = captions?.[idx];
+  if (cap) return cap;
+  if (images.length <= ANGLE_LABELS.length) {
+    const slotKey = ANGLE_LABELS[slots?.[idx] ?? idx];
+    if (slotKey) return t(slotKey);
+  }
+  return t('photoIndexLabel', { i: idx + 1 });
+}
 function renderPhotoViewer() {
-  const { images, slots, idx } = viewer, img = $('#photoImg');
+  const { images, slots, captions, idx } = viewer, img = $('#photoImg');
+  if (!img || !images.length) return;
   img.src = images[idx];
-  const angle = t(ANGLE_LABELS[slots?.[idx] ?? idx] || ANGLE_LABELS[0]);
+  const caption = photoViewerCaption(images, slots, captions, idx);
   const mealName = viewer.mealName || $('#photoTitle')?.textContent || '';
-  img.alt = mealName ? `${mealName} — ${angle}` : angle;
+  img.alt = mealName ? `${mealName} — ${caption}` : caption;
   setPhotoZoom(false);
   $('#photoScroller').scrollTo(0, 0);
-  $('#photoCounter').textContent = images.length > 1 ? t('photoCounter', { i: idx + 1, n: images.length, name: angle }) : '';
+  $('#photoCounter').textContent = images.length > 1 ? t('photoCounter', { i: idx + 1, n: images.length, name: caption }) : '';
   $$('[data-action="photo-prev"], [data-action="photo-next"]').forEach(b => b.classList.toggle('hidden', images.length < 2));
+  const strip = $('#photoFilmstrip');
+  if (strip) {
+    strip.classList.toggle('hidden', images.length < 2);
+    if (images.length >= 2) {
+      const btns = $$('[data-action="photo-jump"]', strip);
+      const stripKey = `${viewer.mealId || ''}:${lang}`;
+      if (btns.length === images.length && strip.dataset?.mealId === stripKey) {
+        btns.forEach((b, k) => {
+          const active = k === idx;
+          b.setAttribute('aria-current', String(active));
+          b.classList.toggle('border-emerald-400', active);
+          b.classList.toggle('opacity-100', active);
+          b.classList.toggle('border-white/25', !active);
+          b.classList.toggle('opacity-60', !active);
+        });
+      } else {
+        if (strip.dataset) strip.dataset.mealId = stripKey;
+        strip.innerHTML = images.map((src, k) => {
+          const active = k === idx;
+          const cap = photoViewerCaption(images, slots, captions, k);
+          const lbl = cap !== t('photoIndexLabel', { i: k + 1 }) ? `${t('photoIndexLabel', { i: k + 1 })} — ${cap}` : cap;
+          return `<button type="button" data-action="photo-jump" data-idx="${k}" aria-current="${active}"
+            aria-label="${esc(lbl)}"
+            class="w-11 h-11 shrink-0 first:ml-auto last:mr-auto rounded-lg overflow-hidden border-2 transition-colors
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400
+                   ${active ? 'border-emerald-400 opacity-100' : 'border-white/25 opacity-60 hover:opacity-90'}">
+            <img src="${esc(src)}" width="44" height="44" alt="" class="w-full h-full object-cover" />
+          </button>`;
+        }).join('');
+      }
+      $('[aria-current="true"]', strip)?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+    } else {
+      if (strip.dataset) strip.dataset.mealId = '';
+      strip.innerHTML = '';
+    }
+  }
 }
 function stepPhoto(delta) {
   if (viewer.images.length < 2) return;
   viewer.idx = (viewer.idx + delta + viewer.images.length) % viewer.images.length;
   renderPhotoViewer();
+}
+function jumpPhoto(index) {
+  const i = Number(index);
+  if (!Number.isInteger(i) || i < 0 || i >= viewer.images.length) return;
+  viewer.idx = i;
+  renderPhotoViewer();
+  $(`#photoFilmstrip [data-idx="${i}"]`)?.focus?.();
 }
 
 /* ── P4. Share images ───────────────────────────────────────────────── */
@@ -521,14 +716,51 @@ function drawFooter(ctx, y) {
   return 80;
 }
 
-/** One meal: photo, date, name, kcal, P / C / F and the food items. */
+/** Draws 1 photo full-bleed, or a clean celadon-gapped collage for 2 / 3 / 4+ meal photos (with +N badge). */
+function drawMealPhotoHero(ctx, imgs, totalCount, w, h) {
+  const g = 8;
+  ctx.fillStyle = SHARE.bg;
+  ctx.fillRect(0, 0, w, h);
+  if (imgs.length === 1) { drawCover(ctx, imgs[0], 0, 0, w, h); return; }
+  if (imgs.length === 2) {
+    const cw = (w - g) / 2;
+    drawCover(ctx, imgs[0], 0, 0, cw, h);
+    drawCover(ctx, imgs[1], cw + g, 0, cw, h);
+    return;
+  }
+  if (imgs.length === 3) {
+    const lw = Math.round(w * 0.56), rw = w - lw - g, hh = (h - g) / 2;
+    drawCover(ctx, imgs[0], 0, 0, lw, h);
+    drawCover(ctx, imgs[1], lw + g, 0, rw, hh);
+    drawCover(ctx, imgs[2], lw + g, hh + g, rw, hh);
+    return;
+  }
+  const cw = (w - g) / 2, ch = (h - g) / 2;
+  drawCover(ctx, imgs[0], 0, 0, cw, ch);
+  drawCover(ctx, imgs[1], cw + g, 0, cw, ch);
+  drawCover(ctx, imgs[2], 0, ch + g, cw, ch);
+  drawCover(ctx, imgs[3], cw + g, ch + g, cw, ch);
+  if (totalCount > 4) {
+    ctx.save();
+    ctx.fillStyle = 'rgba(30, 43, 39, 0.65)';
+    ctx.fillRect(cw + g, ch + g, cw, ch);
+    setFont(ctx, 64, 700);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`+${totalCount - 4}`, cw + g + cw / 2, ch + g + ch / 2);
+    ctx.restore();
+  }
+}
+
+/** One meal: photo or multi-photo collage, date, name, kcal, P / C / F and top food items. */
 async function renderMealShare(meal) {
-  const [first] = await loadPhotos(meal.photoId);
-  const photo = first ? await loadImage(first).catch(() => null) : null;
+  const rawImgs = await loadPhotos(meal.photoId);
+  const loaded = (await Promise.all(rawImgs.slice(0, 4).map(src => loadImage(src).catch(() => null)))).filter(Boolean);
   const { w, pad } = SHARE, inner = w - 2 * pad;
   return paintCanvas(ctx => {
     let y;
-    if (photo) { drawCover(ctx, photo, 0, 0, w, SHARE.mealPhotoH); y = SHARE.mealPhotoH; }
+    if (loaded.length) { drawMealPhotoHero(ctx, loaded, rawImgs.length, w, SHARE.mealPhotoH); y = SHARE.mealPhotoH; }
     else {
       drawPlateMark(ctx, pad + 26, 72, 24, { brand: true });
       drawRun(ctx, pad + 66, 84, [['NutriLens AI', 34, 700, SHARE.green]]);
@@ -546,7 +778,10 @@ async function renderMealShare(meal) {
     y += 48;
     y += drawMacros(ctx, pad, y, inner, meal, null) + 40;
 
-    const shown = meal.items.slice(0, CONFIG.share.maxItems);
+    const overCap = meal.items.length > CONFIG.share.maxItems;
+    const ordered = overCap ? [...meal.items].sort((a, b) => num(b.cal) - num(a.cal)) : meal.items;
+    const shown = ordered.slice(0, CONFIG.share.maxItems);
+    const rest = overCap ? ordered.slice(CONFIG.share.maxItems) : [];
     if (shown.length) {
       ctx.fillStyle = SHARE.line; ctx.fillRect(pad, y, inner, 2);
       y += 12;
@@ -560,8 +795,10 @@ async function renderMealShare(meal) {
         setFont(ctx, 32, 700); ctx.fillStyle = SHARE.green; ctx.textAlign = 'right';
         ctx.fillText(kcal, pad + inner, y); ctx.textAlign = 'left';
       }
-      if (meal.items.length > shown.length) {
-        y += 50; drawRun(ctx, pad, y, [[t('shareMoreItems', { n: meal.items.length - shown.length }), 28, 400, SHARE.muted]]);
+      if (rest.length) {
+        const restCal = Math.round(rest.reduce((s, it) => s + num(it.cal), 0));
+        y += 50;
+        drawRun(ctx, pad, y, [[t('shareMoreSummary', { n: rest.length, cal: fmtNum(restCal) }), 28, 400, SHARE.muted]]);
       }
     }
     y += 48;
@@ -703,6 +940,7 @@ Object.assign(ACTIONS, {
   'view-photos': el => openPhotoViewer(el.dataset.id),
   'photo-prev': () => stepPhoto(-1),
   'photo-next': () => stepPhoto(1),
+  'photo-jump': el => jumpPhoto(el.dataset.idx),
   'photo-zoom': () => setPhotoZoom(),
   'photo-share': () => openShare('meal', viewer.mealId),
   'share-meal': el => openShare('meal', el.dataset.id),

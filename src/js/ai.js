@@ -119,10 +119,17 @@ async function ensureKeyTier(key, { models = null, force = false, signal = null 
   return gemini.probePaidTier(key, { models, signal });
 }
 
+/** True when routing should use the faster label-focused route (all photos are labels, or legacy global flag). Pure. */
+function isLabelOnlyRoute(job) {
+  if (!job?.hasNutritionLabel) return false;
+  if (Array.isArray(job.labelFlags) && job.labelFlags.length > 0) return job.labelFlags.every(Boolean);
+  return true;
+}
+
 /** Resolves the route for an analysis job, lazily probing the key tier once when in Auto mode. */
 async function resolveJobRoute(apiKey, job, { signal = null } = {}) {
   if (IS_CLAUDE) return resolveAnalysisRoute({ setting: db.model(), isClaude: true });
-  const hasLabel = Boolean(job?.hasNutritionLabel);
+  const hasLabel = isLabelOnlyRoute(job);
   if (!apiKey) return resolveAnalysisRoute({ setting: db.model(), hasNutritionLabel: hasLabel });
   const setting = db.modelSetting();
   if (setting !== AUTO_MODEL) {
@@ -140,25 +147,38 @@ const dataUrlToPart = url => {
 
 /**
  * Builds interleaved [slot label text, inline_data] parts for meal photos using original slot indices (0/1/2).
+ * When `labelFlags` (boolean[]) is passed, ULTRA_HIGH mediaResolution is attached ONLY to photos flagged true.
  * Attaches Gemini-only per-part mediaResolution (ULTRA_HIGH) on eligible Gemini 3/4 models; never on Claude. Pure.
  */
 function buildImageParts(images = [], slots = null, opts = {}) {
-  const entries = (Array.isArray(images) ? images : [])
-    .map((url, i) => ({ url, slot: Array.isArray(slots) && Number.isInteger(slots[i]) ? slots[i] : i }))
+  const rawImgs = Array.isArray(images) ? images : [];
+  const rawFlags = Array.isArray(opts.labelFlags) && opts.labelFlags.length === rawImgs.length ? opts.labelFlags : null;
+  const entries = rawImgs
+    .map((url, i) => ({
+      url,
+      slot: Array.isArray(slots) && Number.isInteger(slots[i]) ? slots[i] : i,
+      isLabel: rawFlags ? Boolean(rawFlags[i]) : null
+    }))
     .filter(e => Boolean(e.url));
   if (!entries.length) return [];
   const { model = '', hasNutritionLabel = false, useUltraHigh = true, isClaude = IS_CLAUDE } = opts;
   const allowMediaRes = !isClaude && useUltraHigh !== false && CONFIG.gemini.mediaResModelsRe.test(String(model || ''));
   const parts = [];
-  entries.forEach(({ url, slot }, k) => {
-    const label = slot === 0
-      ? (hasNutritionLabel && entries.length === 1 ? '[Photo 1 — Meal / Nutrition facts label]' : `[Photo ${k + 1} — Top-down view]`)
-      : slot === 1 ? `[Photo ${k + 1} — ~45° side view for thickness/height]`
-      : slot === 2 ? `[Photo ${k + 1} — Scale reference / Nutrition facts label]`
-      : `[Photo ${k + 1}]`;
+  entries.forEach(({ url, slot, isLabel }, k) => {
+    const label = isLabel === true
+      ? `[Photo ${k + 1} — Nutrition facts label]`
+      : isLabel === false
+        ? (slot === 0 ? `[Photo ${k + 1} — Top-down view]`
+          : slot === 1 ? `[Photo ${k + 1} — ~45° side view for thickness/height]` : `[Photo ${k + 1} — Additional angle]`)
+        : slot === 0
+          ? (hasNutritionLabel && entries.length === 1 ? '[Photo 1 — Meal / Nutrition facts label]' : `[Photo ${k + 1} — Top-down view]`)
+          : slot === 1 ? `[Photo ${k + 1} — ~45° side view for thickness/height]`
+          : slot === 2 ? `[Photo ${k + 1} — Scale reference / Nutrition facts label]`
+          : `[Photo ${k + 1}]`;
     parts.push({ text: label });
     const imgPart = dataUrlToPart(url);
-    if (allowMediaRes && (hasNutritionLabel || slot === CONFIG.image.labelSlot)) {
+    const wantUltra = isLabel !== null ? isLabel : (hasNutritionLabel || slot === CONFIG.image.labelSlot);
+    if (allowMediaRes && wantUltra) {
       imgPart.mediaResolution = { level: CONFIG.image.labelMediaResolution };
     }
     parts.push(imgPart);
@@ -834,7 +854,7 @@ function resolveWeightPlan({ mainModel, routeKind = null, freeModel = null }) {
 }
 
 /** Runs one Stage 2 weight re-estimation call on a single model with its own timeout. */
-async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, unlabeledCount, unlabeledIdx, totalItems,
+async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, labelFlags = null, unlabeledCount, unlabeledIdx, totalItems,
   signal, rec, timeoutMs, thinkingLevel, started, autoMode = false }) {
   const ctrl = new AbortController(), forward = () => ctrl.abort(signal.reason);
   if (signal.aborted) forward();
@@ -843,7 +863,7 @@ async function runOneWeightModel({ key, m, wp, job, slots, hasNutritionLabel, un
   const vis = watchHidden();
   const run = { model: m, purpose: 'weights', startMs: Date.now() - started, attempts: [] };
   rec?.runs.push(run);
-  const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, useUltraHigh: false });
+  const stage2Images = buildImageParts(job.images, slots, { model: m, hasNutritionLabel, labelFlags, useUltraHigh: false });
   try {
     const r = await gemini.generate({ key, model: m, parts: [{ text: wp.user }, ...stage2Images], system: wp.system,
       signal: ctrl.signal, run, task: WEIGHT_TASK, thinkingLevel });
@@ -900,9 +920,10 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
   autoMode = false, freeModel = null, routeKind = null }) {
   const hasNutritionLabel = Boolean(job.hasNutritionLabel);
   const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
+  const labelFlags = Array.isArray(job.labelFlags) && job.labelFlags.length === job.images.length ? job.labelFlags : null;
   const prompt = buildPrecisePrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
     hasNutritionLabel, slots });
-  const stage1Images = buildImageParts(job.images, slots, { model, hasNutritionLabel });
+  const stage1Images = buildImageParts(job.images, slots, { model, hasNutritionLabel, labelFlags });
   const main = await gemini.generateWithFallback({
     key, model, parts: [{ text: prompt.user }, ...stage1Images], system: prompt.system, signal, rec, task: PRECISE_TASK, backups,
     thinkingLevel, timeoutMs, autoMode, freeModel, onStatus
@@ -926,7 +947,7 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
       imageCount: job.images.length, slots, hasNutritionLabel, lockedAnchors
     });
     opinions = await runStage2Weights(plan, {
-      key, wp, job, slots, hasNutritionLabel, unlabeledCount: unlabeledItems.length,
+      key, wp, job, slots, hasNutritionLabel, labelFlags, unlabeledCount: unlabeledItems.length,
       unlabeledIdx, totalItems: main.rawItems.length, signal, rec, autoMode, onStatus
     });
   }
@@ -944,38 +965,122 @@ async function analyzePrecise({ key, model, job, signal, rec, backups, onStage, 
 }
 
 /* ── Image downscaling & job analysis helpers ───────────────────────── */
-/** The image drawn at most maxDim on its long side, as a JPEG data URL. */
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|heic|heif|avif|gif|bmp)$/i;
+function isAcceptedImageFile(file) {
+  if (!file) return false;
+  const type = String(file.type || '').toLowerCase();
+  const name = String(file.name || '').toLowerCase();
+  if (/^image\/svg/.test(type) || /\.svg$/i.test(name)) return false;
+  if (type.startsWith('image/')) return true;
+  return !type && IMAGE_EXT_RE.test(name);
+}
+/** Draws an image or video frame at most maxDim on its long side, releasing canvas GPU backing store immediately. */
 function encodeImage(img, maxDim, quality) {
-  const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+  const iw = img.naturalWidth || img.videoWidth || img.width;
+  const ih = img.naturalHeight || img.videoHeight || img.height;
   const scale = Math.min(1, maxDim / Math.max(iw, ih));
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(iw * scale)); canvas.height = Math.max(1, Math.round(ih * scale));
-  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
-  return { data: canvas.toDataURL('image/jpeg', quality), w: canvas.width, h: canvas.height };
+  const w = Math.max(1, Math.round(iw * scale)), h = Math.max(1, Math.round(ih * scale));
+  canvas.width = w; canvas.height = h;
+  try {
+    canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+    return { data: canvas.toDataURL('image/jpeg', quality), w, h };
+  } finally {
+    canvas.width = 0; canvas.height = 0;
+  }
 }
 /** Resolves { data, kept, thumb, info }: `data` is sent to the model, `kept` is stored with the meal (the same image
  *  except for the label slot or when forceLabelRes is set, which is sent at labelMaxDim), `thumb` is a tiny preview;
  *  null if unreadable or unsupported. */
 function downscaleImage(file, slot, { forceLabelRes = false } = {}) {
   return new Promise(resolve => {
-    const type = String(file?.type || '').toLowerCase();
-    if (!file || !type.startsWith('image/') || /^image\/svg/.test(type)) return resolve(null);
+    if (!isAcceptedImageFile(file)) return resolve(null);
     const url = URL.createObjectURL(file), img = new Image();
+    const cleanup = () => { URL.revokeObjectURL(url); img.onload = img.onerror = null; img.src = ''; };
     img.onload = () => {
       const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
-      if (!(iw > 0 && ih > 0)) { URL.revokeObjectURL(url); return resolve(null); }
+      if (!(iw > 0 && ih > 0)) { cleanup(); return resolve(null); }
       try {
         const { maxDim, jpegQuality, labelSlot, labelMaxDim, labelJpegQuality } = CONFIG.image;
         const kept = encodeImage(img, maxDim, jpegQuality);
         const sent = (forceLabelRes || slot === labelSlot) ? encodeImage(img, labelMaxDim, labelJpegQuality) : kept;
         const thumb = encodeImage(img, 96, 0.55).data;
-        URL.revokeObjectURL(url);
+        cleanup();
         resolve({ data: sent.data, kept: kept.data, thumb, info: { w: sent.w, h: sent.h, origW: iw, origH: ih,
-          fileKB: Math.round(file.size / 1024), sentKB: Math.round(sent.data.length * 0.75 / 1024) } });
-      } catch { URL.revokeObjectURL(url); resolve(null); }
+          fileKB: Math.round((file.size || 0) / 1024), sentKB: Math.round(sent.data.length * 0.75 / 1024) } });
+      } catch { cleanup(); resolve(null); }
     };
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.onerror = () => { cleanup(); resolve(null); };
     img.src = url;
+  });
+}
+/** Encodes a File once into a 1280px local draft master + 240px grid thumb + 96px job thumb (iOS-safe sequential). */
+function encodeDraftPhoto(file) {
+  return new Promise(resolve => {
+    if (!isAcceptedImageFile(file)) return resolve(null);
+    const url = URL.createObjectURL(file), img = new Image();
+    const cleanup = () => { URL.revokeObjectURL(url); img.onload = img.onerror = null; img.src = ''; };
+    img.onload = () => {
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      if (!(iw > 0 && ih > 0)) { cleanup(); return resolve(null); }
+      try {
+        const { labelMaxDim, labelJpegQuality } = CONFIG.image;
+        const { draftThumbDim, draftThumbQuality } = CONFIG.photos;
+        const master = encodeImage(img, labelMaxDim, labelJpegQuality);
+        const thumb = encodeImage(img, draftThumbDim, draftThumbQuality).data;
+        const tinyThumb = encodeImage(img, 96, 0.55).data;
+        cleanup();
+        resolve({
+          data: master.data, thumb, tinyThumb,
+          info: { w: master.w, h: master.h, origW: iw, origH: ih,
+            fileKB: Math.round((file.size || 0) / 1024), sentKB: Math.round(master.data.length * 0.75 / 1024) }
+        });
+      } catch { cleanup(); resolve(null); }
+    };
+    img.onerror = () => { cleanup(); resolve(null); };
+    img.src = url;
+  });
+}
+/** Captures the live video frame of #cameraModal directly into a draft master + thumbs without intermediate Blobs. */
+function encodeVideoFrameToDraft(video) {
+  const vw = video?.videoWidth || 0, vh = video?.videoHeight || 0;
+  if (!(vw > 0 && vh > 0)) return null;
+  try {
+    const { labelMaxDim, labelJpegQuality } = CONFIG.image;
+    const { draftThumbDim, draftThumbQuality } = CONFIG.photos;
+    const master = encodeImage(video, labelMaxDim, labelJpegQuality);
+    const thumb = encodeImage(video, draftThumbDim, draftThumbQuality).data;
+    const tinyThumb = encodeImage(video, 96, 0.55).data;
+    return {
+      data: master.data, thumb, tinyThumb,
+      info: { w: master.w, h: master.h, origW: vw, origH: vh,
+        fileKB: Math.round(master.data.length * 0.75 / 1024), sentKB: Math.round(master.data.length * 0.75 / 1024) }
+    };
+  } catch { return null; }
+}
+/** Downscales a data URL to maxDim (used at submit for non-label 1280px draft photos -> 1024px). */
+function downscaleDataUrl(dataUrl, maxDim = CONFIG.image.maxDim, quality = CONFIG.image.jpegQuality) {
+  if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/') || typeof Image === 'undefined') {
+    return Promise.resolve({ data: dataUrl, info: null });
+  }
+  return new Promise(resolve => {
+    const img = new Image();
+    const cleanup = () => { img.onload = img.onerror = null; img.src = ''; };
+    img.onload = () => {
+      const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height;
+      if (!(iw > 0 && ih > 0)) { cleanup(); return resolve({ data: dataUrl, info: null }); }
+      if (Math.max(iw, ih) <= maxDim) {
+        cleanup();
+        return resolve({ data: dataUrl, info: { w: iw, h: ih, sentKB: Math.round(dataUrl.length * 0.75 / 1024) } });
+      }
+      try {
+        const out = encodeImage(img, maxDim, quality);
+        cleanup();
+        resolve({ data: out.data, info: { w: out.w, h: out.h, sentKB: Math.round(out.data.length * 0.75 / 1024) } });
+      } catch { cleanup(); resolve({ data: dataUrl, info: null }); }
+    };
+    img.onerror = () => { cleanup(); resolve({ data: dataUrl, info: null }); };
+    img.src = dataUrl;
   });
 }
 
@@ -1018,9 +1123,10 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
   }
   const hasNutritionLabel = Boolean(job.hasNutritionLabel);
   const slots = Array.isArray(job.slots) && job.slots.length === job.images.length ? job.slots : null;
+  const labelFlags = Array.isArray(job.labelFlags) && job.labelFlags.length === job.images.length ? job.labelFlags : null;
   const prompt = buildNutritionPrompt({ lang: job.lang, imageCount: job.images.length, note: job.note, refs: job.refs || [],
     hasNutritionLabel, slots });
-  const parts = [{ text: prompt.user }, ...buildImageParts(job.images, slots, { model, hasNutritionLabel })];
+  const parts = [{ text: prompt.user }, ...buildImageParts(job.images, slots, { model, hasNutritionLabel, labelFlags })];
   return gemini.generateWithFallback({ key: apiKey, model, parts, system: prompt.system, signal, rec, backups,
     thinkingLevel, timeoutMs, autoMode, freeModel, onStatus });
 }
@@ -1093,11 +1199,15 @@ function normalizeRefineOpts(opts = {}) {
   if (!apiKey) throw new Error(t('refineNeedKey'));
   const instruction = cleanText(opts.instruction, 300);
   if (!instruction) throw new Error(t('refineNeedText'));
-  const images = Array.isArray(opts.images) ? opts.images.filter(Boolean) : [];
+  const rawImages = Array.isArray(opts.images) ? opts.images.filter(Boolean) : [];
+  // Multi-course merged feasts (>4 photos) default to text-only refinement to avoid re-uploading 6-12 images and timing out.
+  const images = rawImages.length > 4 && !opts.forceImages ? [] : rawImages;
   const slots = Array.isArray(opts.slots) && opts.slots.length === images.length ? opts.slots : null;
-  const hasNutritionLabel = Boolean(opts.hasNutritionLabel);
+  const labelFlags = images.length && Array.isArray(opts.labelFlags) && opts.labelFlags.length === images.length
+    ? opts.labelFlags.map(Boolean) : null;
+  const hasNutritionLabel = labelFlags ? labelFlags.some(Boolean) : Boolean(opts.hasNutritionLabel);
   const replyLang = opts.replyLang || opts.lang || lang;
-  return { apiKey, instruction, images, slots, hasNutritionLabel, replyLang };
+  return { apiKey, instruction, images, slots, labelFlags, hasNutritionLabel, replyLang };
 }
 
 /** Records refine diagnostics and shapes the normalized refinement result. */
@@ -1132,7 +1242,9 @@ async function refineAnalysis(opts = {}) {
   else extSignal?.addEventListener('abort', forwardAbort, { once: true });
   let timer = null;
   try {
-    const route = await resolveJobRoute(norm.apiKey, { hasNutritionLabel: norm.hasNutritionLabel, images: norm.images }, { signal: ctrl.signal });
+    const route = await resolveJobRoute(norm.apiKey, {
+      hasNutritionLabel: norm.hasNutritionLabel, labelFlags: norm.labelFlags, images: norm.images
+    }, { signal: ctrl.signal });
     const target = resolveRefineTarget(route);
     rec.model = target.model; rec.route = route.routeKind;
     const outerTimeoutMs = Math.max(CONFIG.gemini.timeoutMs, (target.timeoutMs || CONFIG.gemini.modelTimeoutMs) + 15_000);
@@ -1142,7 +1254,9 @@ async function refineAnalysis(opts = {}) {
       note: opts.note || '', refs: opts.refs || [], hasNutritionLabel: norm.hasNutritionLabel,
       slots: norm.slots, photoCount: norm.images.length, replyLang: norm.replyLang
     });
-    const imgParts = buildImageParts(norm.images, norm.slots, { model: target.model, hasNutritionLabel: norm.hasNutritionLabel });
+    const imgParts = buildImageParts(norm.images, norm.slots, {
+      model: target.model, hasNutritionLabel: norm.hasNutritionLabel, labelFlags: norm.labelFlags
+    });
     const parts = [{ text: prompt.user }, ...imgParts];
     const res = await callRefineModel({ apiKey: norm.apiKey, target, parts, system: prompt.system, signal: ctrl.signal, rec });
     const combinedNote = [opts.note, norm.instruction].filter(Boolean).join('；');

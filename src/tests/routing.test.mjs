@@ -1950,3 +1950,164 @@ describe('15. Unit 3: live status subtitle (onStatus, jobStatusText, persistJobs
     assert.equal(txt, app.get('t')('claudeKeepOpen', { range: app.get('t')('claudeTimeDefault') }));
   });
 });
+
+describe('v17 Unit 2: per-photo labelFlags, mixed-meal routing, share math, BatchJob checkpoint & idempotent billing', () => {
+  test('buildImageParts scopes ULTRA_HIGH strictly to labelFlags[k]===true and mixed cooked+label keeps NoLabel route', async () => {
+    const app = loadApp();
+    const buildImageParts = app.get('buildImageParts');
+    const parts = plain(buildImageParts([PHOTO, PHOTO, PHOTO], [0, 1, 2], {
+      model: 'gemini-4-hydrogen', hasNutritionLabel: true, labelFlags: [false, false, true]
+    }));
+    const imgParts = parts.filter(p => p.inline_data);
+    assert.equal(imgParts.length, 3);
+    assert.equal('mediaResolution' in imgParts[0], false, 'cooked photo 1 must not get ULTRA_HIGH');
+    assert.equal('mediaResolution' in imgParts[1], false, 'cooked photo 2 must not get ULTRA_HIGH');
+    assert.equal(imgParts[2].mediaResolution?.level, 'MEDIA_RESOLUTION_ULTRA_HIGH', 'label photo 3 must get ULTRA_HIGH');
+
+    const key = 'AIza-v17-mixed-route';
+    app.get('keyTierCache').set(key, { tier: 'free', freeFlash: 'gemini-3.8-flash', checkedAt: Date.now() });
+    app.get('store').setStr(app.get('STORAGE_KEYS').model, 'auto');
+    const mixedRoute = plain(await app.get('resolveJobRoute')(key, {
+      hasNutritionLabel: true, labelFlags: [false, false, true], images: [PHOTO, PHOTO, PHOTO]
+    }));
+    assert.equal(mixedRoute.routeKind, 'freeNoLabel', 'mixed cooked+label group must stay on freeNoLabel (gemini-4-hydrogen medium)');
+    assert.equal(mixedRoute.model, 'gemini-4-hydrogen');
+
+    const pureLabelRoute = plain(await app.get('resolveJobRoute')(key, {
+      hasNutritionLabel: true, labelFlags: [true], images: [PHOTO]
+    }));
+    assert.equal(pureLabelRoute.routeKind, 'freeWithLabel', 'pure label group routes to fast freeWithLabel');
+    assert.equal(pureLabelRoute.model, 'gemini-3.8-flash');
+  });
+
+  test('applyGroupShare scales items/ranges/fatLedger deterministically and mergeBatchGroupResults merges courses cleanly', () => {
+    const app = loadApp();
+    const applyGroupShare = app.get('applyGroupShare');
+    const mergeBatchGroupResults = app.get('mergeBatchGroupResults');
+
+    const g1 = {
+      name: '炙燒鮭魚', reasoning: '前菜份量明確', angleCount: 2, precise: true, modelUsed: 'gemini-4-hydrogen', totalMs: 4200,
+      items: [{ name: '鮭魚', weight: 120, cal: 260, p: 24, c: 2, f: 17, range: { lowCal: 230, highCal: 290 },
+        src: { kind: 'food', oilG: 2, ledger: { A: 15, B: 2, C: 0, D: 0 }, fatRange: [14, 20] } }]
+    };
+    const g2 = {
+      name: '雪花牛火鍋', reasoning: '兩人分食半鍋', angleCount: 3, precise: true, modelUsed: 'gemini-4-hydrogen', totalMs: 5100,
+      items: [{ name: '雪花牛', weight: 200, cal: 640, p: 36, c: 0, f: 56, range: { lowCal: 560, highCal: 720 },
+        src: { kind: 'food', oilG: 4, ledger: { A: 52, B: 4, C: 0, D: 0 }, fatRange: [48, 64] } }]
+    };
+    const g3 = {
+      name: '無糖麥茶', reasoning: '標示 0 大卡', angleCount: 1, precise: true, modelUsed: 'gemini-3.8-flash', totalMs: 1200,
+      items: [{ name: '無糖麥茶', weight: 600, cal: 0, p: 0, c: 0, f: 0 }]
+    };
+
+    const half = plain(applyGroupShare(g2, 50));
+    assert.equal(half.items[0].weight, 100);
+    assert.equal(half.items[0].cal, 320);
+    assert.equal(half.items[0].range.lowCal, 280);
+    assert.equal(half.items[0].range.highCal, 360);
+    assert.equal(half.items[0].src.ledger.A, 26);
+    assert.deepEqual(half.items[0].src.fatRange, [24, 32]);
+
+    const merged = plain(mergeBatchGroupResults([
+      { groupIdx: 0, label: '第 1 道・18:30', sharePct: 100, result: g1, photoCount: 2 },
+      { groupIdx: 1, label: '第 2 道・18:55', sharePct: 50, result: g2, photoCount: 3 },
+      { groupIdx: 2, label: '第 3 道・19:00', sharePct: 100, result: g3, photoCount: 1 }
+    ], { lang: 'zh' }));
+    assert.equal(merged.name, '炙燒鮭魚、雪花牛火鍋 等 3 道');
+    assert.equal(merged.angleCount, 6);
+    assert.equal(merged.cal, 580, '260 + 320 + 0 = 580 via roundedTotals');
+    assert.equal(merged.items.length, 3);
+    assert.equal(merged.items[0].groupLabel, '第 1 道・18:30');
+    assert.equal(merged.items[1].sharePct, 50);
+    assert.match(merged.reasoning, /【第 1 道・18:30】/);
+    assert.match(merged.reasoning, /【第 2 道・18:55】/);
+  });
+
+  test('BatchJob checkpoints completed courses, skips them on retry, and keeps perfLog/apiUsage billing idempotent', async () => {
+    const app = loadApp();
+    app.run('renderJobs = () => {}; renderAll = () => {}; openJobResult = () => {};');
+    const key = 'AIza-v17-batch-checkpoint';
+    app.get('store').setStr(app.get('STORAGE_KEYS').apiKey, key);
+    app.get('store').setStr(app.get('STORAGE_KEYS').model, 'gemini-3.8-flash');
+    app.get('store').setStr(app.get('STORAGE_KEYS').analysisMode, 'standard');
+    app.get('apiUsage').clear();
+    app.get('perfLog').clear();
+
+    const usage = { promptTokenCount: 1000, candidatesTokenCount: 200, cachedContentTokenCount: 0, thoughtsTokenCount: 0 };
+    const mkOk = (name, calItem) => response(200, {
+      candidates: [{ content: { parts: [{ text: JSON.stringify({
+        name, reasoning: `${name} ok`,
+        items: [{ name: calItem, weight: 100, proteinPer100g: 20, carbsPer100g: 10, fatPer100g: 10 }]
+      }) }] } }],
+      usageMetadata: usage
+    });
+
+    let callNum = 0;
+    const seenNotes = [];
+    app.setFetch(async (_url, init) => {
+      callNum++;
+      const body = JSON.parse(init.body);
+      seenNotes.push(body.contents?.[0]?.parts?.[0]?.text || '');
+      if (callNum === 1) return mkOk('前菜鮭魚', '鮭魚');
+      if (callNum === 2) return response(400, { error: { message: 'simulated transient stop' } });
+      return mkOk('主菜牛排', '牛排');
+    });
+
+    const job = {
+      id: 'batch-1', at: Date.now(), date: '2026-12-16', time: '18:30', note: '', lang: 'zh',
+      images: [PHOTO, PHOTO], slots: [0, 1], imageInfo: [], angleCount: 2, refs: [], status: 'running',
+      groups: [
+        { id: 'g1', label: '第 1 道・18:30', time: '18:30', note: 'COURSE_ONE', sharePct: 100, photoOffset: 0, photoCount: 1, labelFlags: [false] },
+        { id: 'g2', label: '第 2 道・18:55', time: '18:55', note: 'COURSE_TWO', sharePct: 50, photoOffset: 1, photoCount: 1, labelFlags: [false] }
+      ]
+    };
+    app.run('state.jobs = []');
+    app.get('state').jobs.push(job);
+
+    // Attempt 1: course 1 succeeds & checkpoints, course 2 fails (non-retryable 400 stops immediately)
+    await app.get('runJob')(job);
+    assert.equal(job.status, 'error');
+    assert.equal(job.groups[0].status, 'done', 'course 1 must be checkpointed as done');
+    assert.equal(job.groups[1].status, 'error');
+    assert.equal(callNum, 2);
+
+    const ledgerMid = plain(app.get('apiUsage').get());
+    const dayMid = Object.values(ledgerMid.byDate)[0];
+    assert.equal(dayMid.ops, 1, 'attempt 1 counts 1 operation');
+    assert.equal(dayMid.calls, 2, 'attempt 1 recorded 2 API calls');
+
+    // Attempt 2: retry skips course 1 and executes ONLY course 2
+    await app.get('runJob')(job);
+    assert.equal(job.status, 'done');
+    assert.equal(callNum, 3, 'retry must skip completed course 1 and only call API once for course 2');
+    assert.match(seenNotes[2], /COURSE_TWO/);
+    assert.equal(job.result.items.length, 2);
+    assert.equal(job.result.items[0].name, '鮭魚');
+    assert.equal(job.result.items[1].name, '牛排');
+    assert.equal(job.result.items[1].sharePct, 50);
+
+    // perfLog has 1 unified entry for batch-1, and apiUsage has 1 op & 3 total calls (NO double-counting!)
+    const logs = plain(app.get('perfLog').all());
+    assert.equal(logs.length, 1, 'BatchJob retry must upsert into 1 perfLog record');
+    assert.equal(logs[0].runs.length, 3);
+    const ledgerEnd = plain(app.get('apiUsage').get());
+    const dayEnd = Object.values(ledgerEnd.byDate)[0];
+    assert.equal(dayEnd.ops, 1, 'BatchJob retry must NOT double-count ops');
+    assert.equal(dayEnd.calls, 3, 'BatchJob retry must fold only the 1 new run (2 + 1 = 3)');
+  });
+
+  test('normalizeRefineOpts drops images for >4-photo feasts to prevent refine timeouts', () => {
+    const app = loadApp();
+    const norm = plain(app.get('normalizeRefineOpts')({
+      apiKey: 'AIza-test', instruction: '把白飯改成半碗',
+      images: [PHOTO, PHOTO, PHOTO, PHOTO, PHOTO]
+    }));
+    assert.deepEqual(norm.images, [], '>4 photos must default to text-only refine');
+    const normSmall = plain(app.get('normalizeRefineOpts')({
+      apiKey: 'AIza-test', instruction: '把白飯改成半碗',
+      images: [PHOTO, PHOTO, PHOTO]
+    }));
+    assert.equal(normSmall.images.length, 3, '<=4 photos retain images for refine');
+  });
+});
+
