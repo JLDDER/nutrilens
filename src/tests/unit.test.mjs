@@ -5097,14 +5097,14 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     handlers.install({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(skipped, true);
-    assert.ok(cacheBuckets.get('nutrilens-v17-1').has('https://example.com/nutrilens/index.html'));
+    assert.ok(cacheBuckets.get('nutrilens-v17-2').has('https://example.com/nutrilens/index.html'));
 
     // activate: removes old nutrilens-* caches only, preserves unrelated caches, calls clients.claim
     handlers.activate({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(claimed, true);
     assert.equal(cacheBuckets.has('nutrilens-v15-old'), false);
-    assert.equal(cacheBuckets.has('nutrilens-v17-1'), true);
+    assert.equal(cacheBuckets.has('nutrilens-v17-2'), true);
     assert.equal(cacheBuckets.has('other-app-v1'), true);
 
     const dispatchFetch = req => {
@@ -5126,7 +5126,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     const freshHtml = await navOnline.responded;
     await Promise.all(navOnline.waits);
     assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
-    const bucket = cacheBuckets.get('nutrilens-v17-1');
+    const bucket = cacheBuckets.get('nutrilens-v17-2');
     assert.equal(bucket.has('https://example.com/nutrilens/?date=2026-12-07&tab=history'), false,
       'SW must never cache query-stringed shell URLs as separate keys');
     assert.equal(bucket.get('https://example.com/nutrilens/index.html').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');

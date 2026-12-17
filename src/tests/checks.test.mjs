@@ -160,6 +160,8 @@ test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, an
   const dateInput = html.match(/<input\b[^>]*id="selectedDate"[^>]*>/)?.[0] || '';
   assert.match(dateInput, /\btext-base\b/, '#selectedDate must use text-base on mobile');
   assert.match(dateInput, /\bmin-h-\[(?:3[6-9]|4\d)px\]/, '#selectedDate height must be >= 36px');
+  assert.doesNotMatch(dateInput, /\bw-\[8rem\]/, '#selectedDate must not clamp width to 8rem (breaks iOS CJK dates)');
+  assert.match(dateInput, /\bwhitespace-nowrap\b/, '#selectedDate must enforce single-line whitespace-nowrap');
 
   for (const id of ['photoRetention', 'apiModelSelect', 'analysisModeSelect', 'customModelInput']) {
     const tag = html.match(new RegExp(`<(?:input|select)\\b[^>]*id="${id}"[^>]*>`))?.[0] || '';

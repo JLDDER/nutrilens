@@ -48,6 +48,17 @@ html.dark {
 html:not(.dark) input:is([type="date"], [type="time"], [type="checkbox"]) {
   color-scheme: light;
 }
+/* Prevent iOS Safari CJK localized date/time inputs ("2026年12月17日") from wrapping onto two lines. */
+input:is([type="date"], [type="time"]) {
+  white-space: nowrap;
+  line-height: 1.25;
+}
+input:is([type="date"], [type="time"])::-webkit-date-and-time-value {
+  white-space: nowrap;
+}
+#selectedDate::-webkit-date-and-time-value {
+  text-align: center;
+}
 @media (min-width: 640px) {
   html { scroll-padding-top: 4.5rem; }
 }

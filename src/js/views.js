@@ -351,13 +351,15 @@ const CHIP_CLASSES = {
 };
 /** How the meal was logged: "6 photos" (a button that opens the photos when they were kept), "Description" or "Quick log". */
 function mealSourceChip(m) {
-  if (m.source === 'text') return `<span class="${CHIP_CLASSES.photo}">${icon('pencil', 'mr-0.5')}${t('textBadge')}</span>`;
-  if (m.angleCount === 0) return `<span class="${CHIP_CLASSES.quick}">${icon('star', 'mr-0.5')}${t('quickBadge')}</span>`;
+  if (m.source === 'text') return `<span class="${CHIP_CLASSES.photo} inline-flex items-center leading-snug">${icon('pencil', 'mr-0.5')}${t('textBadge')}</span>`;
+  if (m.angleCount === 0) return `<span class="${CHIP_CLASSES.quick} inline-flex items-center leading-snug">${icon('star', 'mr-0.5')}${t('quickBadge')}</span>`;
   const label = `${icon('camera', 'mr-0.5')}${m.angleCount === 1 ? t('photoCountOne') : t('photoCountShort', { n: m.angleCount })}`;
   return m.photoId
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" title="${t('photoView')}"
-         class="${CHIP_CLASSES.photo} min-h-[36px] inline-flex items-center px-2">${label}</button>`
-    : `<span class="${CHIP_CLASSES.photo}">${label}</span>`;
+         class="${CHIP_CLASSES.photo} relative inline-flex items-center leading-snug
+                hover:bg-emerald-100/80 dark:hover:bg-emerald-900/60 transition-colors
+                after:content-[''] after:absolute after:-inset-y-2 after:-inset-x-1">${label}</button>`
+    : `<span class="${CHIP_CLASSES.photo} inline-flex items-center leading-snug">${label}</span>`;
 }
 
 function mealItemsGridHtml(items) {
@@ -375,38 +377,42 @@ function mealItemsGridHtml(items) {
 function mealCardTemplate(m, isFavorite) {
   return `
   <article class="py-4 first:pt-1 last:pb-1" data-meal-id="${esc(m.id)}">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
-      <div class="flex items-center gap-3 min-w-0 max-w-full">
+    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-2">
+      <div class="flex items-start gap-3 min-w-0 flex-1">
         ${mealThumbTemplate(m)}
-        <div class="flex flex-wrap items-center gap-2 min-w-0">
-          <span class="mono text-sm font-bold">${esc(m.time)}</span>${periodBadge(m.time)}
-          <h3 class="font-bold min-w-0 max-w-full [overflow-wrap:anywhere]">${esc(m.name)}</h3>
-          ${mealSourceChip(m)}
-          ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="mono text-sm font-bold leading-snug">${esc(m.time)}</span>${periodBadge(m.time)}
+            ${mealSourceChip(m)}
+            ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
+          </div>
+          <h3 class="font-bold text-base leading-snug min-w-0 [overflow-wrap:anywhere]">${esc(m.name)}</h3>
         </div>
       </div>
-      <div class="flex items-center gap-1 ml-auto">
-        <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
-        <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
-          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-night-hover
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
-                 ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
-          aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
-          <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
-        </button>
-        <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
-          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                 hover:text-emerald-600 dark:hover:text-emerald-400
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
-          title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
-        <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
-          class="w-10 h-10 inline-flex items-center justify-center rounded-lg
-                 hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                 hover:text-emerald-600 dark:hover:text-emerald-400
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
-          title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
+      <div class="flex items-center justify-between sm:justify-end gap-1 shrink-0 pt-0.5 sm:pt-0">
+        <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base sm:mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
+        <div class="flex items-center gap-0.5 -mr-1.5 sm:mr-0">
+          <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
+            class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+                   hover:bg-slate-100 dark:hover:bg-night-hover
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
+                   ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
+            aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
+            <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
+          </button>
+          <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
+            class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+                   hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                   hover:text-emerald-600 dark:hover:text-emerald-400
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+            title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
+          <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
+            class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+                   hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                   hover:text-emerald-600 dark:hover:text-emerald-400
+                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+            title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
+        </div>
       </div>
     </div>
     ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty [overflow-wrap:anywhere]">${esc(m.reasoning)}</p>` : ''}
