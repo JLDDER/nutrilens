@@ -83,12 +83,12 @@ p { text-wrap: pretty; }
 html.dark ::-webkit-scrollbar-thumb { background: rgba(154, 171, 163, .35); }
 
 /* Range sliders, styled for both WebKit and Firefox.
-   Touch-friendly: 40px hit area, 24px round thumb; pan-y keeps vertical page scrolling working on phones. */
+   Touch-friendly: 44px hit area, 24px round thumb; pan-y keeps vertical page scrolling working on phones. */
 .slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 40px;
+  height: 44px;
   background: transparent;
   cursor: pointer;
   touch-action: pan-y;
@@ -139,25 +139,35 @@ html.dark .field.invalid { border-color: #CC6E54; box-shadow: 0 0 0 2px rgba(204
   appearance: none;
   -webkit-appearance: none;
   border-radius: 0.5rem;
-  padding: 8px 36px 8px 12px;
+  padding: 8px 34px 8px 10px;
   font-size: 1rem;
+  min-height: 44px;
   width: 100%;
   cursor: pointer;
   color: #26322E;
   /* chevron-down icon, celadon slate-500 */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%235B6C65' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 12px center;
+  background-position: right 10px center;
   background-size: 14px;
 }
-@media (min-width: 640px) {
-  .select-themed { font-size: 0.875rem; }
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  .select-themed { font-size: 0.875rem; min-height: 38px; }
+}
+/* Keep form controls at >= 16px on all touch devices (including iPhone landscape & iPad >= 640px) to stop iOS zoom. */
+@media (pointer: coarse) {
+  .field, .select-themed, input:is([type="text"], [type="search"], [type="password"], [type="date"], [type="time"]), textarea {
+    font-size: 1rem !important;
+  }
 }
 .select-themed.select-compact {
   width: auto;
-  min-height: 36px;
-  padding: 6px 32px 6px 10px;
-  background-position: right 10px center;
+  min-height: 44px;
+  padding: 6px 30px 6px 10px;
+  background-position: right 9px center;
+}
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  .select-themed.select-compact { min-height: 36px; }
 }
 html:not(.dark) .select-themed option,
 html:not(.dark) select.field option {
@@ -206,9 +216,42 @@ html.dark details > summary:focus-visible {
   flex-shrink: 0;
 }
 
-details > summary { list-style: none; cursor: pointer; min-height: 36px; }
+details > summary { list-style: none; cursor: pointer; min-height: 44px; }
 details > summary::-webkit-details-marker { display: none; }
 details[open] .chev { transform: rotate(180deg); }
+
+/* Horizontal scroll containers: soft mask edge cues only on sides with off-screen content (synced by syncScrollFade). */
+.h-scroll-fade[data-fade-l="1"][data-fade-r="1"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 22px, #000 calc(100% - 22px), transparent);
+}
+.h-scroll-fade[data-fade-l="1"]:not([data-fade-r="1"]) {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 22px, #000);
+  mask-image: linear-gradient(to right, transparent, #000 22px, #000);
+}
+.h-scroll-fade[data-fade-r="1"]:not([data-fade-l="1"]) {
+  -webkit-mask-image: linear-gradient(to right, #000, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to right, #000, #000 calc(100% - 22px), transparent);
+}
+
+/* Full-screen camera & photo viewer: prefer dynamic viewport height (dvh) so iOS Safari toolbar never clips controls. */
+.vh-full { height: 100vh; height: 100dvh; }
+.max-vh-94 { max-height: 94vh; max-height: 94dvh; }
+.max-vh-90 { max-height: 90vh; max-height: 90dvh; }
+
+/* Burst camera spirit-level crosshair overlay */
+#cameraLevelDot {
+  transition: transform 90ms linear, stroke 140ms ease-out;
+  will-change: transform;
+}
+#cameraLevelOverlay[data-level-state="flat"] .cam-level-target,
+#cameraLevelOverlay[data-level-state="flat"] #cameraLevelDot { color: #52C099; }
+#cameraLevelOverlay[data-level-state="side"] .cam-level-target,
+#cameraLevelOverlay[data-level-state="side"] #cameraLevelDot { color: #F5B952; }
+@media (orientation: landscape) and (max-height: 520px) {
+  #cameraModal .cam-bar-bottom { padding-top: 0.5rem; padding-bottom: 0.5rem; }
+  #cameraStrip { min-height: 64px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+}
 
 /* Photo viewer: a tap toggles 2x zoom; the scroller then pans the image */
 #photoImg.zoomed { max-width: none; max-height: none; width: 200%; cursor: zoom-out; }
@@ -216,7 +259,7 @@ details[open] .chev { transform: rotate(180deg); }
 /* Toast stack: below the top header / date bar; card-level swipe physics without blocking page scroll */
 #toastContainer { top: calc(env(safe-area-inset-top) + 4.25rem); }
 @media (max-width: 639px) {
-  body.has-modal #toastContainer {
+  body.has-modal:not(.has-camera-modal) #toastContainer {
     top: auto;
     bottom: calc(env(safe-area-inset-bottom) + 5rem);
   }
@@ -231,12 +274,12 @@ details[open] .chev { transform: rotate(180deg); }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto !important; }
-  *, *::before, *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-  }
   .animate-spin { animation: none !important; opacity: .75; }
+  .toast-item, #cameraLevelDot, #calBar, [id^="bar"] {
+    transition-property: opacity, background-color, color, border-color !important;
+    transition-duration: 120ms !important;
+  }
+  .btn:active, .icon-btn:active, #cameraShutterBtn:active { transform: none !important; }
 }
 
 /* Dark theme: small grey text drawn with the light theme's greys is lifted to a readable grey on the dark plates

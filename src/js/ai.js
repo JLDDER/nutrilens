@@ -1041,22 +1041,26 @@ function encodeDraftPhoto(file) {
     img.src = url;
   });
 }
-/** Captures the live video frame of #cameraModal directly into a draft master + thumbs without intermediate Blobs. */
+/** Captures the live video frame once onto a master canvas, then derives thumbs from that snapshot (avoids 3x live draws). */
 function encodeVideoFrameToDraft(video) {
   const vw = video?.videoWidth || 0, vh = video?.videoHeight || 0;
   if (!(vw > 0 && vh > 0)) return null;
+  const { labelMaxDim, labelJpegQuality } = CONFIG.image;
+  const { draftThumbDim, draftThumbQuality } = CONFIG.photos;
+  const scale = Math.min(1, labelMaxDim / Math.max(vw, vh));
+  const w = Math.max(1, Math.round(vw * scale)), h = Math.max(1, Math.round(vh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
   try {
-    const { labelMaxDim, labelJpegQuality } = CONFIG.image;
-    const { draftThumbDim, draftThumbQuality } = CONFIG.photos;
-    const master = encodeImage(video, labelMaxDim, labelJpegQuality);
-    const thumb = encodeImage(video, draftThumbDim, draftThumbQuality).data;
-    const tinyThumb = encodeImage(video, 96, 0.55).data;
-    return {
-      data: master.data, thumb, tinyThumb,
-      info: { w: master.w, h: master.h, origW: vw, origH: vh,
-        fileKB: Math.round(master.data.length * 0.75 / 1024), sentKB: Math.round(master.data.length * 0.75 / 1024) }
-    };
-  } catch { return null; }
+    canvas.getContext('2d').drawImage(video, 0, 0, w, h);
+    const data = canvas.toDataURL('image/jpeg', labelJpegQuality);
+    const thumb = encodeImage(canvas, draftThumbDim, draftThumbQuality).data;
+    const tinyThumb = encodeImage(canvas, 96, 0.55).data;
+    const kb = Math.round(data.length * 0.75 / 1024);
+    return { data, thumb, tinyThumb, info: { w, h, origW: vw, origH: vh, fileKB: kb, sentKB: kb } };
+  } catch { return null; } finally {
+    canvas.width = 0; canvas.height = 0;
+  }
 }
 /** Downscales a data URL to maxDim (used at submit for non-label 1280px draft photos -> 1024px). */
 function downscaleDataUrl(dataUrl, maxDim = CONFIG.image.maxDim, quality = CONFIG.image.jpegQuality) {

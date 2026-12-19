@@ -138,7 +138,7 @@ function openJobResult(id, el, { scroll = true } = {}) {
   setPortion(100);
   confirmTwice.reset();
   renderAnalysis();
-  if (scroll) $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' });
+  if (scroll) $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
 }
 
 /* 10.4 Analysis editor */
@@ -1319,7 +1319,7 @@ function syncUrlState() {
     else url.searchParams.delete('tab');
     const next = url.pathname + url.search + url.hash;
     const cur = (loc.pathname || '') + (loc.search || '') + (loc.hash || '');
-    if (next !== cur) hist.replaceState(null, '', next);
+    if (next !== cur) hist.replaceState(hist.state ?? null, '', next);
   } catch { /* sandboxed or restricted origin: ignore silently */ }
 }
 function restoreUrlState() {
@@ -1400,7 +1400,7 @@ const ACTIONS = {
   'open-suggest': () => openSuggest(),
   'shoot-meal': () => {                                    // the draft or empty plate in the day strip
     if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: !hasLocalDraftPhotos() });
-    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' }); $('[data-upload="0"]')?.click?.(); }
+    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' }); $('[data-upload="0"]')?.click?.(); }
   },
   'suggest-slot': el => toggleSuggestSlot(el.dataset.id),
   'suggest-place': el => toggleSuggestPlace(el.dataset.id),
@@ -1425,6 +1425,7 @@ const ACTIONS = {
   'capture-burst': () => burstCamera.open({ mode: 'auto' }),
   'capture-gallery': () => { pendingIngestMode = 'auto'; $('#galleryInput')?.click?.(); },
   'camera-shutter': () => burstCamera.shoot(),
+  'camera-level': () => burstCamera.toggleLevel(),
   'camera-done': () => burstCamera.finish(),
   'camera-system': () => {
     const mode = burstCamera.ingestMode || 'auto';
@@ -1444,7 +1445,7 @@ const ACTIONS = {
   'draft-assign': el => assignPoolPhoto(el.dataset.pid),
   'draft-quick': el => openQuickPhoto(el.dataset.pid),
   'draft-set-target': el => setActiveDraftGroup(el.dataset.gid),
-  'draft-new-group': () => addDraftGroup(),
+  'draft-new-group': () => addDraftGroup(nowTime(), { allowEmptyReuse: true }),
   'draft-next-course': () => openCaptureChoice({ mode: 'new-group' }),
   'draft-split-each': splitEachPoolToGroups,
   'draft-merge-up': el => mergeDraftGroupUp(el.dataset.gid),
@@ -1723,12 +1724,12 @@ function bindEvents() {
     else if (el.dataset.draftCustomShare) setDraftGroupCustomShare(el.dataset.draftCustomShare, el.value);
     else INPUT_HANDLERS[el.id]?.(el);
   });
-  // Tapping a number selects it, so typing replaces the value instead of appending to it (no need to clear first)
-  // (the tap itself places the caret after focus, so the first click after focusing selects again)
+  // Desktop convenience: select numeric value on focus so typing replaces it; skipped on touch phones so iOS doesn't flash the copy callout bar.
+  const isTouchOnly = () => typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
   let justFocused = null;
   document.addEventListener('focusin', e => {
     const el = e.target;
-    if (el.dataset?.numeric === undefined || typeof el.select !== 'function') return;
+    if (isTouchOnly() || el.dataset?.numeric === undefined || typeof el.select !== 'function') return;
     justFocused = el; el.select();
   });
   document.addEventListener('keydown', () => { justFocused = null; }, true);      // once typing starts, never re-select (it would swallow digits)
@@ -1761,7 +1762,7 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => {
     screenWakeLock.sync();
     if (document.hidden) {
-      cancelVoiceRecording();
+      cancelVoiceRecording({ keepTranscribing: true });
       if (modal.isOpen('cameraModal')) burstCamera.finish();
       else burstCamera.stop();
     } else { tabTitle.reset(); resumeInterruptedJobs(); }
@@ -1769,6 +1770,7 @@ function bindEvents() {
   ['#galleryInput', '#cameraInput'].forEach(sel => {
     $(sel)?.addEventListener?.('cancel', () => { pendingIngestMode = 'auto'; });
   });
+  window.addEventListener('popstate', () => { if (typeof overlayBack !== 'undefined') overlayBack.handlePopState(); });
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', () => {
     cancelVoiceRecording();

@@ -222,7 +222,7 @@ function logSuggestedOption(slot, optIdx, el = null) {
   confirmTwice.reset();
   renderAnalysis();
   toast(t('suggestLoaded', { name: opt.title }));
-  $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' });
+  $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
   return true;
 }
 

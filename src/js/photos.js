@@ -553,6 +553,12 @@ function renderPhotoViewer() {
   setPhotoZoom(false);
   $('#photoScroller').scrollTo(0, 0);
   $('#photoCounter').textContent = images.length > 1 ? t('photoCounter', { i: idx + 1, n: images.length, name: caption }) : '';
+  const hint = $('#photoZoomHint');
+  if (hint) {
+    const key = images.length > 1 ? 'photoZoomHint' : 'photoZoomHintOne';
+    if (hint.dataset) hint.dataset.i18n = key;
+    hint.textContent = t(key);
+  }
   $$('[data-action="photo-prev"], [data-action="photo-next"]').forEach(b => b.classList.toggle('hidden', images.length < 2));
   const strip = $('#photoFilmstrip');
   if (strip) {
@@ -585,6 +591,7 @@ function renderPhotoViewer() {
         }).join('');
       }
       $('[aria-current="true"]', strip)?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+      if (typeof bindScrollFade === 'function') bindScrollFade(strip);
     } else {
       if (strip.dataset) strip.dataset.mealId = '';
       strip.innerHTML = '';

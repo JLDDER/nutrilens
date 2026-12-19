@@ -5406,7 +5406,7 @@ describe('v16 QA Fixes — 13 findings regression tests', () => {
     assert.match(html, /id="favHalfToggle"[^>]*min-h-\[36px\]/);
     const chipHtml = fn('itemScaleChips')('analysis', 0);
     assert.match(chipHtml, /gap-1\.5/);
-    assert.match(chipHtml, /min-h-\[36px\]\s+min-w-\[36px\]/);
+    assert.match(chipHtml, /min-h-\[44px\]\s+sm:min-h-\[36px\]\s+min-w-\[44px\]\s+sm:min-w-\[36px\]/);
 
     // QA #9 & #10: validation singular 1 meal + th padding & applyI18n document.title + tabTitle.base sync
     const { app: a, doc, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'en' } });

@@ -65,11 +65,11 @@ const uploadSlotTemplate = (s, i) => `
              focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
   </div>`;
 /** Syncs the unified capture tray (v17) and optional scale-ref / legacy label rows. */
-function renderUploadSlots() {
+function renderUploadSlots(opts) {
   const hasLegacy = state.images.some(Boolean);
   const hasDraft = typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos();
   if (typeof renderCaptureTray === 'function' && !hasLegacy) {
-    renderCaptureTray();
+    renderCaptureTray(opts);
   } else {
     UPLOAD_SLOTS.forEach((s, i) => { if (!s.main) $(`[data-slot="${i}"]`)?.classList?.toggle('hidden', !hasLegacy); });
   }
@@ -82,7 +82,7 @@ function renderUploadSlots() {
 /** Slider + typed value + −/+ steppers (fine adjustment without dragging; also how phones enter negatives). */
 const stepButton = (s, dir) => `<button type="button" data-action="calc-step" data-key="${s.key}" data-dir="${dir}"
   data-i18n-step-dir="${dir > 0 ? 'inc' : 'dec'}" data-i18n-step-label="${s.label}"
-  class="w-10 h-10 rounded-lg border border-slate-200 dark:border-night-border
+  class="w-11 h-11 sm:w-10 sm:h-10 rounded-lg border border-slate-200 dark:border-night-border
          bg-white dark:bg-night-panel hover:bg-slate-100 dark:hover:bg-night-hover
          text-base font-bold leading-none focus-visible:outline-none focus-visible:ring-2
          focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
@@ -95,7 +95,7 @@ const calcSliderTemplate = s => `
         ${stepButton(s, -1)}
         <input type="text" inputmode="decimal" data-numeric ${s.min < 0 ? 'data-allow-negative' : ''}
           id="calc-num-${s.key}" data-calc="${s.key}" autocomplete="off"
-          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 min-h-[40px] sm:min-h-[36px] text-center mono font-bold"
+          class="w-[4.5rem] sm:w-16 field px-1.5 py-1 min-h-[44px] sm:min-h-[36px] text-center mono font-bold"
           aria-describedby="calc-range-hint-${s.key}" />
         ${stepButton(s, 1)}
         ${s.unit === 'unitYrs' ? '<span class="mono text-slate-500 w-8" data-i18n="unitYrs"></span>' : `<span class="mono text-slate-500 w-8">${s.unit}</span>`}
@@ -122,7 +122,7 @@ const activitySelectTemplate = () => `
   </div>`;
 
 const calcModeButton = m => `<button type="button" data-action="calc-mode" data-mode="${m.id}" aria-pressed="false"
-  class="px-4 py-1.5 min-h-[36px] rounded-full text-sm transition
+  class="px-4 py-1.5 min-h-[44px] sm:min-h-[36px] rounded-full text-sm transition-colors
          focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
          dark:focus-visible:ring-emerald-400" data-i18n="${m.label}"></button>`;
 
@@ -253,7 +253,7 @@ const draftPlateTemplate = d => {
   return `
   <button type="button" data-action="shoot-meal"
     aria-label="${esc(`${t('plateDraftTitle')} ${sub}`)}"
-    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start rounded-xl
+    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-end rounded-xl
            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
     <span class="relative w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600 dark:border-emerald-400
                  bg-emerald-50/50 dark:bg-emerald-950/30 p-0.5 flex items-center justify-center">
@@ -269,23 +269,42 @@ const draftPlateTemplate = d => {
 };
 const nextPlateTemplate = () => `
   <button type="button" data-action="shoot-meal"
-    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start rounded-xl
+    class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-end rounded-xl
            focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
     <span class="w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600/80 dark:border-emerald-400/80
                  bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300
                  flex flex-col items-center justify-center gap-0.5">${icon('camera')}
       <span class="text-sm font-bold">${t('plateNext')}</span></span>
   </button>`;
-/** The day strip above the totals: meals in time order, plus a Draft Plate (if local draft exists) or empty Next Plate. */
+const plateStripTrack = { date: null, count: -1, draftKey: null };
+/** The day strip above the totals: meals in time order, plus a Draft Plate (if local draft exists) or empty Next Plate.
+ *  Auto-scrolls to the right end on first load, date switch, new meal, or draft change; preserves manual scroll otherwise. */
 function renderPlates(dayMeals, date) {
   const el = $('#plateStrip');
+  const prevScroll = el.scrollLeft || 0;
   const plates = [...dayMeals].sort((a, b) => String(a.time).localeCompare(String(b.time))).map(plateTemplate).join('');
   const draft = typeof draftSummary === 'function' ? draftSummary() : null;
   const tail = draft && (date === todayStr() || date === draft.date)
     ? draftPlateTemplate(draft)
     : (date === todayStr() ? nextPlateTemplate() : '');
+  const draftKey = draft ? `${draft.date}:${draft.total}` : '';
+  const shouldScrollEnd = Boolean(tail) && (
+    plateStripTrack.date !== date
+    || dayMeals.length > plateStripTrack.count
+    || draftKey !== plateStripTrack.draftKey
+  );
+  plateStripTrack.date = date;
+  plateStripTrack.count = dayMeals.length;
+  plateStripTrack.draftKey = draftKey;
   el.innerHTML = plates + tail;
   el.classList.toggle('hidden', !el.innerHTML.trim());
+  const applyScroll = () => {
+    if (shouldScrollEnd) el.scrollLeft = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
+    else el.scrollLeft = prevScroll;
+    if (typeof bindScrollFade === 'function') bindScrollFade(el);
+  };
+  applyScroll();
+  if (shouldScrollEnd && typeof requestAnimationFrame === 'function') requestAnimationFrame(applyScroll);
   // A plate whose photo is gone (expired, or not in the backup) looks and acts like a plate without one.
   photoHooks.decorate(el).then(() => $$('[data-plate-photo]', el).forEach(b => {
     if (!$('[data-photo-thumb]', b).classList.contains('hidden')) return;
@@ -306,9 +325,9 @@ const mealItemTemplate = it => `
       <span class="min-w-0 [overflow-wrap:anywhere]">${esc(it.name)} <span class="text-slate-500 dark:text-night-muted mono whitespace-nowrap">(${fmtNum(Math.round(it.weight))} g)</span></span>
       <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>
     </div>
-    <div class="mono text-xs mt-0.5 flex gap-2.5">
-      <span class="text-rose-600 dark:text-rose-300">P ${fmtMacro(it.p)} g</span><span
-        class="text-amber-700 dark:text-amber-400">C ${fmtMacro(it.c)} g</span><span class="text-sky-600 dark:text-sky-400">F ${fmtMacro(it.f)} g</span>
+    <div class="mono text-xs mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
+      <span class="text-rose-600 dark:text-rose-300 whitespace-nowrap">P ${fmtMacro(it.p)} g</span><span
+        class="text-amber-700 dark:text-amber-400 whitespace-nowrap">C ${fmtMacro(it.c)} g</span><span class="text-sky-600 dark:text-sky-400 whitespace-nowrap">F ${fmtMacro(it.f)} g</span>
     </div>
   </div>`;
 
@@ -391,9 +410,9 @@ function mealCardTemplate(m, isFavorite) {
       </div>
       <div class="flex items-center justify-between sm:justify-end gap-1 shrink-0 pt-0.5 sm:pt-0">
         <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base sm:mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
-        <div class="flex items-center gap-0.5 -mr-1.5 sm:mr-0">
+        <div class="flex items-center gap-1 -mr-1 sm:mr-0">
           <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
-            class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+            class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
                    hover:bg-slate-100 dark:hover:bg-night-hover
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
                    ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
@@ -401,13 +420,13 @@ function mealCardTemplate(m, isFavorite) {
             <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
           </button>
           <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
-            class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+            class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
                    hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
                    hover:text-emerald-600 dark:hover:text-emerald-400
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
             title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
           <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
-            class="w-10 h-10 inline-flex items-center justify-center rounded-lg
+            class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
                    hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
                    hover:text-emerald-600 dark:hover:text-emerald-400
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
@@ -418,14 +437,14 @@ function mealCardTemplate(m, isFavorite) {
     ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty [overflow-wrap:anywhere]">${esc(m.reasoning)}</p>` : ''}
     <details class="pt-1">
       <summary class="flex flex-wrap items-center justify-between gap-2">
-        <span class="flex flex-wrap gap-2 text-xs mono">
-          <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold">P ${m.p} g</span>
-          <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-bold">C ${m.c} g</span>
-          <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-bold">F ${m.f} g</span>
+        <span class="flex flex-wrap gap-1.5 text-xs mono">
+          <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">P ${m.p} g</span>
+          <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">C ${m.c} g</span>
+          <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">F ${m.f} g</span>
         </span>
-        ${m.items.length ? `<span class="text-xs text-slate-500 flex items-center gap-1">
+        ${m.items.length ? `<span class="text-xs text-slate-500 flex items-center gap-1 whitespace-nowrap">
           ${t('ingredients', { n: m.items.length })}
-          ${icon('chevron-down', 'text-xs chev transition')}
+          ${icon('chevron-down', 'text-xs chev transition-transform')}
         </span>` : ''}
       </summary>
       ${m.items.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
@@ -433,7 +452,7 @@ function mealCardTemplate(m, isFavorite) {
       </div>` : ''}
       <div class="flex justify-end gap-2 mt-2">
         <button type="button" data-action="log-again" data-id="${esc(m.id)}"
-          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
+          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[44px] sm:min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
       </div>
     </details>
   </article>`;
@@ -598,10 +617,10 @@ function renderHistory(meals) {
 }
 
 const FAV_HALF_CLS = {
-  on: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] rounded-full border text-xs font-bold mono shrink-0 '
+  on: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] sm:min-h-[36px] rounded-full border text-xs font-bold mono shrink-0 '
     + 'bg-emerald-600 border-emerald-600 text-white transition-colors focus-visible:outline-none focus-visible:ring-2 '
     + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
-  off: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[36px] rounded-full border text-xs mono shrink-0 '
+  off: 'inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] sm:min-h-[36px] rounded-full border text-xs mono shrink-0 '
     + 'border-slate-200 dark:border-night-border bg-white dark:bg-night-panel text-slate-600 dark:text-slate-300 '
     + 'hover:border-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2 '
     + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
@@ -641,6 +660,7 @@ function renderRecentMeals(meals = db.meals()) {
       <span class="truncate min-w-0">${esc(m.name)}</span>
       <span class="mono text-emerald-700 dark:text-emerald-400 font-bold shrink-0 whitespace-nowrap">${fmtNum(Math.round(m.cal))} kcal</span>
     </button>`).join('');
+  if (recent.length && typeof bindScrollFade === 'function') bindScrollFade(list);
 }
 
 function renderFavManage() {
@@ -655,11 +675,11 @@ function renderFavManage() {
       </div>
       <span class="flex shrink-0">
         <button type="button" data-action="edit-fav" data-idx="${i}"
-          class="w-10 h-10 inline-flex items-center justify-center text-slate-400
+          class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center text-slate-400
                  hover:text-emerald-600 dark:hover:text-emerald-400 rounded-lg"
           aria-label="${t('mealEdit')}">${icon('pencil')}</button>
         <button type="button" data-action="remove-fav" data-idx="${i}"
-          class="w-10 h-10 inline-flex items-center justify-center text-slate-400
+          class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center text-slate-400
                  hover:text-rose-600 dark:hover:text-rose-400 rounded-lg"
           aria-label="${t('delete')}">${icon('trash')}</button>
       </span>
@@ -794,14 +814,14 @@ const itemScaleChips = (scope, i) => `
   <div class="flex items-center gap-1.5 shrink-0">
     <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="0.5"
       aria-label="${esc(t('scaleItemHalf'))}"
-      class="px-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md border
+      class="px-2 min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] inline-flex items-center justify-center rounded-md border
              border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
              hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
              transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
              dark:focus-visible:ring-emerald-400">½</button>
     <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="1.5"
       aria-label="${esc(t('scaleItemMore'))}"
-      class="px-2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md border
+      class="px-2 min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] inline-flex items-center justify-center rounded-md border
              border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
              hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
              transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
@@ -817,7 +837,7 @@ function analysisItemBodyHtml(it, i, n) {
       <input type="text" data-item="name" maxlength="80" aria-label="${esc(t('foodNameLabel'))}" value="${esc(it.name)}"
         class="field flex-1 min-w-0 py-1.5 font-normal text-base sm:text-sm scroll-mb-44 sm:scroll-mb-28" />
       <button type="button" data-action="remove-item" data-idx="${i}"
-        class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
+        class="w-11 h-11 sm:w-10 sm:h-10 shrink-0 inline-flex items-center justify-center rounded-lg
                text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100
                dark:hover:bg-night-hover" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>
@@ -1423,12 +1443,15 @@ const appMenu = {
     const menu = $('#appMenu');
     return menu ? $$('[role="menuitem"]', menu).filter(el => !el.disabled && !el.classList?.contains('hidden')) : [];
   },
-  set(open, { focus = null, restoreFocus = false } = {}) {
+  set(open, { focus = null, restoreFocus = false, fromBack = false } = {}) {
     const menu = $('#appMenu'), btn = $('#menuBtn');
     if (!menu) return;
+    const wasOpen = appMenu.isOpen();
     if (open && typeof closeOpenFoodSearch === 'function') closeOpenFoodSearch();
     menu.classList.toggle('hidden', !open);
     btn?.setAttribute('aria-expanded', String(open));
+    if (!wasOpen && open && typeof overlayBack !== 'undefined') overlayBack.push('menu');
+    else if (wasOpen && !open && !fromBack && typeof overlayBack !== 'undefined') overlayBack.popOne();
     if (open && focus) {
       const list = appMenu.items();
       (focus === 'last' ? list.at(-1) : list[0])?.focus?.();
@@ -1482,10 +1505,10 @@ const REF_CHIP_CLASS = {
   on: 'bg-emerald-600 border-emerald-600 text-white',
   off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
 };
-const REF_LINK_CLASS = 'text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[36px]';
+const REF_LINK_CLASS = 'text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[44px] sm:min-h-[36px]';
 const refChipTemplate = (r, on) => `
   <button type="button" data-action="toggle-ref" data-id="${esc(r.id)}" aria-pressed="${on}"
-    class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 min-h-[36px] rounded-full border
+    class="inline-flex items-center gap-1 max-w-full text-left px-3 py-2 min-h-[44px] sm:min-h-[36px] rounded-full border
            text-xs font-normal [overflow-wrap:anywhere] ${REF_CHIP_CLASS[on ? 'on' : 'off']}">
     ${on ? icon('check') : ''}${esc(r.name)}
     <span class="${on ? 'text-emerald-100' : 'text-slate-500 dark:text-slate-400'}">${esc(r.size)}</span>
@@ -1496,7 +1519,7 @@ const refManageRowTemplate = r => `
       <span class="font-bold">${esc(r.name)}</span> <span class="text-slate-500 dark:text-slate-400">${esc(r.size)}</span>
     </span>
     <button type="button" data-action="remove-ref" data-id="${esc(r.id)}" aria-label="${t('delete')}"
-      class="w-10 h-10 shrink-0 inline-flex items-center justify-center text-slate-400
+      class="w-11 h-11 sm:w-10 sm:h-10 shrink-0 inline-flex items-center justify-center text-slate-400
              hover:text-rose-600 dark:hover:text-rose-400 rounded-lg">${icon('trash')}</button>
   </div>`;
 

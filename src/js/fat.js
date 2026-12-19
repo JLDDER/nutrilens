@@ -177,13 +177,13 @@ const CUT_RULES = [
 ];
 /** Words that already name the cut (then the model's composition stands). */
 const CUT_NAMED = /五花|三層|梅花|里肌|後腿|前腿|腱|腩|瘦|肥|去皮|帶皮|胸|小排|肋/;
-/** Default cut rule; skips skin-on poultry/fish cuts when the item or note specifies 去皮. Pure. */
+/** Default cut rule; skips skin-on cuts when 去皮 and respects explicit cut words in item name or matched note segment. Pure. */
 function cutRuleFor(name, foodType = 'meat', opts = null) {
   const ft = typeof foodType === 'string' ? foodType : 'meat';
   const extra = typeof foodType === 'object' && foodType !== null ? foodType : opts;
   const skinless = /去皮/.test(name) || !!extra?.skinless || !!extra?.skinlessAll;
   if (skinless && /雞腿|雞翅|雞胸|鴨|鵝|魚/.test(name)) return null;
-  if ((ft !== 'meat' && ft !== 'mixed') || CUT_NAMED.test(name)) return null;
+  if ((ft !== 'meat' && ft !== 'mixed') || CUT_NAMED.test(name) || (extra?.noteText && CUT_NAMED.test(extra.noteText))) return null;
   return CUT_RULES.find(r => r.re.test(name) && !(r.not && r.not.test(name))) || null;
 }
 
@@ -463,7 +463,7 @@ const SOUP_ORDER = ['none', 'film', 'layer', 'thick'];
 
 /* ── F6. Soup ─────────────────────────────────────────────────────────── */
 /** Floating-oil thickness per level in mm [lo, mid, hi] (#9) and the share of the bowl's mouth the soup surface covers (#26b). */
-const SOUP_OIL_MM = { none: [0, 0, 0], film: [0, 0.025, 0.05], layer: [0.1, 0.3, 0.5], thick: [0.5, 1.0, 2.0] };
+const SOUP_OIL_MM = { none: [0, 0, 0], film: [0, 0.05, 0.1], layer: [0.1, 0.3, 0.5], thick: [0.5, 1.0, 2.0] };
 const SOUP_SURFACE = [0.6, 0.8, 1.0];
 const SOUP_DRINK = [0.5, 0.75, 1.0];            // #10, #11: same share as the broth
 const SOUP_BOWL_DEFAULT_CM = [14, 16, 18];      // #45: when the model gives no diameter

@@ -4,7 +4,7 @@
  * ===================================================================== */
 
 /* 10.3b Voice-to-Log (Gemini native audio on standard build, SpeechRecognition fallback) */
-const VOICE_MIME_CANDIDATES = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
+const VOICE_MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 function speechRecognitionCtor() {
   return globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition
     || globalThis.window?.SpeechRecognition || globalThis.window?.webkitSpeechRecognition || null;
@@ -48,7 +48,9 @@ function appendMealNote(text) {
   const prev = String(inp.value || '').trim();
   const sep = lang === 'zh' ? '；' : '; ';
   inp.value = prev ? `${prev}${sep}${clean}` : clean;
-  inp.focus?.();
+  // Avoid popping up the mobile virtual keyboard over the Analyze button after voice completes.
+  const isTouchOnly = typeof matchMedia === 'function' && matchMedia('(hover: none) and (pointer: coarse)').matches;
+  if (!isTouchOnly) inp.focus?.();
   return true;
 }
 function stopVoiceStream(stream) {
@@ -72,7 +74,8 @@ function setVoiceStatus(status, startedAt = 0) {
   state.voice = { status, startedAt };
   renderVoiceButton();
 }
-function cancelVoiceRecording() {
+function cancelVoiceRecording({ keepTranscribing = false } = {}) {
+  if (keepTranscribing && state.voice.status === 'transcribing') return;
   voiceCtrl.gen++;
   voiceCtrl.starting = false;
   voiceCtrl.aborted = true;
@@ -178,7 +181,12 @@ async function startGeminiVoice() {
   renderVoiceButton();
   let stream = null;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    } catch (cErr) {
+      if (cErr?.name === 'NotAllowedError' || cErr?.name === 'PermissionDeniedError' || cErr?.name === 'SecurityError') throw cErr;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
     if (gen !== voiceCtrl.gen) { stopVoiceStream(stream); return; }
     voiceCtrl.stream = stream;
     const mimeType = pickAudioMimeType();
@@ -188,7 +196,9 @@ async function startGeminiVoice() {
     bindGeminiRecorderEvents(rec, gen);
     setVoiceStatus('recording', Date.now());
     armVoiceTimers();
-    rec.start(1000);
+    // Safari MP4 MediaRecorder clips can corrupt under 1s timeslices; record continuously for MP4.
+    if (/^audio\/mp4\b/i.test(voiceCtrl.mimeType)) rec.start();
+    else rec.start(1000);
   } catch (err) {
     stopVoiceStream(stream);
     if (gen !== voiceCtrl.gen) return;

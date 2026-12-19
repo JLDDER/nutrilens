@@ -215,7 +215,13 @@ const PRECISE_ITEM_FIELDS = ['name', 'fromLabel', 'inPackage', 'published', 'foo
 const OIL_CUE_PROPS = {
   oilSheen: { type: 'STRING', enum: ['none', 'light', 'heavy', 'unclear'], description: 'Oily sheen on the surface; unclear when sauce, gravy, broth or steam hides it' },
   separatedOil: { type: 'BOOLEAN', description: 'Clear or red oil pooled at the bottom of the container or on a sauce, separate from it' },
-  soupOil: { type: 'STRING', enum: ['none', 'film', 'layer', 'thick'], description: 'Soups only (else none): none; film = scattered droplets; layer = droplets joined, the whole surface shines but no thickness is visible; thick = an oil layer visibly separate from the broth at the rim or spoon (紅油, 麻辣)' }
+  soupOil: {
+    type: 'STRING',
+    enum: ['none', 'film', 'layer', 'thick'],
+    description: 'Soups only (else none): none; film = sparse scattered droplets covering a small portion of the surface; '
+      + 'layer = dense oil beads covering roughly half or more of the surface, or droplets joined into a continuous sheen '
+      + 'with no visible depth; thick = an oil layer visibly separate from the broth at the rim or spoon (紅油, 麻辣)'
+  }
 };
 const PRECISE_SCHEMA = {
   type: 'OBJECT',
@@ -250,7 +256,7 @@ const PRECISE_SCHEMA = {
           fatPer100g: { type: 'NUMBER', description: 'Fat g per 100 g as served EXCLUDING added cooking/frying oil and EXCLUDING oil floating on soup (the app adds both); include fat in meat and fat emulsified in broth (豚骨, 白湯)' },
           labelKcal: { type: 'NUMBER', description: 'Total kcal printed on the nutrition label for the amount eaten of this item (0 if not from a label)' },
           ...OIL_CUE_PROPS,
-          bowlDiameterCm: { type: 'NUMBER', description: 'Soups only: inner diameter of the bowl at the soup surface in cm, else 0' },
+          bowlDiameterCm: { type: 'NUMBER', description: 'Soups only: inner rim diameter of the bowl in cm (the app adjusts for soup surface area), else 0' },
           storePackaging: { type: 'BOOLEAN', description: 'True only if this cooked food is in a shop container (bento box, paper box, takeaway box or bag, paper bag); labelled pre-packed products (yogurt cup, soy-milk bottle, drinks) are false' },
           diningSetting: { type: 'STRING', enum: ['store', 'home', 'unclear'], description: 'Where this food is: store = shop tableware (divided steel tray, melamine bowl), shop table or receipt; home = home dishes or table' }
         }
@@ -282,7 +288,7 @@ const PRECISE_SCHEMA = {
 function buildPrecisePrompt({ lang: replyLang, imageCount, note, refs = [], hasNutritionLabel = false, slots = null }) {
   const system = `You estimate nutrition from meal photos, usually Taiwanese food (便當/自助餐, 夜市, 手搖飲, 早餐店, 超商, 火鍋, 麵食).
 Apply these rules the same way every time:
-1. Items: list each distinct food and drink, named the way a Taiwanese menu would (香煎雞腿排, 清炒高麗菜, 清蒸魚片). Split mixed dishes into their main components as separate items (滷肉飯 → 白飯 + 滷肉燥; 牛肉麵 → 麵 + 牛肉 + 湯), except when the whole dish is a FOOD TABLE row (炒飯, 肉粽, 擔仔麵, 蚵仔煎, 水餃…): then keep it as one item with that key. Never write "A/B". Countable foods: add the count. List sauces, drizzled oils and spreads as separate items (fatSource = topping) whenever they are visible or <user_note> names them (e.g. 美乃滋, 照燒醬, 起司片, 燙青菜上的肉燥或油蔥酥, 麻醬, 辣油, 蔥油, 沙茶醬, dark 滷汁 poured on rice); the vegetable, noodle or meat under them stays plain. Do not add spreads you cannot see: the app adds the usual hidden ones itself. Skip garnishes under 5 g.
+1. Items: list each distinct food and drink, named the way a Taiwanese menu would (香煎雞腿排, 清炒高麗菜, 清蒸魚片). Split mixed dishes into their main components as separate items (滷肉飯 → 白飯 + 滷肉燥; 牛肉麵 → 麵 + 牛肉 + 湯), except when the whole dish is a FOOD TABLE row (炒飯, 肉粽, 擔仔麵, 蚵仔煎, 水餃…): then keep it as one item with that key. Never write "A/B". Countable foods: add the count. List sauces, drizzled oils and spreads as separate items (fatSource = topping) whenever they are visible or <user_note> names them (e.g. 美乃滋, 照燒醬, 起司片, 燙青菜上的肉燥或油蔥酥, 麻醬, 辣油, 蔥油, 沙茶醬, dark 滷汁 poured on rice); the vegetable, noodle or meat under poured/tossed dressings (淋醬/拌醬) stays plain. For oil-based stir-fry sauces listed separately (干貝醬炒, 沙茶炒, XO醬炒), estimate only the sauce actually clinging to this serving (e.g. 5–8 g for one small home bowl, not a full restaurant scoop). Do not add spreads you cannot see: the app adds the usual hidden ones itself. Skip garnishes under 5 g.
 2. Portion — judge what is actually in THIS photo; never assume a standard serving. Work from geometry:
 ${PORTION_GUIDE}
  portionText records this, e.g. "鋪滿便當盒約一半，約 2 cm 厚", "盤子一角薄薄一層約 1 cm", "尖尖一碗". Give weightLow / weight / weightHigh as a realistic range.
@@ -845,7 +851,7 @@ function resolveFoodAndMethod(raw, { index = 0, name = String(raw.name || '').sl
   const clampedModel = clampMacrosPer100({ p: raw.proteinPer100g, c: raw.carbsPer100g, f: raw.fatPer100g });
   let per100 = food ? { p: food.p, c: food.c, f: food.f } : { p: clampedModel.p, c: clampedModel.c, f: clampedModel.f };
   let fatPer100Range = [per100.f, per100.f], cut = '', uncertain = !food && clampedModel.clamped;
-  const cutRule = !food && !label ? cutRuleFor(name, raw.foodType, { skinless }) : null;
+  const cutRule = !food && !label ? cutRuleFor(name, raw.foodType, { skinless, noteText: seg?.text || '' }) : null;
   if (cutRule) {
     cut = cutRule.cut;
     const cutClamped = clampMacrosPer100({ ...per100, f: cutRule.fat[1] });

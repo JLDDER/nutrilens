@@ -27,12 +27,13 @@ const KEY_GUIDE_STEPS = [
   { title: 'guideS3', desc: 'guideS3d', images: [['copied', 'guideImgCopied']] }
 ];
 const AI_STUDIO_KEY_URL = 'https://aistudio.google.com/apikey';
-const PHOTO_TIPS = [
-  { icon: 'focus', tone: 'emerald', title: 'obTip1', desc: 'obTip1d' },
-  { icon: 'box', tone: 'sky', title: 'obTip2', desc: 'obTip2d' },
-  { icon: 'ruler', tone: 'amber', title: 'obTip3', desc: 'obTip3d' }
+const OB_GUIDE_ITEMS = [
+  { icon: 'camera', tone: 'emerald', title: 'obTip1', desc: 'obTip1d' },
+  { icon: 'ruler', tone: 'amber', title: 'obTip2', desc: 'obTip2d' },
+  { icon: 'focus', tone: 'sky', title: 'obTip3', desc: 'obTip3d' },
+  { icon: 'mic', tone: 'emerald', title: 'obTip4', desc: 'obTip4d' }
 ];
-const OB_STEPS = 3;
+const OB_STEPS = 4;
 
 const onboarding = {
   load: () => ({ status: 'done', step: 0, ...store.get(STORAGE_KEYS.onboarding, {}) }),
@@ -116,6 +117,7 @@ function openOnboarding(step = 'welcome', { replay = false } = {}) {
       prefillOnboardingForm();
     }
     scrollLock.lock();
+    if (typeof overlayBack !== 'undefined') overlayBack.push('onboarding');
   } else if (replay) {
     onboarding.replay = true;
     prefillOnboardingForm();
@@ -124,32 +126,36 @@ function openOnboarding(step = 'welcome', { replay = false } = {}) {
   showOnboardingStep(step);
   dialogA11y.activate(el, { initialFocus: $('#obBody [data-ob-focus]'), trigger });
 }
-function closeOnboarding() {
+function closeOnboarding({ fromBack = false } = {}) {
   const el = $('#onboarding');
+  const wasOpen = !el.classList.contains('hidden');
   onboarding.replay = false;
-  if (!el.classList.contains('hidden')) scrollLock.unlock();
+  if (wasOpen) scrollLock.unlock();
   el.classList.add('hidden');
   dialogA11y.deactivate(el);
+  if (wasOpen && !fromBack && typeof overlayBack !== 'undefined') overlayBack.popOne();
   renderAll();
 }
 function showOnboardingStep(step) {
-  if (step !== 'welcome') onboarding.save({ status: onboarding.status() === 'done' ? 'done' : 'setup', step });
-  $('#obBack').classList.toggle('invisible', step === 'welcome');
-  $('#obBack').dataset.step = step;
+  const safeStep = step === 'welcome' ? 'welcome' : clamp(Number(step) || 1, 1, OB_STEPS);
+  if (safeStep !== 'welcome') onboarding.save({ status: onboarding.status() === 'done' ? 'done' : 'setup', step: safeStep });
+  $('#obBack').classList.toggle('invisible', safeStep === 'welcome');
+  $('#obBack').dataset.step = safeStep;
   const laterBtn = $('[data-action="ob-later"]');
   if (laterBtn) {
     const key = onboarding.replay || onboarding.status() === 'done' ? 'btnClose' : 'obLater';
     laterBtn.dataset.i18n = key;
     laterBtn.textContent = t(key);
   }
-  $('#obDots').innerHTML = step === 'welcome' ? '' : Array.from({ length: OB_STEPS }, (_, i) => {
-    const done = i + 1 <= step, tone = i + 1 === step ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-emerald-400 dark:bg-emerald-500';
-    return `<span class="w-7 h-1.5 rounded-full bg-slate-200 dark:bg-night-track overflow-hidden"><span
+  $('#obDots').innerHTML = safeStep === 'welcome' ? '' : Array.from({ length: OB_STEPS }, (_, i) => {
+    const done = i + 1 <= safeStep;
+    const tone = i + 1 === safeStep ? 'bg-emerald-600 dark:bg-emerald-400' : 'bg-emerald-400 dark:bg-emerald-500';
+    return `<span class="w-6 h-1.5 rounded-full bg-slate-200 dark:bg-night-track overflow-hidden"><span
       class="block w-full h-full rounded-full origin-left transition-[transform,background-color] duration-300 ${done ? tone : 'bg-transparent'}"
       style="transform:scaleX(${done ? 1 : 0})"></span></span>`;
-  }).join('') + `<span class="sr-only">${t('obStepOf', { n: step })}</span>`;
-  $('#obBody').innerHTML = OB_STEP_VIEWS[step]();
-  OB_STEP_AFTER[step]?.();
+  }).join('') + `<span class="sr-only">${t('obStepOf', { n: safeStep })}</span>`;
+  $('#obBody').innerHTML = OB_STEP_VIEWS[safeStep]();
+  OB_STEP_AFTER[safeStep]?.();
   $('#obBody [data-ob-focus]')?.focus();
 }
 
@@ -158,7 +164,7 @@ const obHeading = (title, sub) => `<div><h2 id="obTitle" tabindex="-1" data-ob-f
   ${sub ? `<p class="text-sm text-slate-500 dark:text-slate-400 mt-1 text-pretty">${t(sub)}</p>` : ''}</div>`;
 const choiceCard = (name, value, checked, title, desc, iconHtml = '') => `
   <label
-    class="panel flex items-start gap-3 p-3 cursor-pointer
+    class="panel flex items-start gap-3 p-3 min-h-[44px] cursor-pointer
            focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50
            has-[:checked]:border-emerald-500 has-[:checked]:bg-emerald-50
            dark:has-[:checked]:bg-emerald-950/40">
@@ -186,17 +192,17 @@ const OB_STEP_VIEWS = {
         class="text-2xl font-bold text-balance focus:outline-none">${t('obWelcomeTitle')}</h2>
       <p class="text-sm text-slate-600 dark:text-slate-300 text-pretty">${t('obWelcomeSub')}</p>
     </div>
-    <ol class="space-y-2">${[['camera', 'obFeat1'], ['sliders', 'obFeat2'], ['chart-line', 'obFeat3']].map(([ic, key]) =>
+    <ol class="space-y-2">${[['camera', 'obFeat1'], ['focus', 'obFeat2'], ['chart-line', 'obFeat3']].map(([ic, key]) =>
       `<li class="panel flex items-center gap-3 p-3 text-sm"><span
         class="w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400
-               flex items-center justify-center shrink-0">${icon(ic)}</span>${t(key)}</li>`).join('')}</ol>
+               flex items-center justify-center shrink-0">${icon(ic)}</span><span class="text-pretty">${t(key)}</span></li>`).join('')}</ol>
     <p class="text-xs text-slate-500 dark:text-slate-400 flex gap-1.5 text-pretty">${icon('key', 'mt-0.5 text-slate-500 dark:text-night-muted')}<span>${t('obPrivacy')}</span></p>
     <div class="space-y-2">
       <button type="button" data-action="ob-start" class="btn btn-primary w-full py-3 text-base">${t('obStart')}</button>
       <button type="button" data-action="ob-explore" class="btn btn-outline w-full py-3">${t('obExplore')}</button>
       <label
-        class="relative block text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline
-               cursor-pointer py-2 min-h-[36px] rounded-lg focus-within:ring-2 focus-within:ring-emerald-600/40
+        class="relative flex items-center justify-center text-center text-xs text-emerald-700 dark:text-emerald-400 hover:underline
+               cursor-pointer py-2 min-h-[44px] sm:min-h-[36px] rounded-lg focus-within:ring-2 focus-within:ring-emerald-600/40
                dark:focus-within:ring-emerald-400/50">${t('obImport')}
         <input type="file" id="obImportFile" accept=".json,application/json" class="sr-only" /></label>
     </div>`,
@@ -214,11 +220,11 @@ const OB_STEP_VIEWS = {
       <label for="obKey" class="text-xs font-bold"><span translate="no">Gemini</span> ${t('apiKeyLabel')}</label>
       <div class="flex gap-2">
         <div class="relative flex-1 flex items-center">
-          <input type="password" id="obKey" autocomplete="off" spellcheck="false" placeholder="AIzaSy…"
-            value="${esc(saved)}" class="field w-full rounded-xl mono pr-10" />
+          <input type="password" id="obKey" autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="AIzaSy…"
+            value="${esc(saved)}" class="field w-full rounded-xl mono pr-12" />
           <button type="button" data-action="toggle-password" data-target="obKey" aria-pressed="false"
             aria-label="${esc(t('showKey'))}" title="${esc(t('showKey'))}"
-            class="absolute right-1 w-9 h-9 inline-flex items-center justify-center rounded-lg text-slate-500
+            class="absolute right-0.5 w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-slate-500
                    hover:text-slate-700 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2
                    focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">${icon('eye')}</button>
         </div>
@@ -233,7 +239,8 @@ const OB_STEP_VIEWS = {
           </span>` : ''}
       </div>
     </div>
-    <button type="button" data-action="open-guide" class="panel w-full flex items-center justify-between p-3 text-sm hover:border-emerald-400">
+    <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty">${t('obKeyAutoNote')}</p>
+    <button type="button" data-action="open-guide" class="panel w-full min-h-[44px] flex items-center justify-between p-3 text-sm hover:border-emerald-400">
       <span class="flex items-center gap-2">${icon('circle-alert', 'text-slate-500 dark:text-night-muted')}${t('obNoKey')}</span>${icon('chevron-right')}</button>
     <div class="space-y-2 pt-1">
       <button type="button" data-action="ob-next" data-next="2" id="obKeyNext"
@@ -290,18 +297,37 @@ const OB_STEP_VIEWS = {
   },
 
   3: () => `${obHeading('obMealTitle', 'obMealSub')}
-    <div class="grid grid-cols-3 gap-2">${PHOTO_TIPS.map(p => `
-      <div class="panel p-3 text-center space-y-1.5">
-        <div class="w-9 h-9 mx-auto rounded-full ${TONE_CLASSES[p.tone]} flex items-center justify-center">${icon(p.icon)}</div>
-        <div class="text-xs font-bold">${t(p.title)}</div><div class="text-xs text-slate-500 dark:text-slate-400">${t(p.desc)}</div>
-      </div>`).join('')}</div>
-    <p class="panel p-3 text-xs text-slate-600 dark:text-slate-300 text-pretty">${t('obNoteTip')}</p>
+    <ol class="space-y-2">${OB_GUIDE_ITEMS.map(p => `
+      <li class="panel p-3 flex items-start gap-3">
+        <span class="w-9 h-9 rounded-full ${TONE_CLASSES[p.tone]} flex items-center justify-center shrink-0 mt-0.5">${icon(p.icon)}</span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-sm font-bold">${t(p.title)}</span>
+          <span class="block text-xs text-slate-500 dark:text-slate-400 mt-0.5 text-pretty">${t(p.desc)}</span>
+        </span>
+      </li>`).join('')}</ol>
+    <button type="button" data-action="ob-next" data-next="4" class="btn btn-primary w-full py-3">${t('obNext')}</button>`,
+
+  4: () => `${obHeading('obReadyTitle', 'obReadySub')}
+    ${IS_CLAUDE
+      ? `<p class="panel p-3.5 text-xs text-slate-600 dark:text-slate-300 text-pretty">${t('obReadyClaudeNote')}</p>`
+      : `<div class="panel p-3.5 space-y-2.5 bg-emerald-50/50 dark:bg-emerald-950/25 border-emerald-200/80 dark:border-emerald-800/60">
+          <div class="flex items-center gap-2 text-sm font-bold text-emerald-800 dark:text-emerald-300">
+            ${icon('share')}<span>${t('obPwaTitle')}</span>
+          </div>
+          <ul class="space-y-2 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+            <li class="text-pretty">${t('obPwaIos')}</li>
+            <li class="text-pretty">${t('obPwaAndroid')}</li>
+          </ul>
+          <p class="text-xs text-slate-500 dark:text-slate-400 pt-1 border-t border-emerald-200/60 dark:border-emerald-800/40 text-pretty">
+            ${t('obPwaBackup')}
+          </p>
+        </div>`}
     ${hasDemoData() ? `
-      <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+      <label class="flex items-center gap-2 min-h-[44px] sm:min-h-[36px] py-1 text-sm cursor-pointer select-none">
         <input type="checkbox" id="obClearDemo" checked class="accent-emerald-600 w-4 h-4 shrink-0" />
         ${t('obClearDemo')}
       </label>` : ''}
-    <div class="space-y-2">
+    <div class="space-y-2 pt-1">
       <button type="button" data-action="ob-finish" data-shoot="1"
         class="btn btn-primary w-full py-3 text-base">${icon('camera')}<span>${t('obShoot')}</span></button>
       <button type="button" data-action="ob-finish" class="btn btn-outline w-full py-2.5">${t('obShootLater')}</button>
@@ -469,7 +495,7 @@ function finishOnboarding(shoot) {
   if (shoot) {
     if (typeof openCaptureChoice === 'function') openCaptureChoice({ mode: 'auto' });
     else if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: true });
-    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'center' }); $('[data-upload="0"]')?.click?.(); }
+    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' }); $('[data-upload="0"]')?.click?.(); }
   }
 }
 /** "Look at the demo": new users already have demo data; on a replay it is added next to the real
@@ -480,7 +506,10 @@ function exploreDemo() {
   closeOnboarding();
   window.scrollTo({ top: 0, behavior: scrollBehavior() });
 }
-function onboardingLater() { if (onboarding.status() !== 'done') onboarding.save({ status: 'exploring' }); closeOnboarding(); }
+function onboardingLater({ fromBack = false } = {}) {
+  if (onboarding.status() !== 'done') onboarding.save({ status: 'exploring' });
+  closeOnboarding({ fromBack });
+}
 function onboardingBack() {
   const step = $('#obBack').dataset.step;
   showOnboardingStep(step === '1' ? 'welcome' : Number(step) - 1);
@@ -507,16 +536,22 @@ function openKeyGuide() {
         }).join('')}
       </div></li>`).join('');
   const el = $('#keyGuide');
-  if (!keyGuideOpen()) scrollLock.lock();
+  const wasClosed = !keyGuideOpen();
+  if (wasClosed) {
+    scrollLock.lock();
+    if (typeof overlayBack !== 'undefined') overlayBack.push('keyGuide');
+  }
   el.classList.remove('hidden');
   dialogA11y.activate(el, { initialFocus: $('#guideTitle') });
 }
-function closeKeyGuide() {
+function closeKeyGuide({ fromBack = false } = {}) {
   const el = $('#keyGuide');
-  if (keyGuideOpen()) scrollLock.unlock();
+  const wasOpen = keyGuideOpen();
+  if (wasOpen) scrollLock.unlock();
   el.classList.add('hidden');
   if (!dialogA11y.deactivate(el)) {
     ($('#onboarding')?.classList.contains('hidden') ? $('#apiKeyInput') : $('#obKey'))?.focus?.();
   }
+  if (wasOpen && !fromBack && typeof overlayBack !== 'undefined') overlayBack.popOne();
 }
 const keyGuideOpen = () => !!$('#keyGuide') && !$('#keyGuide').classList.contains('hidden');

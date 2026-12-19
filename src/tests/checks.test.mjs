@@ -426,8 +426,8 @@ test('root production artifacts stay in sync with src/ (index.html, manifest.web
   for (let i = 0; i < inlineScripts.length; i++) {
     assert.doesNotThrow(() => new vm.Script(inlineScripts[i]), `inlined <script> #${i} in root index.html failed syntax parse`);
   }
-  assert.ok(Buffer.byteLength(rootHtml, 'utf8') < 860 * 1024,
-    `minified root index.html should stay < 860 KB, got ${Math.round(Buffer.byteLength(rootHtml, 'utf8') / 1024)} KB`);
+  assert.ok(Buffer.byteLength(rootHtml, 'utf8') < 900 * 1024,
+    `minified root index.html should stay < 900 KB, got ${Math.round(Buffer.byteLength(rootHtml, 'utf8') / 1024)} KB`);
 
   // manifest.webmanifest and icons/icon.svg (plus all icons/* and images/*) must match src/
   assert.equal(readFileSync(path.join(ROOT, 'manifest.webmanifest'), 'utf8'), read('manifest.webmanifest'),

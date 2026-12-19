@@ -478,7 +478,114 @@ function togglePasswordVisibility(btn) {
   setPasswordVisible(input, btn, input.type === 'password');
 }
 
-const syncBodyModalClass = () => document.body?.classList?.toggle('has-modal', $$('.modal.open').length > 0);
+/** Syncs left/right soft mask fade attributes on horizontal scroll containers (.h-scroll-fade). */
+function syncScrollFade(el) {
+  if (!el || !el.dataset) return;
+  const max = Math.max(0, (el.scrollWidth || 0) - (el.clientWidth || 0));
+  const sl = el.scrollLeft || 0;
+  el.dataset.fadeL = max > 4 && sl > 4 ? '1' : '0';
+  el.dataset.fadeR = max > 4 && sl < max - 4 ? '1' : '0';
+}
+function bindScrollFade(el) {
+  if (!el) return;
+  el.classList?.add('h-scroll-fade');
+  if (!el._nlScrollFadeBound && typeof el.addEventListener === 'function') {
+    el._nlScrollFadeBound = true;
+    el.addEventListener('scroll', () => syncScrollFade(el), { passive: true });
+  }
+  syncScrollFade(el);
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncScrollFade(el));
+}
+
+/** Android predictive Back / hardware Back overlay stack: Back closes the topmost modal, sheet, onboarding or menu. */
+const overlayBack = {
+  depth: 0,
+  histDepth: 0,
+  ignoringPop: 0,
+  syncQueued: false,
+  canUse() {
+    if (IS_CLAUDE || typeof history === 'undefined' || typeof history.pushState !== 'function') return false;
+    const loc = globalThis.location;
+    return !loc || (loc.protocol !== 'file:' && loc.origin !== 'null');
+  },
+  scheduleSync() {
+    if (overlayBack.syncQueued) return;
+    overlayBack.syncQueued = true;
+    const flush = () => {
+      overlayBack.syncQueued = false;
+      const excess = overlayBack.histDepth - overlayBack.depth;
+      if (excess <= 0 || !overlayBack.canUse()) return;
+      overlayBack.histDepth -= excess;
+      overlayBack.ignoringPop++;
+      try {
+        if (excess === 1) history.back();
+        else history.go(-excess);
+      } catch {
+        overlayBack.ignoringPop = Math.max(0, overlayBack.ignoringPop - 1);
+      }
+    };
+    if (typeof queueMicrotask === 'function') queueMicrotask(flush);
+    else Promise.resolve().then(flush);
+  },
+  push(kind) {
+    if (!overlayBack.canUse()) return;
+    overlayBack.depth++;
+    try {
+      const st = history.state && typeof history.state === 'object' ? history.state : {};
+      if (overlayBack.histDepth < overlayBack.depth) {
+        overlayBack.histDepth++;
+        history.pushState({ ...st, nlOverlay: kind, nlDepth: overlayBack.histDepth }, '');
+      } else {
+        history.replaceState?.({ ...st, nlOverlay: kind, nlDepth: overlayBack.histDepth }, '');
+      }
+    } catch { /* sandboxed origin */ }
+  },
+  pop(n = 1) {
+    if (!overlayBack.canUse()) return;
+    const count = Math.max(1, Number(n) || 1);
+    overlayBack.depth = Math.max(0, overlayBack.depth - count);
+    overlayBack.scheduleSync();
+  },
+  popOne() { overlayBack.pop(1); },
+  popAll(n = 1) { overlayBack.pop(n); },
+  handlePopState() {
+    if (overlayBack.ignoringPop > 0) { overlayBack.ignoringPop--; return; }
+    overlayBack.histDepth = Math.max(0, overlayBack.histDepth - 1);
+    overlayBack.depth = Math.min(overlayBack.depth, overlayBack.histDepth);
+    if (typeof keyGuideOpen === 'function' && keyGuideOpen()) {
+      closeKeyGuide({ fromBack: true });
+      return;
+    }
+    if (typeof onboardingOpen === 'function' && onboardingOpen()) {
+      const step = $('#obBack')?.dataset?.step;
+      if (step && step !== 'welcome') {
+        onboardingBack();
+        overlayBack.push('onboarding');
+      } else {
+        onboardingLater({ fromBack: true });
+      }
+      return;
+    }
+    const topModal = modal.top();
+    if (topModal) {
+      if (!dirtyGuard.canClose(topModal)) {
+        overlayBack.push(topModal);
+        return;
+      }
+      modal.close({ fromBack: true });
+      return;
+    }
+    if (typeof appMenu !== 'undefined' && appMenu.isOpen()) {
+      appMenu.set(false, { fromBack: true });
+    }
+  }
+};
+
+const syncBodyModalClass = () => {
+  const open = $$('.modal.open');
+  document.body?.classList?.toggle('has-modal', open.length > 0);
+  document.body?.classList?.toggle('has-camera-modal', open.some(m => m.id === 'cameraModal'));
+};
 const modal = {
   seq: 0,
   /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
@@ -507,15 +614,20 @@ const modal = {
     if (typeof closeOpenFoodSearch === 'function') closeOpenFoodSearch();
     if (!keepToast) clearToasts();                              // a stale toast must not cover the dialog
     const el = $('#' + id); if (!el) return;
-    if (!el.classList.contains('open')) { el.classList.add('open'); scrollLock.lock(); }
+    if (!el.classList.contains('open')) {
+      el.classList.add('open');
+      scrollLock.lock();
+      overlayBack.push(id);
+    }
     syncBodyModalClass();
     dialogA11y.activate(el, { initialFocus });
   },
-  close({ restoreFocus = true } = {}) {
+  close({ restoreFocus = true, fromBack = false } = {}) {
     modal.seq++;
     confirmTwice.reset();
     dirtyGuard.disarm();
-    $$('.modal.open').forEach(m => {
+    const open = $$('.modal.open');
+    open.forEach(m => {
       dirtyGuard.clear(m.id);
       m.classList.remove('open');
       scrollLock.unlock();
@@ -523,6 +635,7 @@ const modal = {
       modal.onClose[m.id]?.();
     });
     syncBodyModalClass();
+    if (!fromBack && open.length) overlayBack.popAll(open.length);
   },
   requestClose(id = null) {
     const open = $$('.modal.open');
