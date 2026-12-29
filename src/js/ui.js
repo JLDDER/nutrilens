@@ -591,41 +591,8 @@ const syncBodyModalClass = () => {
 };
 const modal = {
   seq: 0,
-  /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
-  onClose: {
-    goalModal: () => { state.calcInit = null; },
-    validateModal: () => {
-      if (typeof validation !== 'undefined') {
-        if (validation?.ctrl) validation.ctrl.abort('USER');
-        validation.images = [null, null, null];
-        validation.infos = [null, null, null];
-        validation.files = [null, null, null];
-      }
-    },
-    mealModal: () => {
-      const ed = state.editing;
-      const returnToData = !!ed?.returnToDataModal;
-      const favIdx = ed?.favId && !returnToData ? ed.favIdx : null;
-      state.editing = null;
-      if (typeof clearFoodSearch === 'function') clearFoodSearch('edit');
-      else {
-        const inp = $('#editFoodSearch');
-        if (inp) { inp.value = ''; inp.setAttribute?.('aria-expanded', 'false'); }
-        const box = $('#editFoodResults');
-        if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
-        const empty = $('#editFoodEmpty');
-        if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
-      }
-      if (returnToData) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true, tab: 'favs' }));
-      else if (Number.isInteger(favIdx)) {
-        setTimeout(() => {
-          if (document.activeElement === document.body) {
-            ($(`#favoritesList [data-idx="${favIdx}"]`) || $('#favoritesBar button'))?.focus?.();
-          }
-        });
-      }
-    }
-  },
+  /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop); populated by feature modules. */
+  onClose: {},
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
   open(id, { keepToast = false, initialFocus = null } = {}) {
     modal.seq++;
@@ -743,6 +710,13 @@ const tabTitle = {
     tabTitle.base = title;
     if (!document.hidden) document.title = title;
   },
-  notify(text) { if (document.hidden) document.title = `${text} · NutriLens AI`; },
+  notify(text) { if (document.hidden) document.title = `${text}${fmtSep()}NutriLens AI`; },
   reset() { document.title = tabTitle.base; }
 };
+
+/** Shared UI dispatch registries populated by vertical feature modules (self-registration pattern). */
+const MODAL_OPENERS = {};
+const ACTIONS = {};
+const INPUT_HANDLERS = {};
+const CHANGE_HANDLERS = {};
+const SUBMIT_HANDLERS = {};

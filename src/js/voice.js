@@ -255,3 +255,4 @@ function toggleVoiceInput() {
   if (mode === 'gemini-audio') startGeminiVoice();
   else startSpeechVoice();
 }
+ACTIONS['toggle-voice'] = toggleVoiceInput;

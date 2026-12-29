@@ -556,3 +556,34 @@ function closeKeyGuide({ fromBack = false } = {}) {
   if (wasOpen && !fromBack && typeof overlayBack !== 'undefined') overlayBack.popOne();
 }
 const keyGuideOpen = () => !!$('#keyGuide') && !$('#keyGuide').classList.contains('hidden');
+
+/* ── Wiring ─────────────────────────────────────────────────────────── */
+Object.assign(ACTIONS, {
+  'ob-start': () => openOnboarding(1),
+  'ob-explore': exploreDemo,
+  'ob-later': onboardingLater,
+  'ob-back': onboardingBack,
+  'ob-next': el => showOnboardingStep(Number(el.dataset.next)),
+  'ob-paste': onboardingPaste,
+  'ob-verify': onboardingVerifyKey,
+  'ob-goals-next': onboardingSaveGoals,
+  'ob-finish': el => finishOnboarding(!!el.dataset.shoot),
+  'ob-replay': () => { modal.close(); openOnboarding('welcome', { replay: true }); },
+  'ob-dismiss': () => { onboarding.save({ status: 'done' }); renderBanner(); },
+  'open-guide': openKeyGuide,
+  'close-guide': closeKeyGuide
+});
+Object.assign(INPUT_HANDLERS, {
+  obKey: () => {
+    onboarding.form.keyStatus = null;
+    $('#obKeyStatus').innerHTML = '';
+    if (typeof syncOnboardingKeyActions === 'function') syncOnboardingKeyActions();
+  },
+  obAge: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); },
+  obHeight: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); },
+  obWeight: el => { setFieldError(el, $('#obGoalError'), ''); renderGoalPreview(); }
+});
+CHANGE_HANDLERS.obImportFile = el => {
+  importJSON(el.files[0], () => { onboarding.save({ status: 'done', step: 0 }); closeOnboarding(); });
+  el.value = '';
+};

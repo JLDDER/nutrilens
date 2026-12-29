@@ -491,10 +491,23 @@ function t(key, vars) {
   return s;
 }
 
+/** Localized middot separator: fullwidth ・ for zh, spaced · for en. */
+const fmtSep = () => (lang === 'zh' ? '・' : ' · ');
+const SHORT_DATE_FMT = {
+  zh: new Intl.DateTimeFormat('zh-TW', { month: '2-digit', day: '2-digit' }),
+  en: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
+};
+/** Localized compact month/day label (e.g. 12/28 or Dec 28) via Intl.DateTimeFormat. */
+function fmtShortDate(dateStr) {
+  if (!isValidDate(dateStr)) return String(dateStr || '');
+  return (SHORT_DATE_FMT[lang] || SHORT_DATE_FMT.zh).format(parseDate(dateStr));
+}
+
 /* ── Photo lifecycle hooks (populated by js/photos.js via registerPhotoHooks) ── */
 const PHOTO_HOOK_DEFAULTS = {
   saveForJob: () => Promise.resolve(true),
   getForJob: () => Promise.resolve([]),
+  loadPhotos: () => Promise.resolve([]),
   putDraftPhoto: () => Promise.resolve(false),
   getDraftPhoto: () => Promise.resolve(null),
   getDraftPhotos: () => Promise.resolve(new Map()),
@@ -509,7 +522,8 @@ const PHOTO_HOOK_DEFAULTS = {
   scheduleCloudSync: () => {},
   clear: () => Promise.resolve(),
   renderSettings: () => Promise.resolve(),
-  renderViewer: () => {}
+  renderViewer: () => {},
+  viewerMealId: () => null
 };
 const photoHooks = { ...PHOTO_HOOK_DEFAULTS };
 /** Registers lifecycle hooks from photos.js (or test doubles); missing keys retain safe no-op defaults. */

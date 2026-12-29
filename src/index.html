@@ -175,6 +175,16 @@
         @apply border-emerald-600 dark:border-emerald-400 bg-emerald-50
                dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold;
       }
+      .seg-pill {
+        @apply px-4 py-1.5 min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center rounded-full
+               text-sm font-normal text-slate-600 dark:text-slate-300 hover:text-slate-900
+               dark:hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2
+               focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
+               dark:focus-visible:ring-offset-night-card;
+      }
+      .seg-pill[aria-pressed="true"] {
+        @apply font-bold bg-emerald-600 text-white hover:text-white;
+      }
     }
   </style>
   <!-- TAILWIND:END -->
@@ -957,15 +967,15 @@
             data-i18n-aria-label="obGender">
             <button
               type="button"
-              class="px-4 py-1.5 min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center rounded-full font-normal transition-colors
-                     focus-ring"
+              class="seg-pill"
+              aria-pressed="false"
               data-action="calc-gender"
               data-gender="male"
               data-i18n="genderMale"></button>
             <button
               type="button"
-              class="px-4 py-1.5 min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center rounded-full font-normal transition-colors
-                     focus-ring"
+              class="seg-pill"
+              aria-pressed="false"
               data-action="calc-gender"
               data-gender="female"
               data-i18n="genderFemale"></button>
@@ -2290,10 +2300,14 @@
 <script src="js/validation.js"></script>
 <script src="js/suggest.js"></script>
 <script src="js/capture.js"></script>
+<script src="js/camera.js"></script>
 <script src="js/jobs.js"></script>
 <script src="js/voice.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/goals-ui.js"></script>
 <script src="js/app.js"></script>
 <script src="js/photos.js"></script>
+<script src="js/share.js"></script>
 <script src="js/cloud.js"></script>
 </body>
 </html>

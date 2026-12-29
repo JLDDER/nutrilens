@@ -327,7 +327,7 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
 
   // 5. Zero faux-bold weights (font-extrabold / Canvas 800), complete Noto Sans TC mono fallback, zero dead symbols/CSS/actions
   assert.doesNotMatch(html + allJs, /\bfont-extrabold\b/, 'must not use font-extrabold (800 faux-bold)');
-  assert.doesNotMatch(js['js/photos.js'], /(?:setFont\([^)]*,\s*800\)|,\s*800\s*,\s*['"#A-Za-z])/, 'photos.js canvas must not use weight 800');
+  assert.doesNotMatch(js['js/photos.js'] + (js['js/share.js'] || ''), /(?:setFont\([^)]*,\s*800\)|,\s*800\s*,\s*['"#A-Za-z])/, 'photos/share canvas must not use weight 800');
   assert.match(themeSrc, /mono:\s*\[[^\]]*Noto Sans TC/, 'theme.js fontFamily.mono must include Noto Sans TC fallback');
   for (const sym of ['i-brain', 'i-database', 'i-chart-pie', 'i-bolt', 'i-sparkles']) {
     assert.doesNotMatch(html, new RegExp(`id="${sym}"`), `unused symbol #${sym} must be removed`);

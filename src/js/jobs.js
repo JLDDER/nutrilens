@@ -426,3 +426,13 @@ function registerServiceWorker() {
   if (!okOrigin) return;
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
+
+/* ── Wiring ─────────────────────────────────────────────────────────── */
+Object.assign(ACTIONS, {
+  'clear-image': el => clearImage(Number(el.dataset.idx)),
+  analyze: submitAnalysis,
+  'job-cancel': el => cancelJob(el.dataset.id),
+  'job-retry': el => retryJob(el.dataset.id),
+  'job-dismiss': el => dismissJob(el.dataset.id),
+  'job-open': el => openJobResult(el.dataset.id, el)
+});

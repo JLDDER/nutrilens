@@ -15,9 +15,13 @@
   "js/validation.js",
   "js/suggest.js",
   "js/capture.js",
+  "js/camera.js",
   "js/jobs.js",
   "js/voice.js",
+  "js/editor.js",
+  "js/goals-ui.js",
   "js/app.js",
   "js/photos.js",
+  "js/share.js",
   "js/cloud.js"
 ]

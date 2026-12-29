@@ -1017,3 +1017,24 @@ function summarizeApiUsage(ledger, { today = todayStr(), tier = 'unknown', fx = 
   };
 }
 
+/** Pure rule: days since last backup (or first real meal when never backed up) when a backup reminder is due. */
+function backupReminderDue({ meals, lastBackup, snoozedUntil, today = todayStr(), backupDays = CONFIG.reminders.backupDays }) {
+  const real = (Array.isArray(meals) ? meals : []).filter(m => m && !m.demo);
+  if (!real.length) return null;
+  if ((snoozedUntil || '') > today) return null;
+  const hasLast = DATE_RE.test(lastBackup);
+  const since = hasLast ? lastBackup : real.map(m => m.date).sort()[0];
+  const n = daysBetween(since, today);
+  return n >= backupDays ? { n, never: !hasLast } : null;
+}
+
+/** Pure rule: goal-recalculation reminder when latest real weight differs from calc profile by >= recalcKg. */
+function recalcReminderDue({ weights, profile, snoozedAt, recalcKg = CONFIG.reminders.recalcKg }) {
+  const latest = (Array.isArray(weights) ? weights : []).filter(w => w && !w.demo).at(-1);
+  if (!latest || !profile || profile.adaptiveTdee !== null) return null;
+  const from = num(profile.weight);
+  const far = (a, b) => Math.abs(a - b) >= recalcKg;
+  if (!far(latest.weight, from) || (Number.isFinite(snoozedAt) && !far(latest.weight, snoozedAt))) return null;
+  return { from: round1(from), to: round1(latest.weight) };
+}
+

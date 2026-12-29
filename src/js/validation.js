@@ -338,3 +338,26 @@ function validationCsv(cases) {
     c.truth.cal, c.truth.p || '', c.truth.c || '', c.truth.f || '', r.ms, r.error || '']));
   return '\ufeff' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\n');
 }
+
+/* ── Wiring ─────────────────────────────────────────────────────────── */
+Object.assign(ACTIONS, {
+  'open-validation': openValidation,
+  'val-run': runValidation,
+  'val-remove-photo': el => removeValidationPhoto(Number(el.dataset.idx)),
+  'val-cancel': () => validation.ctrl?.abort('USER'),
+  'val-delete': el => { validation.save(validation.cases().filter(c => c.id !== el.dataset.id)); renderValidation(); },
+  'val-export': () => download(new Blob([validationCsv(validation.cases())], { type: 'text/csv;charset=utf-8;' }), `NutriLens_validation_${todayStr()}.csv`),
+  'val-copy': async () => {
+    const text = JSON.stringify({ summary: validationSummary(validation.cases()), cases: validation.cases() }, null, 2);
+    try { await navigator.clipboard.writeText(text); toast(t('valCopied')); }
+    catch { download(new Blob([text], { type: 'application/json' }), `NutriLens_validation_${todayStr()}.json`); }
+  },
+  'val-clear': el => confirmTwice(el, 'valClearConfirm', () => { validation.save([]); renderValidation(); })
+});
+INPUT_HANDLERS.valCal = el => setFieldError(el, null, '');
+modal.onClose.validateModal = () => {
+  if (validation?.ctrl) validation.ctrl.abort('USER');
+  validation.images = [null, null, null];
+  validation.infos = [null, null, null];
+  validation.files = [null, null, null];
+};
