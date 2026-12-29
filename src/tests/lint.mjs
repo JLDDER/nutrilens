@@ -42,7 +42,8 @@ const eslint = new ESLint({
   overrideConfig: {
     languageOptions: {
       ecmaVersion: 2023, sourceType: 'script',
-      globals: { ...browserGlobals }
+      // `globals@15` exposes Chrome's experimental `window.ai`, which our top-level `const ai` in js/ai.js shadows.
+      globals: { ...browserGlobals, ai: 'off' }
     },
     rules: {
       'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }],
