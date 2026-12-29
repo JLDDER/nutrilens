@@ -47,8 +47,8 @@ function validAdaptiveTdee(v) {
 }
 
 /**
- * Katch-McArdle (when body fat % is provided) or Mifflin-St Jeor BMR → TDEE → deficit target,
- * then protein by reference weight (body weight, LBM-scaled, or high-BMI adjusted body weight),
+ * Mifflin-St Jeor BMR → TDEE (or adaptive TDEE when calibrated) → deficit target,
+ * then protein by reference weight (body weight, or LBM-scaled when body fat % is provided),
  * fat by share of target calories and carbs as the remainder (or direct custom macros when goalMode is 'custom').
  * Intermediate values are whole numbers so the step-by-step explanation adds up exactly.
  */
@@ -628,7 +628,7 @@ function mergeBatchGroupResults(groupOutputs, { lang: l = 'zh' } = {}) {
 }
 
 /** Converts HH:MM to minutes since midnight (NaN if invalid). Pure. */
-function timeToMinutes(hhmm) {
+function minutesOf(hhmm) {
   if (typeof hhmm !== 'string' || !TIME_RE.test(hhmm)) return NaN;
   const [h, m] = hhmm.split(':').map(Number);
   return h * 60 + m;
@@ -637,12 +637,12 @@ function timeToMinutes(hhmm) {
 /** Finds the closest non-demo meal on the same date within ±maxDiffMin (default 180 min / 3h). Pure. */
 function findMergeableMeal(meals, date, time, maxDiffMin = 180) {
   if (!Array.isArray(meals) || !DATE_RE.test(date)) return null;
-  const targetMin = timeToMinutes(time);
+  const targetMin = minutesOf(time);
   if (!Number.isFinite(targetMin)) return null;
   let best = null, bestDiff = Infinity;
   for (const m of meals) {
     if (!m || m.demo || m.date !== date) continue;
-    const mm = timeToMinutes(m.time);
+    const mm = minutesOf(m.time);
     if (!Number.isFinite(mm)) continue;
     const diff = Math.abs(mm - targetMin);
     if (diff <= maxDiffMin && (diff < bestDiff || (diff === bestDiff && (!best || String(m.time) >= String(best.time))))) {
@@ -816,7 +816,6 @@ function favoriteFromForm(name, calInput, proteinInput, carbsInput = '', fatInpu
 
 /* Meal suggestions: which meals are left and what each should hold. The app does this arithmetic;
  * the model only proposes foods for the targets it is given (see buildSuggestPrompt). */
-const minutesOf = hhmm => { const [h, m] = String(hhmm).split(':').map(Number); return h * 60 + m; };
 /** Minutes since 04:00-based "meal day": 00:00–03:59 belongs to the previous evening's 宵夜. */
 const mealDayMinutes = min => (min < 240 ? min + 1440 : min);
 const slotOf = hhmm => { const m = mealDayMinutes(minutesOf(hhmm)); return MEAL_SLOTS.find(s => m >= s.from && m < s.to)?.id || 'night'; };
@@ -874,7 +873,7 @@ function pricingForModel(model) {
   const table = CONFIG.gemini.pricing, id = String(model || '').toLowerCase();
   if (Object.hasOwn(table, id)) return table[id];
   if (/flash-lite/i.test(id)) return table['gemini-3.5-flash-lite'];
-  if (/neon|pro/i.test(id)) return table['gemini-4-neon'];
+  if (/neon|carbon|argon|pro/i.test(id)) return table['gemini-4-neon'];
   if (/hydrogen/i.test(id)) return table['gemini-4-hydrogen'];
   return table['gemini-3.8-flash'];
 }

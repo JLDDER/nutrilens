@@ -177,8 +177,8 @@ ${replyLangLine(replyLang)}`;
 
 /* 10.14 Meal suggestions (#suggestModal): options for the meals left today, proposed by the model for targets the
  * app computes (mealTargets); users can photograph what they eat or load an option into #analysisResultBox via suggest-log. */
-const suggestPrefs = () => sanitizeSuggestPrefs(store.get(STORAGE_KEYS.suggestPrefs, {}));
-const saveSuggestPrefs = patch => store.set(STORAGE_KEYS.suggestPrefs, { ...suggestPrefs(), ...patch });
+const suggestPrefs = () => db.suggestPrefs();
+const saveSuggestPrefs = patch => db.saveSuggestPrefs(patch);
 const mealsOn = date => db.meals().filter(m => m.date === date);
 /** Effective day for suggestions: in 00:00–03:59 with no meals logged on the new day yet, use yesterday if it has meals. */
 function suggestContextDate(nowMin = minutesOf(nowTime())) {
@@ -227,7 +227,7 @@ function suggestCacheSig(nowMin = minutesOf(nowTime())) {
 const VALID_SLOTS = new Set(MEAL_SLOTS.map(s => s.id));
 /** Today's last result, kept until meals, goals, language or suggestion preferences change. */
 const cachedSuggestion = () => {
-  const c = store.get(STORAGE_KEYS.suggestCache, null);
+  const c = db.suggestCache();
   if (!(c?.v === CONFIG.suggest.promptVersion && c.date === todayStr() && c.sig === suggestCacheSig())) return null;
   const slots = Array.isArray(c.slots) ? [...new Set(c.slots.filter(id => VALID_SLOTS.has(id)))] : [];
   const res = c.result && typeof c.result === 'object' ? c.result : null;
@@ -241,7 +241,7 @@ function openSuggest() {
     const ctxMeals = mealsOn(suggestContextDate(nowMin));
     let slots = cache?.slots || defaultSlots(now, ctxMeals.map(m => m.time));
     if (!slots.length && leftForSuggest(nowMin).cal > 0) {
-      slots = [nowMin < 240 || nowMin >= 1200 ? 'night' : nowMin < 600 ? 'breakfast' : nowMin < 900 ? 'lunch' : 'dinner'];
+      slots = [slotOf(now)];
     }
     state.suggest = { slots,
       result: cache?.result || null, avoid: cache?.avoid || [], busy: false, correcting: false, error: '', ctrl: null };
@@ -464,7 +464,7 @@ async function runSuggest({ more = false } = {}) {
     if (suggestCacheSig() !== reqSig) { rec.outcome = 'stale'; return; }
     s.result = result;
     s.avoid = [...avoid, ...result.meals.flatMap(m => m.options.map(o => o.title))].slice(-CONFIG.suggest.maxAvoid);
-    store.set(STORAGE_KEYS.suggestCache,
+    db.saveSuggestCache(
       { v: CONFIG.suggest.promptVersion, date: reqDate, sig: reqSig, slots: reqSlots, note, result, avoid: s.avoid });
     arrived = true; rec.outcome = 'ok';
   } catch (err) {

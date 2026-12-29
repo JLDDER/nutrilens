@@ -562,15 +562,13 @@ function applyAdaptiveTdee() {
   db.saveCalcProfile(nextProf);
   db.saveGoals(nextGoals, today);
   db.clearRecalcSnooze();
-  const rem = store.get(STORAGE_KEYS.reminders, {});
-  store.set(STORAGE_KEYS.reminders, { ...rem, adaptiveCheckinAt: today });
+  db.patchReminders({ adaptiveCheckinAt: today });
   toast(t('adaptiveApplied', { tdee: fmtNum(res.recommendedTdee), cal: fmtNum(nextGoals.cal) }));
   renderAll();
   return true;
 }
 function dismissAdaptiveTdee() {
-  const rem = store.get(STORAGE_KEYS.reminders, {});
-  store.set(STORAGE_KEYS.reminders, { ...rem, adaptiveCheckinAt: todayStr() });
+  db.patchReminders({ adaptiveCheckinAt: todayStr() });
   toast(t('adaptiveDismissed'));
   renderAll();
 }

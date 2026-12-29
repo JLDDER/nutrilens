@@ -1089,7 +1089,7 @@ describe('storage, uid, import validation & abort robustness', () => {
     assert.equal(j.parsed.name, '白飯餐');
   });
 
-  test('downscaleImage/handleImage reject SVG and zero-dimension images, reset input.value, and show error toast', async () => {
+  test('downscaleImage/ingestCapturedFiles reject SVG and zero-dimension images and show error toast', async () => {
     let createdUrls = 0, revokedUrls = 0;
     const fakeURL = {
       createObjectURL: () => { createdUrls++; return 'blob:img-' + createdUrls; },
@@ -1098,11 +1098,10 @@ describe('storage, uid, import validation & abort robustness', () => {
     class ZeroDimImage {
       set src(_v) { this.width = 0; this.height = 0; this.naturalWidth = 0; this.naturalHeight = 0; queueMicrotask(() => this.onload?.()); }
     }
-    const input = { value: 'C:\\fakepath\\bad.svg' };
     const doc = {
       addEventListener() {}, removeEventListener() {},
       documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
-      querySelector: sel => (sel === '[data-upload="0"]' ? input : null),
+      querySelector: () => null,
       querySelectorAll: () => [], getElementById: () => null, createElement: () => ({}), hidden: false, title: ''
     };
     const a = loadApp({ globals: { URL: fakeURL, Image: ZeroDimImage, document: doc } });
@@ -1119,9 +1118,9 @@ describe('storage, uid, import validation & abort robustness', () => {
     assert.equal(createdUrls, 1);
     assert.equal(revokedUrls, 1);
 
-    // handleImage resets input.value and shows error toast on rejected/corrupt image.
-    await a.get('handleImage')({ type: 'image/svg+xml', size: 120 }, 0);
-    assert.equal(input.value, '');
+    // ingestCapturedFiles rejects corrupt/SVG images and shows error toast.
+    const added = await a.get('ingestCapturedFiles')([{ type: 'image/svg+xml', size: 120 }]);
+    assert.equal(added, 0);
     const toasts = plain(a.get('globalThis.__toasts'));
     assert.equal(toasts.length, 1);
     assert.equal(toasts[0].type, 'error');
@@ -4930,17 +4929,12 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
       classList: mkCls(), removeAttribute() {}, setAttribute() {}, focus() {}, querySelector: () => null, querySelectorAll: () => []
     });
     const els = {
-      '#mealNoteInput': mkEl(), '#hasNutritionLabel': mkEl(), '#mealTimeInput': mkEl(), '#selectedDate': mkEl(),
-      '#jobsPanel': mkEl(), '#offlineBadge': mkEl(), '#labelHintRow': mkEl(), '#refRow': mkEl(),
-      '#preview0': mkEl(), '#preview1': mkEl(), '#preview2': mkEl(),
-      '#placeholder0': mkEl(), '#placeholder1': mkEl(), '#placeholder2': mkEl(),
-      '#clearBtn0': mkEl(), '#clearBtn1': mkEl(), '#clearBtn2': mkEl(),
-      '[data-slot="0"]': mkEl(), '[data-slot="1"]': mkEl(), '[data-slot="2"]': mkEl()
+      '#mealNoteInput': mkEl(), '#mealTimeInput': mkEl(), '#selectedDate': mkEl(),
+      '#jobsPanel': mkEl(), '#offlineBadge': mkEl(), '#refRow': mkEl(), '#uploadSlots': mkEl()
     };
     els['#selectedDate'].value = '2026-12-07';
     els['#mealTimeInput'].value = '12:30';
     els['#mealNoteInput'].value = '離線拍的便當';
-    els['#hasNutritionLabel'].checked = true;
     const winListeners = new Map();
     const fakeWin = {
       addEventListener(ev, fn) { if (!winListeners.has(ev)) winListeners.set(ev, []); winListeners.get(ev).push(fn); },
@@ -4977,36 +4971,48 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     a.ctx.__order = order; a.ctx.__idb = idb; a.ctx.__flushed = flushed; a.ctx.__toasts = toasts;
     a.run(`
       toast = (m, type) => { globalThis.__toasts.push({ m, type }); };
+      downscaleDataUrl = async () => ({ data: 'data:image/jpeg;base64,TOP', info: { w: 1024, h: 768 } });
       registerPhotoHooks({
         async saveForJob(job, imgs) {
           globalThis.__order.push('save:' + ($('#mealNoteInput').value ? 'before-clear' : 'after-clear'));
           globalThis.__idb.set(job.id, [...imgs]);
+          return true;
         },
-        async getForJob(id) { return globalThis.__idb.get(id) || []; }
+        async getForJob(id) { return globalThis.__idb.get(id) || []; },
+        async deleteDraftPhotos() {}
       });
       runJob = async job => {
         job.status = 'done';
-        globalThis.__flushed.push({ id: job.id, slots: [...(job.slots || [])], hasLabel: job.hasNutritionLabel, images: [...job.images], note: job.note });
+        globalThis.__flushed.push({ id: job.id, slots: [...(job.slots || [])], labelFlags: [...(job.labelFlags || [])], hasLabel: job.hasNutritionLabel, images: [...job.images], note: job.note });
       };
     `);
     a.get('bindEvents')();
     a.get('renderOfflineBadge')();
     assert.equal(els['#offlineBadge'].classList.contains('hidden'), false, '#offlineBadge must be visible while offline');
 
-    // Populate slots 0 and 2 (skipping slot 1) + submit offline
-    a.run(`state.images = ['data:image/jpeg;base64,TOP', null, 'data:image/jpeg;base64,LBL1280'];
-      state.keptImages = ['data:image/jpeg;base64,TOP', null, 'data:image/jpeg;base64,LBL1024'];
-      state.thumbs = ['data:image/jpeg;base64,TH', null, null];
-      state.imageInfo = [{ w: 1024, h: 768 }, null, { w: 1280, h: 960 }];`);
+    // Populate draft group with 1 food photo + 1 nutrition-label photo + submit offline
+    a.run(`
+      draftState.groups = [{
+        id: 'g-off', time: '12:30', note: '', sharePct: 100,
+        photos: [
+          { pid: 'p-top', time: '12:30', isLabel: false, info: { w: 1280, h: 960 } },
+          { pid: 'p-lbl', time: '12:30', isLabel: true, info: { w: 1280, h: 960 } }
+        ]
+      }];
+      draftMem.set('p-top', { data: 'data:image/jpeg;base64,TOP1280', thumb: 'data:image/jpeg;base64,TH', info: { w: 1280, h: 960 } });
+      draftMem.set('p-lbl', { data: 'data:image/jpeg;base64,LBL1280', thumb: '', info: { w: 1280, h: 960 } });
+    `);
     await a.get('submitAnalysis')();
 
     assert.deepEqual(order, ['save:before-clear'], 'photoHooks.saveForJob must complete BEFORE clearing capture form');
     assert.equal(els['#mealNoteInput'].value, '', 'capture form must be cleared after offline save');
+    assert.equal(a.get('draftState').groups.length, 0, 'draft must be cleared after offline save');
     assert.equal(flushed.length, 0, 'must NOT call runJob while offline');
     assert.equal(a.get('state').jobs.length, 1);
     const queued = plain(a.get('state').jobs[0]);
     assert.equal(queued.status, 'queued');
-    assert.deepEqual(queued.slots, [0, 2]);
+    assert.deepEqual(queued.slots, [0, 1]);
+    assert.deepEqual(queued.labelFlags, [false, true]);
     assert.equal(queued.angleCount, 2);
     assert.equal(queued.hasNutritionLabel, true);
     assert.deepEqual(plain(idb.get(queued.id)), ['data:image/jpeg;base64,TOP', 'data:image/jpeg;base64,LBL1280']);
@@ -5032,13 +5038,14 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     assert.deepEqual(restored.images, [], 'localStorage copy strips full Base64 images');
     assert.equal(restored.thumb, 'data:image/jpeg;base64,TH');
 
-    // Back online -> 'online' event updates badge and auto-flushes with full IDB photos & exact slots!
+    // Back online -> 'online' event updates badge and auto-flushes with full IDB photos & exact labelFlags!
     fakeNav.onLine = true;
     for (const h of winListeners.get('online') || []) h();
     await new Promise(r => setTimeout(r, 25));
     assert.equal(els['#offlineBadge'].classList.contains('hidden'), true, '#offlineBadge must hide when back online');
     assert.equal(flushed.length, 1);
-    assert.deepEqual(plain(flushed[0].slots), [0, 2]);
+    assert.deepEqual(plain(flushed[0].slots), [0, 1]);
+    assert.deepEqual(plain(flushed[0].labelFlags), [false, true]);
     assert.equal(flushed[0].hasLabel, true);
     assert.deepEqual(plain(flushed[0].images), ['data:image/jpeg;base64,TOP', 'data:image/jpeg;base64,LBL1280']);
     assert.equal(flushed[0].note, '離線拍的便當');
@@ -5525,24 +5532,25 @@ describe('Golden-5 Part 1 — Offline safety, Voice guards, Sanitization, Math/R
     a.ctx.__toasts = toasts;
     a.run(`toast = (m, type) => { globalThis.__toasts.push({ m, type }); }; renderUploadSlots = () => {}; renderRefRow = () => {};`);
 
-    // 1. IDB saveForJob -> false must toast storageFail and preserve form + state.jobs
-    a.run(`registerPhotoHooks({ saveForJob: async () => false });
-      state.images = ['data:image/jpeg;base64,AAA', null, null];
-      state.keptImages = ['data:image/jpeg;base64,AAA', null, null];
-      state.thumbs = ['data:image/jpeg;base64,TH', null, null];
-      state.imageInfo = [{ w: 1024, h: 768 }, null, null];`);
+    // 1. IDB saveForJob -> false must toast storageFail and preserve form + draft + state.jobs
+    a.run(`downscaleDataUrl = async () => ({ data: 'data:image/jpeg;base64,AAA', info: { w: 1024, h: 768 } });
+      registerPhotoHooks({ saveForJob: async () => false, deleteDraftPhotos: async () => {} });
+      draftState.groups = [{ id: 'g-rb', time: '12:30', note: '', sharePct: 100,
+        photos: [{ pid: 'p-rb', time: '12:30', isLabel: false, info: { w: 1280, h: 960 } }] }];
+      draftMem.set('p-rb', { data: 'data:image/jpeg;base64,AAA', thumb: 'data:image/jpeg;base64,TH', info: { w: 1280, h: 960 } });`);
     await a.get('submitAnalysis')();
     assert.equal(a.get('state').jobs.length, 0, 'failed saveForJob must not enqueue job');
     assert.equal(els['#mealNoteInput'].value, '少油便當', 'failed saveForJob must preserve note');
-    assert.equal(a.get('state').images[0], 'data:image/jpeg;base64,AAA', 'failed saveForJob must preserve photo');
+    assert.equal(a.get('draftState').groups[0].photos[0].pid, 'p-rb', 'failed saveForJob must preserve draft photo');
     assert.equal(toasts.at(-1)?.type, 'error');
 
-    // 2. persistJobs -> false rolls back state.jobs and preserves form
-    a.run(`registerPhotoHooks({ saveForJob: async () => true });
+    // 2. persistJobs -> false rolls back state.jobs and preserves form + draft
+    a.run(`registerPhotoHooks({ saveForJob: async () => true, deleteDraftPhotos: async () => {} });
       db.saveJobs = () => false;`);
     await a.get('submitAnalysis')();
     assert.equal(a.get('state').jobs.length, 0, 'failed persistJobs must pop job');
     assert.equal(els['#mealNoteInput'].value, '少油便當', 'failed persistJobs must preserve form');
+    assert.equal(a.get('draftState').groups[0].photos[0].pid, 'p-rb', 'failed persistJobs must preserve draft photo');
 
     // 3. runJob on a queued job that flaps offline during analyzeJob restores status='queued' without error toast
     toasts.length = 0;
@@ -6546,7 +6554,7 @@ describe('v17 Unit 4: Banquet compact accordion, post-analysis merge with Undo, 
 });
 
 describe('v17 Golden-5 regressions: text-only submit, merge TOCTOU/COW Undo, batch meta, perfLog opCounted, refine labelFlags & share scaling', () => {
-  test('text-only submitAnalysis succeeds with zero photos when legacy #preview/#placeholder/#clearBtn nodes are absent', () => {
+  test('text-only submitAnalysis succeeds with zero photos when legacy #preview/#placeholder/#clearBtn nodes are absent', async () => {
     const mkEl = (id = '', value = '') => {
       const cls = new Set();
       return {
@@ -6576,9 +6584,8 @@ describe('v17 Golden-5 regressions: text-only submit, merge TOCTOU/COW Undo, bat
     };
     const a = loadApp({ globals: { document: doc } });
     a.run('store.setStr(STORAGE_KEYS.apiKey, "AIzaTestKey123"); renderAll = () => {}; renderJobs = () => {}; renderPlates = () => {}; runJob = () => {};');
-    // Must not throw TypeError when #preview0/#placeholder0/#clearBtn0 do not exist in v17 DOM
-    a.get('clearImage')(0);
-    a.get('submitAnalysis')();
+    // Must not throw TypeError when legacy 3-slot nodes do not exist in v17 DOM
+    await a.get('submitAnalysis')();
     const jobs = plain(a.get('state').jobs);
     assert.equal(jobs.length, 1, 'text-only submitAnalysis must enqueue a job without crashing');
     assert.equal(jobs[0].note, '無糖豆漿 400ml 加茶葉蛋 2 顆');

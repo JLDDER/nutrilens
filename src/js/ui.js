@@ -5,11 +5,6 @@
 
 /* ── 7. App state ───────────────────────────────────────────────────── */
 const state = {
-  images: [null, null, null],        // compressed data URLs as sent to the model, one per upload slot
-  keptImages: [null, null, null],    // the copies kept on the device (smaller for the label slot, see CONFIG.image)
-  imageFiles: [null, null, null],    // original File refs in memory (re-downscaled to 1280px if label checkbox is ticked after upload)
-  thumbs: [null, null, null],        // tiny 96 px previews for the persisted job card
-  imageInfo: [null, null, null],     // size info for diagnostics
   /** The analysis result currently open in the editor, or null. `dirty` = edited since opening. */
   analysis: null,
   analysisExpandedIdx: -1,           // expanded item row when analysis uses compact accordion (>= 6 items)

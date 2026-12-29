@@ -348,19 +348,14 @@ describe('4. Pinned model priority + 1280px upgrade & prompt hint', () => {
         replace: (a, b) => { set.delete(a); set.add(b); }, contains: k => set.has(k) };
     };
     const mkEl = (extra = {}) => ({ classList: mkClassList(), value: '', innerHTML: '', textContent: '', checked: false,
-      removeAttribute() {}, setAttribute() {}, ...extra });
+      disabled: false, dataset: {}, removeAttribute() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], ...extra });
     const els = {
       '#mealNoteInput': mkEl(),
-      '#hasNutritionLabel': mkEl({ checked: false }),
-      '#labelHintRow': mkEl(),
       '#refRow': mkEl(),
       '#selectedDate': mkEl({ value: '2026-12-06' }),
       '#mealTimeInput': mkEl({ value: '12:00' }),
       '#jobsPanel': mkEl(),
-      '#preview0': mkEl(), '#placeholder0': mkEl(), '#clearBtn0': mkEl(),
-      '#preview1': mkEl(), '#placeholder1': mkEl(), '#clearBtn1': mkEl(),
-      '#preview2': mkEl(), '#placeholder2': mkEl(), '#clearBtn2': mkEl(),
-      '[data-slot="0"]': mkEl(), '[data-slot="1"]': mkEl(), '[data-slot="2"]': mkEl()
+      '#uploadSlots': mkEl()
     };
     const doc = {
       addEventListener() {}, removeEventListener() {},
@@ -377,36 +372,53 @@ describe('4. Pinned model priority + 1280px upgrade & prompt hint', () => {
       storage: { nutrilens_apikey_v1: 'KEY-1280', nutrilens_apimodel_v1: 'gemini-3.6-flash' },
       globals: { URL: fakeURL, Image: BigImage, document: doc }
     });
-    app.run('globalThis.__submittedJobs = []; photos.saveForJob = () => {}; toast = () => {}; runJob = job => { globalThis.__submittedJobs.push(job); };');
+    app.run(`globalThis.__submittedJobs = [];
+      registerPhotoHooks({
+        putDraftPhoto: async () => true,
+        deleteDraftPhotos: async () => {},
+        saveForJob: async () => true
+      });
+      toast = () => {};
+      runJob = job => { globalThis.__submittedJobs.push(job); };`);
 
-    // Step A: Upload 2000x1500 photo to slot 0 BEFORE checking the nutrition label checkbox -> initially 1024px.
+    // Step A: Ingest 2000x1500 photo -> stored in draft at 1280px so toggling nutrition label later preserves crisp text.
     const file0 = { type: 'image/jpeg', size: 500_000 };
-    await app.get('handleImage')(file0, 0);
-    assert.equal(app.get('state').imageInfo[0].w, 1024);
-    assert.equal(app.get('state').imageFiles[0], file0);
-    assert.equal(els['#labelHintRow'].classList.contains('hidden'), false);
+    await app.get('ingestCapturedFiles')([file0]);
+    const pid0 = app.get('draftState').groups[0].photos[0].pid;
+    assert.equal(app.get('draftMem').get(pid0).info.w, 1280);
 
-    // Step B: User ticks #hasNutritionLabel AFTER uploading, then clicks submit.
-    els['#hasNutritionLabel'].checked = true;
+    // Step B: User marks the photo as nutrition label AFTER ingesting, then submits -> kept at 1280px.
+    app.get('openQuickPhoto')(pid0);
+    app.get('toggleQuickPhotoLabel')(true);
     await app.get('submitAnalysis')();
 
     const jobs = plain(app.get('globalThis.__submittedJobs'));
     assert.equal(jobs.length, 1);
     assert.equal(jobs[0].hasNutritionLabel, true);
+    assert.deepEqual(jobs[0].labelFlags, [true]);
     assert.equal(jobs[0].imageInfo[0].w, 1280);
     assert.equal(jobs[0].images[0], 'data:image/jpeg;base64,W1280H960');
-    assert.equal(els['#hasNutritionLabel'].checked, false, 'checkbox must reset after submit');
-    assert.equal(app.get('state').imageFiles[0], null, 'in-memory File ref must clear after submit');
+    assert.equal(app.get('draftState').groups.length, 0, 'draft must clear after submit');
 
-    // Step C: Graceful fallback when state.images[0] is populated without an in-memory File.
-    app.run(`state.images[0] = ${JSON.stringify(PHOTO)}; state.imageInfo[0] = { w: 1024, h: 768 }; state.imageFiles[0] = null;`);
-    els['#hasNutritionLabel'].checked = true;
+    // Step C: Without label flag, 1280px draft photo shrinks to 1024px on submit; IDB-backed fallback works when draftMem is evicted.
+    await app.get('ingestCapturedFiles')([file0]);
     await app.get('submitAnalysis')();
     const jobs2 = plain(app.get('globalThis.__submittedJobs'));
     assert.equal(jobs2.length, 2);
-    assert.equal(jobs2[1].hasNutritionLabel, true);
-    assert.equal(jobs2[1].images[0], PHOTO);
-    assert.equal(els['#hasNutritionLabel'].checked, false);
+    assert.equal(jobs2[1].hasNutritionLabel, false);
+    assert.equal(jobs2[1].imageInfo[0].w, 1024);
+    assert.equal(jobs2[1].images[0], 'data:image/jpeg;base64,W1024H768');
+
+    app.run(`
+      registerPhotoHooks({ getDraftPhoto: async () => ({ data: ${JSON.stringify(PHOTO)}, thumb: '', info: { w: 1280, h: 960 } }), deleteDraftPhotos: async () => {}, saveForJob: async () => true });
+      draftState.groups = [{ id: 'g-fb', time: '12:00', note: '', sharePct: 100, photos: [{ pid: 'p-fb', isLabel: true, time: '12:00', info: { w: 1280, h: 960 } }] }];
+      draftMem.clear();
+    `);
+    await app.get('submitAnalysis')();
+    const jobs3 = plain(app.get('globalThis.__submittedJobs'));
+    assert.equal(jobs3.length, 3);
+    assert.equal(jobs3[2].hasNutritionLabel, true);
+    assert.equal(jobs3[2].images[0], PHOTO);
   });
 });
 
@@ -683,14 +695,11 @@ describe('8. Claude Artifact build (IS_CLAUDE = true) isolation', () => {
         replace: (a, b) => { s.delete(a); s.add(b); }, contains: k => s.has(k) };
     };
     const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', checked: false,
-      removeAttribute() {}, setAttribute() {}, ...extra });
+      disabled: false, dataset: {}, removeAttribute() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], ...extra });
     const els = {
-      '#mealNoteInput': mkEl(), '#hasNutritionLabel': mkEl({ checked: false }), '#labelHintRow': mkEl(), '#refRow': mkEl(),
+      '#mealNoteInput': mkEl(), '#refRow': mkEl(),
       '#selectedDate': mkEl({ value: '2026-12-06' }), '#mealTimeInput': mkEl({ value: '12:00' }), '#jobsPanel': mkEl(),
-      '#preview0': mkEl(), '#placeholder0': mkEl(), '#clearBtn0': mkEl(),
-      '#preview1': mkEl(), '#placeholder1': mkEl(), '#clearBtn1': mkEl(),
-      '#preview2': mkEl(), '#placeholder2': mkEl(), '#clearBtn2': mkEl(),
-      '[data-slot="0"]': mkEl(), '[data-slot="1"]': mkEl(), '[data-slot="2"]': mkEl()
+      '#uploadSlots': mkEl()
     };
     const doc = {
       addEventListener() {}, removeEventListener() {},
@@ -723,15 +732,20 @@ describe('8. Claude Artifact build (IS_CLAUDE = true) isolation', () => {
     assert.equal(route.auto, false);
     assert.equal(route.thinkingLevel, null);
 
-    // submitAnalysis with hasNutritionLabel in Claude mode still upgrades slot 0 to 1280px
-    app.run('globalThis.__clJobs = []; photos.saveForJob = () => {}; toast = () => {}; runJob = job => { globalThis.__clJobs.push(job); };');
-    await app.get('handleImage')({ type: 'image/jpeg', size: 400_000 }, 0);
-    els['#hasNutritionLabel'].checked = true;
+    // submitAnalysis with label-tagged draft photo in Claude mode keeps 1280px
+    app.run(`globalThis.__clJobs = [];
+      registerPhotoHooks({ saveForJob: async () => true, deleteDraftPhotos: async () => {} });
+      toast = () => {};
+      runJob = job => { globalThis.__clJobs.push(job); };`);
+    await app.get('ingestCapturedFiles')([{ type: 'image/jpeg', size: 400_000 }]);
+    const pid = app.get('draftState').groups[0].photos[0].pid;
+    app.get('openQuickPhoto')(pid);
+    app.get('toggleQuickPhotoLabel')(true);
     await app.get('submitAnalysis')();
     const clJobs = plain(app.get('globalThis.__clJobs'));
     assert.equal(clJobs[0].hasNutritionLabel, true);
     assert.equal(clJobs[0].imageInfo[0].w, 1280);
-    assert.equal(els['#hasNutritionLabel'].checked, false);
+    assert.equal(app.get('draftState').groups.length, 0);
 
     // analyzeJob calls Claude sample with <nutrition_label_hint> injected and zero fetch calls
     const job = { id: 'j-cl', images: [PHOTO], imageInfo: [], note: '', lang: 'zh', refs: [], hasNutritionLabel: true };
@@ -1187,7 +1201,7 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
     assert.deepEqual(res.items[2].src.estimates, [180, 210]);
   });
 
-  test('submitAnalysis preserves slots [0, 2] and persists 1280px sent images so reload + retryJob does not downgrade to 1024px', async () => {
+  test('submitAnalysis preserves labelFlags [false, true] and persists 1280px label photo so reload + retryJob does not downgrade to 1024px', async () => {
     const fakeURL = { createObjectURL: () => 'blob:slot-test', revokeObjectURL() {} };
     class BigImage {
       set src(_v) { this.width = 2000; this.height = 1500; this.naturalWidth = 2000; this.naturalHeight = 1500; queueMicrotask(() => this.onload?.()); }
@@ -1199,14 +1213,11 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
         replace: (a, b) => { s.delete(a); s.add(b); }, contains: k => s.has(k) };
     };
     const mkEl = (extra = {}) => ({ classList: mkCls(), value: '', innerHTML: '', textContent: '', checked: false,
-      removeAttribute() {}, setAttribute() {}, ...extra });
+      disabled: false, dataset: {}, removeAttribute() {}, setAttribute() {}, querySelector: () => null, querySelectorAll: () => [], ...extra });
     const els = {
-      '#mealNoteInput': mkEl(), '#hasNutritionLabel': mkEl({ checked: false }), '#labelHintRow': mkEl(), '#refRow': mkEl(),
+      '#mealNoteInput': mkEl(), '#refRow': mkEl(),
       '#selectedDate': mkEl({ value: '2026-12-06' }), '#mealTimeInput': mkEl({ value: '12:00' }), '#jobsPanel': mkEl(),
-      '#preview0': mkEl(), '#placeholder0': mkEl(), '#clearBtn0': mkEl(),
-      '#preview1': mkEl(), '#placeholder1': mkEl(), '#clearBtn1': mkEl(),
-      '#preview2': mkEl(), '#placeholder2': mkEl(), '#clearBtn2': mkEl(),
-      '[data-slot="0"]': mkEl(), '[data-slot="1"]': mkEl(), '[data-slot="2"]': mkEl()
+      '#uploadSlots': mkEl()
     };
     const doc = {
       addEventListener() {}, removeEventListener() {}, documentElement: { classList: mkCls(), lang: 'zh-TW' },
@@ -1221,40 +1232,51 @@ describe('10. Wave A: Gemini 4 API modernization, slot preservation, search resi
       globals: { URL: fakeURL, Image: BigImage, document: doc }
     });
     app.run(`globalThis.__savedMap = new Map(); globalThis.__runJobs = [];
-      photos.saveForJob = (job, imgs) => { globalThis.__savedMap.set(job.id, [...imgs]); };
-      photos.getForJob = async id => globalThis.__savedMap.get(id) || [];
+      registerPhotoHooks({
+        putDraftPhoto: async () => true,
+        deleteDraftPhotos: async () => {},
+        saveForJob: async (job, imgs) => { globalThis.__savedMap.set(job.id, [...imgs]); return true; },
+        getForJob: async id => globalThis.__savedMap.get(id) || []
+      });
       toast = () => {};
-      runJob = job => { globalThis.__runJobs.push({ id: job.id, slots: [...(job.slots || [])], images: [...job.images], imageInfo: job.imageInfo }); };`);
+      runJob = job => { globalThis.__runJobs.push({ id: job.id, slots: [...(job.slots || [])], labelFlags: [...(job.labelFlags || [])], images: [...job.images], imageInfo: job.imageInfo }); };`);
 
-    // Upload slot 0 (1024px) and slot 2 (1280px), skipping slot 1
-    await app.get('handleImage')({ type: 'image/jpeg', size: 500_000 }, 0);
-    await app.get('handleImage')({ type: 'image/jpeg', size: 500_000 }, 2);
+    // Ingest 2 photos: photo 0 = food (1024px on submit), photo 1 = nutrition label (1280px preserved)
+    await app.get('ingestCapturedFiles')([
+      { type: 'image/jpeg', size: 500_000 },
+      { type: 'image/jpeg', size: 500_000 }
+    ]);
+    const pid1 = app.get('draftState').groups[0].photos[1].pid;
+    app.get('openQuickPhoto')(pid1);
+    app.get('toggleQuickPhotoLabel')(true);
     await app.get('submitAnalysis')();
 
     const first = plain(app.get('globalThis.__runJobs')[0]);
-    assert.deepEqual(first.slots, [0, 2]);
-    assert.deepEqual(first.imageInfo.map(i => i.slot), [0, 2]);
+    assert.deepEqual(first.slots, [0, 1]);
+    assert.deepEqual(first.labelFlags, [false, true]);
     assert.equal(first.images[0], 'data:image/jpeg;base64,W1024H768');
     assert.equal(first.images[1], 'data:image/jpeg;base64,W1280H960');
-    // Persisted in IDB: slot 2 kept at 1280px!
+    // Persisted in IDB: label photo kept at 1280px!
     const persisted = plain(app.get('globalThis.__savedMap').get(first.id));
     assert.deepEqual(persisted, ['data:image/jpeg;base64,W1024H768', 'data:image/jpeg;base64,W1280H960']);
 
-    // Simulate reload + Retry: restoreJobs restores slots [0, 2], retryJob loads 1280px slot 2 from IDB
+    // Simulate reload + Retry: restoreJobs restores labelFlags, retryJob loads 1280px label photo from IDB
     app.get('restoreJobs')();
-    assert.deepEqual(plain(app.get('state').jobs[0].slots), [0, 2]);
+    assert.deepEqual(plain(app.get('state').jobs[0].labelFlags), [false, true]);
     assert.deepEqual(plain(app.get('state').jobs[0].images), []);
     await app.get('retryJob')(first.id);
     const retried = plain(app.get('globalThis.__runJobs')[1]);
-    assert.deepEqual(retried.slots, [0, 2]);
-    assert.equal(retried.images[1], 'data:image/jpeg;base64,W1280H960', 'retryJob must not downgrade slot 2 from 1280px to 1024px');
+    assert.deepEqual(retried.labelFlags, [false, true]);
+    assert.equal(retried.images[1], 'data:image/jpeg;base64,W1280H960', 'retryJob must not downgrade label photo from 1280px to 1024px');
 
-    // Now test hasNutritionLabel checked AFTER uploading slot 0: persisted image is 1280px (not 1024px kept)
-    await app.get('handleImage')({ type: 'image/jpeg', size: 500_000 }, 0);
-    els['#hasNutritionLabel'].checked = true;
+    // Single photo tagged as nutrition label AFTER ingest: persisted image is 1280px
+    await app.get('ingestCapturedFiles')([{ type: 'image/jpeg', size: 500_000 }]);
+    const pidSolo = app.get('draftState').groups[0].photos[0].pid;
+    app.get('openQuickPhoto')(pidSolo);
+    app.get('toggleQuickPhotoLabel')(true);
     await app.get('submitAnalysis')();
     const lblJob = plain(app.get('globalThis.__runJobs')[2]);
-    assert.deepEqual(lblJob.slots, [0]);
+    assert.deepEqual(lblJob.labelFlags, [true]);
     assert.deepEqual(plain(app.get('globalThis.__savedMap').get(lblJob.id)), ['data:image/jpeg;base64,W1280H960']);
   });
 

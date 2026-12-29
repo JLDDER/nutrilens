@@ -4,39 +4,6 @@
  *                offline queue & bounded auto-resume
  * ===================================================================== */
 
-/* 10.2 Photos: downscale and re-encode on the device to keep requests small */
-async function handleImage(file, idx, inputEl = null) {
-  if (!file) return;
-  const forceLabelRes = Boolean($('#hasNutritionLabel')?.checked);
-  const out = await downscaleImage(file, idx, { forceLabelRes });
-  if (!out) {
-    const input = inputEl || $(`[data-upload="${idx}"]`); if (input) input.value = '';
-    toast(t('photoInvalid'), 'error');
-    return;
-  }
-  state.images[idx] = out.data;
-  state.keptImages[idx] = out.kept;
-  state.imageFiles[idx] = file;
-  state.thumbs[idx] = out.thumb || null;
-  state.imageInfo[idx] = out.info;
-  const preview = $('#preview' + idx);
-  if (preview) { preview.src = out.data; preview.alt = t(UPLOAD_SLOTS[idx].title); preview.classList.remove('hidden'); }
-  $('#placeholder' + idx)?.classList.add('hidden');
-  $('#clearBtn' + idx)?.classList.replace('hidden', 'flex');
-  renderUploadSlots();
-}
-function clearImage(idx) {
-  state.images[idx] = null; state.keptImages[idx] = null; state.imageFiles[idx] = null;
-  state.thumbs[idx] = null; state.imageInfo[idx] = null;
-  const preview = $('#preview' + idx);
-  if (preview) { preview.removeAttribute('src'); preview.classList.add('hidden'); }
-  $('#placeholder' + idx)?.classList.remove('hidden');
-  $('#clearBtn' + idx)?.classList.replace('flex', 'hidden');
-  const input = $(`[data-upload="${idx}"]`); if (input) input.value = '';
-  renderUploadSlots();
-}
-const clearAllImages = () => UPLOAD_SLOTS.forEach((_, i) => clearImage(i));
-
 /* 10.3 Analysis jobs
  * Submitting captures the inputs into a job and clears the form at once, so the
  * user can keep logging while the request runs. Jobs are persisted; a reload
@@ -44,22 +11,9 @@ const clearAllImages = () => UPLOAD_SLOTS.forEach((_, i) => clearImage(i));
 const findJob = id => state.jobs.find(j => j.id === id);
 
 function resetCaptureForm() {
-  $('#mealNoteInput').value = '';
-  const labelCb = $('#hasNutritionLabel');
-  if (labelCb) labelCb.checked = false;
-  clearAllImages();
+  const noteEl = $('#mealNoteInput');
+  if (noteEl) noteEl.value = '';
   mealTime.reset();
-}
-
-async function upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles) {
-  const { labelMaxDim } = CONFIG.image;
-  for (let k = 0; k < activeSlots.length; k++) {
-    const slot = activeSlots[k], info = imageInfo[k], file = snapFiles[k];
-    const curMax = Math.max(info?.w || 0, info?.h || 0), origMax = Math.max(info?.origW || 0, info?.origH || 0);
-    if (!file || curMax >= labelMaxDim || (origMax && origMax <= curMax)) continue;
-    const upgraded = await downscaleImage(file, slot, { forceLabelRes: true });
-    if (upgraded) { images[k] = upgraded.data; imageInfo[k] = { ...upgraded.info, slot }; }
-  }
 }
 
 /** Atomic job commit: saves photos to IDB and persists job queue before running onCommitted (e.g. clearing drafts). */
@@ -97,37 +51,22 @@ async function submitAnalysis() {
   if (typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos()) {
     return submitDraftAnalysis();
   }
-  const activeSlots = state.images.map((img, i) => (img ? i : -1)).filter(i => i >= 0);
-  const note = $('#mealNoteInput').value.trim();
+  const note = $('#mealNoteInput')?.value.trim() || '';
   const apiKey = db.apiKey();
-  if (apiKey && activeSlots.length === 0 && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
-  const hasNutritionLabel = Boolean(activeSlots.length && $('#hasNutritionLabel')?.checked);
-  const snapImages = activeSlots.map(i => state.images[i]);
-  const snapKept = activeSlots.map(i => state.keptImages[i]);
-  const snapInfo = activeSlots.map(i => state.imageInfo[i]);
-  const snapFiles = activeSlots.map(i => state.imageFiles[i]);
-  const snapThumb = state.thumbs.find(Boolean) || '';
+  if (apiKey && !note) return toast(t('needPhoto'), 'error');   // a description alone is enough
   const date = selectedDate(), time = mealTime.current();
-  const refs = activeSlots.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [];
   const queueOffline = !IS_CLAUDE && isOffline() && Boolean(apiKey);
-
-  const images = [...snapImages];
-  const imageInfo = activeSlots.map((slot, k) => (snapInfo[k] ? { ...snapInfo[k], slot } : null));
   submitAnalysis.busy = true;
   try {
-    if (hasNutritionLabel) await upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles);
     /** @type {AnalysisJob} */
     const job = {
       id: uid().slice(0, 8), at: Date.now(), date, time, mealType: slotOf(time),
-      note, images, slots: activeSlots, thumb: snapThumb,
-      imageInfo: imageInfo.filter(Boolean), angleCount: images.length,
+      note, images: [], slots: [], thumb: '',
+      imageInfo: [], angleCount: 0,
       lang, mode: db.analysisMode(), status: queueOffline ? 'queued' : 'running',
-      startedAt: Date.now(), refs, hasNutritionLabel
+      startedAt: Date.now(), refs: [], hasNutritionLabel: false
     };
-    const persistedImages = activeSlots
-      .map((slot, k) => ((hasNutritionLabel || slot === CONFIG.image.labelSlot) ? images[k] : (snapKept[k] || images[k])))
-      .filter(Boolean);
-    await enqueuePreparedJob(job, persistedImages, {
+    await enqueuePreparedJob(job, [], {
       queueOffline,
       onCommitted: () => resetCaptureForm()
     });
@@ -429,7 +368,6 @@ function registerServiceWorker() {
 
 /* ── Wiring ─────────────────────────────────────────────────────────── */
 Object.assign(ACTIONS, {
-  'clear-image': el => clearImage(Number(el.dataset.idx)),
   analyze: submitAnalysis,
   'job-cancel': el => cancelJob(el.dataset.id),
   'job-retry': el => retryJob(el.dataset.id),

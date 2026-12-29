@@ -331,15 +331,11 @@ describe('Wave A — API, slots, mediaResolution, search resilience & Stage 2', 
     assert.equal(items[2].cal, 86);
   });
 
-  test('11. submitAnalysis retains 1280px label photo in job snapshot for Retry across reload and preserves slots', async () => {
+  test('11. submitAnalysis retains 1280px label photo in job snapshot for Retry across reload and preserves labelFlags', async () => {
     const dom = {
       '#mealNoteInput': mkStubEl(),
-      '#hasNutritionLabel': mkStubEl({ checked: false }),
       '#mealTimeInput': mkStubEl({ value: '12:00' }),
-      '#selectedDate': mkStubEl({ value: '2026-12-07' }),
-      '#preview0': mkStubEl(), '#preview1': mkStubEl(), '#preview2': mkStubEl(),
-      '#placeholder0': mkStubEl(), '#placeholder1': mkStubEl(), '#placeholder2': mkStubEl(),
-      '#clearBtn0': mkStubEl(), '#clearBtn1': mkStubEl(), '#clearBtn2': mkStubEl()
+      '#selectedDate': mkStubEl({ value: '2026-12-07' })
     };
     const app = loadApp({
       storage: { nutrilens_apikey_v1: 'KEY-1', nutrilens_apimodel_v1: 'gemini-3.5-flash-lite' },
@@ -348,24 +344,33 @@ describe('Wave A — API, slots, mediaResolution, search resilience & Stage 2', 
     const savedCalls = [];
     app.ctx.__saved = savedCalls;
     app.run(`
-      registerPhotoHooks({ saveForJob: (job, imgs) => { globalThis.__saved.push({ id: job.id, slots: job.slots, imgs }); } });
+      registerPhotoHooks({
+        saveForJob: async (job, imgs) => { globalThis.__saved.push({ id: job.id, slots: job.slots, labelFlags: job.labelFlags, imgs }); return true; },
+        deleteDraftPhotos: async () => {}
+      });
+      downscaleDataUrl = async () => ({ data: 'data:image/jpeg;base64,KEPT_0_1024', info: { w: 1024, h: 768 } });
       runJob = () => {};
-      renderUploadSlots = () => {};
+      refreshCaptureUI = () => {};
       renderJobs = () => {};
       toast = () => {};
-      state.images = ['data:image/jpeg;base64,SENT_0_1024', null, 'data:image/jpeg;base64,SENT_2_1280'];
-      state.keptImages = ['data:image/jpeg;base64,KEPT_0_1024', null, 'data:image/jpeg;base64,KEPT_2_1024'];
-      state.imageInfo = [{ w: 1024, h: 768 }, null, { w: 1280, h: 960 }];
-      state.imageFiles = [null, null, null];
-      state.thumbs = ['thumb0', '', 'thumb2'];
+      draftState.groups = [{
+        id: 'g1', time: '12:00', note: '', sharePct: 100,
+        photos: [
+          { pid: 'p0', time: '12:00', isLabel: false, info: { w: 1280, h: 960 } },
+          { pid: 'p1', time: '12:00', isLabel: true, info: { w: 1280, h: 960 } }
+        ]
+      }];
+      draftMem.set('p0', { data: 'data:image/jpeg;base64,RAW_0_1280', thumb: 'thumb0', info: { w: 1280, h: 960 } });
+      draftMem.set('p1', { data: 'data:image/jpeg;base64,SENT_1_1280', thumb: 'thumb1', info: { w: 1280, h: 960 } });
     `);
     await app.get('submitAnalysis')();
     assert.equal(savedCalls.length, 1);
-    assert.deepEqual(plain(savedCalls[0].slots), [0, 2]);
+    assert.deepEqual(plain(savedCalls[0].slots), [0, 1]);
+    assert.deepEqual(plain(savedCalls[0].labelFlags), [false, true]);
     assert.deepEqual(plain(savedCalls[0].imgs), [
       'data:image/jpeg;base64,KEPT_0_1024',
-      'data:image/jpeg;base64,SENT_2_1280'
-    ], 'slot 2 label photo must persist its 1280px sent copy for Retry instead of downgrading to 1024px');
+      'data:image/jpeg;base64,SENT_1_1280'
+    ], 'label photo must persist its 1280px copy for Retry instead of downgrading to 1024px');
   });
 
   test('12. suggest.js uses resolveJobRoute, 2-call outer timeout & round-2 model reuse after round-1 fallback', async () => {

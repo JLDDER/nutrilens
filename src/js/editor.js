@@ -331,7 +331,7 @@ function renderAnalysis() {
       mergeBtn.removeAttribute?.('title');
     }
   }
-  $('#firstResultHint').classList.toggle('hidden', store.has(STORAGE_KEYS.hintResult));
+  $('#firstResultHint').classList.toggle('hidden', db.hasHint(STORAGE_KEYS.hintResult));
   renderRefineState();
   renderAnalysisTotals();
 }
@@ -728,7 +728,7 @@ function removeAnalysisItem(idx) {
   renderAnalysis();
 }
 function finishClearedAnalysis(a) {
-  store.setStr(STORAGE_KEYS.hintResult, '1');
+  db.markHint(STORAGE_KEYS.hintResult);
   if (a.jobId && findJob(a.jobId)) dismissJob(a.jobId);
   abortRefine();
   clearFoodSearch('analysis');
@@ -752,7 +752,7 @@ function saveAnalysisAsMeal() {
   });
   if (!db.addMeal(meal)) {
     state.jobs = state.jobs.filter(j => j.status === 'running' || j.status === 'queued');
-    store.del(STORAGE_KEYS.jobs);
+    db.clearJobs();
     if (state.jobs.length) persistJobs();
     renderJobs();
     if (!db.addMeal(meal)) return;

@@ -140,10 +140,10 @@ function saveDraftMeta() {
   draftMutationSeq++;
   draftState.updatedAt = Date.now();
   if (draftTotalCount() === 0) {
-    store.del(STORAGE_KEYS.draft);
+    db.clearDraft();
     return;
   }
-  if (!IS_CLAUDE && !store.set(STORAGE_KEYS.draft, draftState)) draftStorageDegraded = true;
+  if (!IS_CLAUDE && !db.saveDraft(draftState)) draftStorageDegraded = true;
 }
 
 function findDraftPhoto(pid) {
@@ -224,12 +224,12 @@ function initCaptureDraft() {
   if (IS_CLAUDE) return Promise.resolve();
   return enqueueDraftOp(async () => {
     if (draftTotalCount() > 0) return;
-    const raw = store.get(STORAGE_KEYS.draft, null);
+    const raw = db.draft();
     if (!raw) return;
     const gen = draftGen;
     const parsed = sanitizeDraftMeta(raw);
     const pids = allDraftPids(parsed);
-    if (!pids.length) { store.del(STORAGE_KEYS.draft); return; }
+    if (!pids.length) { db.clearDraft(); return; }
     const loaded = await photoHooks.getDraftPhotos(pids);
     if (gen !== draftGen || draftTotalCount() > 0) return;
     for (const [pid, rec] of loaded) {
@@ -257,7 +257,7 @@ async function clearLocalDraft({ deletePhotos = true } = {}) {
   pendingIngestMode = 'auto';
   draftState = blankDraft();
   draftMem.clear();
-  store.del(STORAGE_KEYS.draft);
+  db.clearDraft();
   if (deletePhotos && (pids.length || discardedPids.length)) {
     await photoHooks.deleteDraftPhotos([...pids, ...discardedPids]);
   }
@@ -1179,7 +1179,7 @@ function focusCaptureTrigger({ openPicker = false } = {}) {
 /** Returns a Set of live draft photo ids referenced by STORAGE_KEYS.draft (consumed by photos.js prune). */
 function activeDraftPhotoIds() {
   const ids = new Set();
-  const d = store.get(STORAGE_KEYS.draft, null);
+  const d = db.draft();
   if (!d || typeof d !== 'object') return ids;
   const add = p => { if (typeof p?.pid === 'string' && p.pid) ids.add(p.pid); };
   if (Array.isArray(d.pool)) d.pool.forEach(add);

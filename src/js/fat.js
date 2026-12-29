@@ -22,8 +22,7 @@
  * ===================================================================== */
 
 /* ── F1. Measured cooking oil ─────────────────────────────────────────── */
-const fr1 = x => Math.round(x * 10) / 10;
-const fmedian = list => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+/* Uses shared round1 / median helpers from js/config.js. */
 
 /** 表 14 (stir-fry / sauté, 5 g oil per 100 g raw): code → [name, the last column = g fat gained per 100 g cooked weight].
  *  The last column is per 100 g AS SERVED (cabbage: 4.6 g per 100 g raw ÷ 0.80 cooked = 5.75 → 5.8). */
@@ -59,7 +58,7 @@ const MEXT_T13 = {
   '10392': ['まあじから揚げ', 79, 9.7, 12.2], '11289': ['もも皮つきから揚げ', 75, -0.7, -1.2], '11290': ['もも皮なしから揚げ', 81, 4.3, 5.1]
 };
 const mextT14 = code => MEXT_T14[code][1];
-const mextT13 = code => { const [, mass, a, c] = MEXT_T13[code]; return c === null ? fr1(a / (mass / 100)) : c; };
+const mextT13 = code => { const [, mass, a, c] = MEXT_T13[code]; return c === null ? round1(a / (mass / 100)) : c; };
 
 /** Measured rows per method (spec 3.3.1 table). Negative values (food lost fat into the pan) count as 0 (#12). */
 const OIL_SOURCES = {
@@ -77,7 +76,7 @@ const OIL_STATS = (() => {
   const out = { plain: { mid: 0, lo: 0, hi: 0, measured: [0], codes: [] } };
   for (const [m, { table, codes }] of Object.entries(OIL_SOURCES)) {
     const raw = codes.map(table === 14 ? mextT14 : mextT13), vals = raw.map(v => Math.max(0, v));
-    out[m] = { mid: fr1(Math.max(0, fmedian(raw))), lo: Math.min(...vals), hi: Math.max(...vals), measured: vals, codes };
+    out[m] = { mid: round1(Math.max(0, median(raw))), lo: Math.min(...vals), hi: Math.max(...vals), measured: vals, codes };
   }
   out.stirfry_cut = { ...out.stirfry_cut, lo: out.stirfry_cut.mid, hi: out.stirfry_cut.mid };            // #1
   out.panfry_starch = { mid: 5, lo: 3, hi: 8, measured: [], codes: [], assumed: 2 };                       // #2: no measurement
@@ -163,8 +162,8 @@ const SAUCE_PROXY = [{ re: /滷汁|肉燥汁|滷肉汁/, row: '肉燥', g: [5, 1
 /** Default cut when the photo cannot show it (spec 2.1, #6): TFND raw fat × cooked ÷ raw ratio (#42: 八訂 ロース 22.7 ÷
  *  19.2 = 1.18, バラ 43.9 ÷ 35.4 = 1.24, other cuts 1.2). Values: fat g per 100 g cooked [range low, centre, range high]. */
 const CUT_FAT = {
-  belly: fr1(33.9 * 1.24), butt: fr1(14.0 * 1.2), loin: fr1(14.4 * 1.18), tenderloin: fr1(5.4 * 1.2), ham: fr1(4.0 * 1.2),
-  mince: fr1(14.6 * 1.2), shank: fr1(5.75 * 1.2), brisket: fr1(29.7 * 1.2)
+  belly: round1(33.9 * 1.24), butt: round1(14.0 * 1.2), loin: round1(14.4 * 1.18), tenderloin: round1(5.4 * 1.2), ham: round1(4.0 * 1.2),
+  mince: round1(14.6 * 1.2), shank: round1(5.75 * 1.2), brisket: round1(29.7 * 1.2)
 };
 const CUT_RULES = [
   { re: /滷肉|肉燥|控肉|焢肉|爌肉/, fat: [CUT_FAT.butt, CUT_FAT.belly, CUT_FAT.belly], cut: '五花' },
@@ -394,9 +393,9 @@ function applyIndividualOil(sub, s, ind, base) {
   if (ind.lo !== undefined) return { lo: ind.lo, mid: ind.mid, hi: ind.hi, src: ind.src };
   if (sub.startsWith('stirfry') && methodMid > 0) {
     return {
-      lo: Math.max(s.lo, fr1(ind.mid * s.lo / methodMid)),
+      lo: Math.max(s.lo, round1(ind.mid * s.lo / methodMid)),
       mid: ind.mid,
-      hi: Math.min(s.hi, fr1(ind.mid * s.hi / methodMid)),
+      hi: Math.min(s.hi, round1(ind.mid * s.hi / methodMid)),
       src: ind.src
     };
   }
@@ -406,8 +405,8 @@ function applyIndividualOil(sub, s, ind, base) {
 function applyLessOil(sub, s, r, context) {
   const m = [...s.measured].sort((a, b) => a - b);
   const lower = m.slice(0, Math.ceil(m.length / 2));
-  const less = sub === 'panfry_skin_fatty' ? 0 : lower.length ? fmedian(lower) : r.lo;
-  const mid = fr1(Math.min(r.mid, less));
+  const less = sub === 'panfry_skin_fatty' ? 0 : lower.length ? median(lower) : r.lo;
+  const mid = round1(Math.min(r.mid, less));
   const lo = context === 'store' ? Math.min(r.lo, mid) : 0;
   return { ...r, lo, mid };
 }
@@ -439,12 +438,12 @@ function oilFor(sub, { name = '', context = 'unknown', sheen = '', separatedOil 
   }
   // Oil sheen: symmetric half-steps towards the measured low / high (#3); not for fried or fatty-skin items, nor rows.
   if (!ind && ['stirfry_veg', 'stirfry_cut', 'panfry_starch'].includes(sub)) {
-    if (sheen === 'none') r.mid = fr1((r.mid + r.lo) / 2);
-    else if (sheen === 'heavy') r.mid = fr1((r.mid + r.hi) / 2);
+    if (sheen === 'none') r.mid = round1((r.mid + r.lo) / 2);
+    else if (sheen === 'heavy') r.mid = round1((r.mid + r.hi) / 2);
   }
   if (lessOil || dryFry) r = applyLessOil(sub, s, r, context);
   r = applyOilUpperBounds(sub, r, context, separatedOil);
-  return { lo: fr1(Math.min(r.lo, r.mid)), mid: fr1(r.mid), hi: fr1(Math.max(r.hi, r.mid)), src: r.src };
+  return { lo: round1(Math.min(r.lo, r.mid)), mid: round1(r.mid), hi: round1(Math.max(r.hi, r.mid)), src: r.src };
 }
 
 /** Majority of categorical votes; three different → the middle level of `order` (#27). Pure. */
@@ -474,6 +473,6 @@ function soupOilGrams(level, diameterCm, drink) {
   const mm = SOUP_OIL_MM[level] || SOUP_OIL_MM.none;
   const d = diameterCm > 5 && diameterCm < 40 ? [diameterCm, diameterCm, diameterCm] : SOUP_BOWL_DEFAULT_CM;
   const share = drink === null || drink === undefined ? SOUP_DRINK : [drink, drink, drink];
-  return [0, 1, 2].map(i => fr1(Math.PI * (d[i] / 2) ** 2 * SOUP_SURFACE[i] * (mm[i] / 10) * 0.92 * share[i]));
+  return [0, 1, 2].map(i => round1(Math.PI * (d[i] / 2) ** 2 * SOUP_SURFACE[i] * (mm[i] / 10) * 0.92 * share[i]));
 }
 const isSoupItem = name => /湯|羹/.test(name) && !/湯包|湯圓|湯匙/.test(name);

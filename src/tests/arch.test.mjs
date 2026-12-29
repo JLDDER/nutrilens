@@ -327,6 +327,7 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
   test('DAG load-order contract: domain.js precedes storage.js and pure layers have zero backward refs to storage/ui/views', () => {
     const idxOf = name => SCRIPTS.indexOf(name);
     assert.ok(idxOf('js/domain.js') >= 0 && idxOf('js/storage.js') >= 0);
+    assert.ok(idxOf('js/config.js') < idxOf('js/fat.js'), 'config.js must load before fat.js so shared math helpers are available');
     assert.ok(idxOf('js/domain.js') < idxOf('js/storage.js'), 'domain.js must load before storage.js');
     assert.ok(idxOf('js/storage.js') < idxOf('js/ai.js'), 'storage.js must load before ai.js');
     assert.ok(idxOf('js/views.js') < idxOf('js/app.js'), 'views.js must load before app.js');
@@ -338,6 +339,18 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
         .replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
       assert.doesNotMatch(code, /\b(?:document|localStorage|indexedDB|renderAll|modal\.open)\b/,
         `${f} must remain pure (no DOM/storage/UI references)`);
+    }
+
+    // Storage encapsulation: only storage.js and cloud.js may call low-level store.* directly; feature/UI modules must go through db.*
+    const featureModules = [
+      'js/ai.js', 'js/views.js', 'js/onboarding.js', 'js/validation.js', 'js/suggest.js',
+      'js/capture.js', 'js/camera.js', 'js/jobs.js', 'js/voice.js', 'js/editor.js',
+      'js/goals-ui.js', 'js/app.js', 'js/photos.js', 'js/share.js'
+    ];
+    for (const f of featureModules) {
+      const code = fs.readFileSync(path.join(srcDir, f), 'utf8')
+        .replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+      assert.doesNotMatch(code, /\bstore\./, `${f} must access persistence via db.* rather than raw store.*`);
     }
   });
 });

@@ -36,9 +36,9 @@ const OB_GUIDE_ITEMS = [
 const OB_STEPS = 4;
 
 const onboarding = {
-  load: () => ({ status: 'done', step: 0, ...store.get(STORAGE_KEYS.onboarding, {}) }),
+  load: () => ({ status: 'done', step: 0, ...db.onboarding() }),
   status: () => onboarding.load().status,
-  save(patch) { store.set(STORAGE_KEYS.onboarding, { ...onboarding.load(), ...patch }); },
+  save(patch) { db.saveOnboarding({ ...onboarding.load(), ...patch }); },
   /** In-memory form state for the current visit (activity aligned with DEFAULT_CALC.activity). */
   form: {
     keyStatus: null, gender: null, age: '', height: '', weight: '',
@@ -112,8 +112,8 @@ function openOnboarding(step = 'welcome', { replay = false } = {}) {
   const isReplay = Boolean(replay || onboarding.status() === 'done');
   if (wasClosed) {
     onboarding.replay = isReplay;
-    const hasCustomSaved = !onboarding.form.gender && store.has(STORAGE_KEYS.calc) && !isDemoProfile(db.calcProfile());
-    if (isReplay || hasCustomSaved || (onboarding.load().step >= 3 && !onboarding.form.gender && store.has(STORAGE_KEYS.calc))) {
+    const hasCustomSaved = !onboarding.form.gender && db.hasCalcProfile() && !isDemoProfile(db.calcProfile());
+    if (isReplay || hasCustomSaved || (onboarding.load().step >= 3 && !onboarding.form.gender && db.hasCalcProfile())) {
       prefillOnboardingForm();
     }
     scrollLock.lock();
@@ -337,7 +337,7 @@ const OB_STEP_VIEWS = {
 
 /** For fresh/non-customized onboarding profiles, lifts fat_pct just enough to meet fatFloorG without overflow. */
 function autoSafeOnboardingFat(candidate, base) {
-  const isFresh = !store.has(STORAGE_KEYS.calc)
+  const isFresh = !db.hasCalcProfile()
     || (!onboarding.replay && onboarding.status() !== 'done'
       && (base.fat_pct === DEFAULT_CALC.fat_pct || onboarding.form.autoFatApplied))
     || (!onboarding.replay && isDemoProfile(base));
@@ -435,10 +435,10 @@ async function onboardingVerifyKey() {
   status.innerHTML = `<span class="text-slate-500 flex items-center gap-1.5">${icon('loader', 'animate-spin')}${t('verifying')}</span>`;
   try {
     const models = await gemini.listModels(key);
-    const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
-    store.setStr(STORAGE_KEYS.apiKey, key);
+    const prevKey = db.rawApiKey().trim();
+    db.saveApiKey(key);
     if (key !== prevKey) { webSearch.reset?.(); modelCooldown.reset?.(); }
-    if (!store.has(STORAGE_KEYS.model)) store.setStr(STORAGE_KEYS.model, AUTO_MODEL);
+    if (!db.hasModelSetting()) db.saveModel(AUTO_MODEL);
     await ensureKeyTier(key, { models, force: true });
     onboarding.form.keyStatus = 'ok'; updateApiDot();
     status.innerHTML = `<span class="text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">${icon('circle-check')}${t('obKeyOk')}</span>`;

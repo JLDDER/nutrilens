@@ -94,8 +94,10 @@ const FOOD_KEY_GROUPS = [
   ['外食複合熟食 (mixed)', ['mixed', 'prepared', 'dish', 'soup']],
   ['醬料飲品與堅果 (topping/drink/nut)', ['topping', 'drink', 'nut', 'sauce', 'oil']]
 ];
+let _groupedFoodKeysCache = null;
 /** Formats FOOD_TABLE keys into deterministic semantic groups covering 100% of rows with 0 duplicates. Pure. */
 function groupedFoodKeys(table = FOOD_TABLE) {
+  if (table === FOOD_TABLE && _groupedFoodKeysCache !== null) return _groupedFoodKeysCache;
   const buckets = FOOD_KEY_GROUPS.map(([label]) => ({ label, keys: [] }));
   const byGroup = new Map();
   FOOD_KEY_GROUPS.forEach(([, groups], i) => groups.forEach(g => byGroup.set(g, buckets[i].keys)));
@@ -106,7 +108,9 @@ function groupedFoodKeys(table = FOOD_TABLE) {
   }
   const lines = buckets.filter(b => b.keys.length).map(b => `  - ${b.label}: ${b.keys.join('、')}`);
   if (other.length) lines.push(`  - 其他 (other): ${other.join('、')}`);
-  return lines.join('\n');
+  const out = lines.join('\n');
+  if (table === FOOD_TABLE) _groupedFoodKeysCache = out;
+  return out;
 }
 
 /**
@@ -432,6 +436,15 @@ function serializeRefineItem(it) {
   if (fromLabel) out.fromLabel = true;
   if (published) out.published = true;
   if (labelKcal > 0) out.labelKcal = labelKcal;
+  const cues = !edited && src?.photoCues && typeof src.photoCues === 'object' ? src.photoCues : null;
+  if (cues) {
+    if (cues.oilSheen) out.oilSheen = cues.oilSheen;
+    if (cues.separatedOil) out.separatedOil = true;
+    if (cues.soupOil) out.soupOil = cues.soupOil;
+    if (cues.bowlDiameterCm > 0) out.bowlDiameterCm = cues.bowlDiameterCm;
+    if (cues.storePackaging) out.storePackaging = true;
+    if (cues.diningSetting) out.diningSetting = cues.diningSetting;
+  }
   return out;
 }
 
@@ -452,10 +465,10 @@ function buildRefinePrompt({
   const system = `You refine an existing Taiwanese meal nutrition estimate based ONLY on the user's follow-up <refinement>.
 Apply these rules the same way every time:
 1. Start from <current_meal> and <current_items>. Apply ONLY the changes requested in <refinement> (portion cuts such as "rice half eaten", removals, item additions, substitutions such as "the right side is dougan not meat", or cooking/skin/oil/sweetness corrections such as "chicken thigh skinless" or "no oil").
-2. Keep every untouched item verbatim: same name, weight, foodKey, method, per-100 g macros (proteinPer100g, carbsPer100g, fatPer100g), fromLabel, published, and labelKcal. Do NOT re-estimate untouched items.
+2. Keep every untouched item verbatim: same name, weight, foodKey, method, per-100 g macros (proteinPer100g, carbsPer100g, fatPer100g), fromLabel, published, and labelKcal, plus any photo cues (oilSheen, separatedOil, soupOil, bowlDiameterCm, storePackaging, diningSetting). Do NOT re-estimate untouched items.
 3. If meal photo(s) are attached, re-check them to verify substituted items, hidden items, portions, or nutrition labels; if no photo is attached, update <current_items> directly from <refinement>.
 4. Composition per 100 g AS SERVED (proteinPer100g + carbsPer100g + fatPer100g MUST be ≤ 100) BEFORE any added cooking or frying oil — the app computes added oil from "method" and <refinement>/<user_note>. For untouched items, preserve their per-100 g macros (p/c/f in <current_items>) and foodKey.
-5. ${METHOD_GUIDE}
+5. For added or modified items only (never override untouched items preserved by rule 2): ${METHOD_GUIDE}
 6. FOOD TABLE (set foodKey ONLY when exact same food and cooking method; else empty):
 ${groupedFoodKeys()}
 7. Branded, chain-restaurant and packaged substitutions: ${PUBLISHED_GUIDE}
@@ -680,7 +693,6 @@ function nutrientsAt(per100, oilPer100, served, extraFat = 0, extraCarbsPer100 =
   return { p, c, f, cal: kcalFromMacros(p, c, f) };
 }
 
-const median = list => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const coarseOf = m => (m.startsWith('deepfry') ? 'deepfry' : m);
 /** Fat per 100 g of FOOD_TABLE rows without added oil in one food group: [min, max] (spec 3.7).
  *  Lean meats & lean fish use `meat_lean` bounds instead of being masked by fatty cuts, so #29 catches double-counted oil. */
@@ -1081,6 +1093,13 @@ function applyConventionsAndLedger(raw, { index = 0, name = String(raw.name || '
     : { lowCal: Math.round(Math.min(lr.loCal, cal)), highCal: Math.round(Math.max(lr.hiCal, cal)) };
   const asCooked = !!food?.asCooked && (!rowOil || !!rowOil.keep);
   const kind = fromLabel ? 'label' : label ? 'published' : food ? 'table' : 'model';
+  const photoCues = {};
+  if (raw.oilSheen && raw.oilSheen !== 'unclear') photoCues.oilSheen = raw.oilSheen;
+  if (raw.separatedOil === true) photoCues.separatedOil = true;
+  if (raw.soupOil && raw.soupOil !== 'none') photoCues.soupOil = raw.soupOil;
+  if (num(raw.bowlDiameterCm) > 0) photoCues.bowlDiameterCm = round1(num(raw.bowlDiameterCm));
+  if (raw.storePackaging === true) photoCues.storePackaging = true;
+  if (raw.diningSetting && raw.diningSetting !== 'unclear') photoCues.diningSetting = raw.diningSetting;
   const item = {
     name, weight, p: n.p, c: n.c, f: n.f, cal,
     src: { kind, key: food?.key || '', srcName: food?.srcName || '',
@@ -1092,6 +1111,7 @@ function applyConventionsAndLedger(raw, { index = 0, name = String(raw.name || '
       cut, drizzleG: lr.drizzleG, sauceOilG: lr.sauceOilG, soupOilG: lr.soupOilG,
       uncertain: !!(uncertain || weightDisagreed || weightCapped || labelCal.uncertain),
       weightDisagreed: !!weightDisagreed, weightCapped: !!weightCapped, oilInModel,
+      ...(Object.keys(photoCues).length ? { photoCues } : {}),
       ...(labelCal.adopted ? { labelKcal: labelCal.labelKcal } : {}),
       ...(labelCal.labelKcalMismatch ? { labelKcalMismatch: labelCal.labelKcalMismatch } : {}),
       inPackage: raw.inPackage === true, portionText: String(raw.portionText || '').slice(0, 40), estimates },

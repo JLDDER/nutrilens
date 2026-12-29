@@ -323,9 +323,15 @@ const db = {
     return Array.isArray(v) ? v.map(sanitizeJob).filter(Boolean) : [];
   },
   saveJobs: list => store.set(STORAGE_KEYS.jobs, list),
+  clearJobs: () => store.del(STORAGE_KEYS.jobs),
 
   /** The Claude build needs no key: a fixed stand-in keeps every "is a key set?" check true. */
   apiKey: () => (IS_CLAUDE ? 'claude' : store.str(STORAGE_KEYS.apiKey).trim()),
+  rawApiKey: () => store.str(STORAGE_KEYS.apiKey),
+  saveApiKey: key => store.setStr(STORAGE_KEYS.apiKey, key),
+  hasModelSetting: () => store.has(STORAGE_KEYS.model),
+  saveModel: model => store.setStr(IS_CLAUDE ? STORAGE_KEYS.claudeModel : STORAGE_KEYS.model, model),
+  clearApiKey: () => { store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); },
   /** User's model preference: 'auto' (default when unset) or a concrete pinned model ID. */
   modelSetting: () => {
     if (IS_CLAUDE) return claudeAI.validModel(store.str(STORAGE_KEYS.claudeModel));
@@ -343,6 +349,39 @@ const db = {
   },
   /** Precise is the default (validation: ~89% vs ~77% kcal accuracy); only an explicit choice selects standard. */
   analysisMode: () => (store.str(STORAGE_KEYS.analysisMode) === 'standard' ? 'standard' : 'precise'),
+  saveAnalysisMode: mode => store.setStr(STORAGE_KEYS.analysisMode, mode === 'standard' ? 'standard' : 'precise'),
+  theme: (fallback = 'light') => store.str(STORAGE_KEYS.theme, fallback),
+  saveTheme: th => store.setStr(STORAGE_KEYS.theme, th),
+  saveLang: l => store.setStr(STORAGE_KEYS.lang, l),
+  setCleared: on => (on ? store.setStr(STORAGE_KEYS.cleared, 'true') : store.del(STORAGE_KEYS.cleared)),
+  hasCalcProfile: () => store.has(STORAGE_KEYS.calc),
+  lastBackup: () => store.str(STORAGE_KEYS.lastBackup),
+  photoRetention: () => (store.str(STORAGE_KEYS.photoRetention) === 'forever' ? 'forever' : 'days'),
+  savePhotoRetention: v => store.setStr(STORAGE_KEYS.photoRetention, v === 'forever' ? 'forever' : 'days'),
+  hasHint: key => store.has(key),
+  markHint: key => store.setStr(key, '1'),
+  reminders: () => { const v = store.get(STORAGE_KEYS.reminders, {}); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; },
+  patchReminders: patch => store.set(STORAGE_KEYS.reminders, { ...db.reminders(), ...patch }),
+  clearReminders: () => store.del(STORAGE_KEYS.reminders),
+  draft: () => store.get(STORAGE_KEYS.draft, null),
+  saveDraft: data => store.set(STORAGE_KEYS.draft, data),
+  clearDraft: () => store.del(STORAGE_KEYS.draft),
+  onboarding: () => store.get(STORAGE_KEYS.onboarding, {}),
+  saveOnboarding: data => store.set(STORAGE_KEYS.onboarding, data),
+  suggestPrefs: () => sanitizeSuggestPrefs(store.get(STORAGE_KEYS.suggestPrefs, {})),
+  saveSuggestPrefs: patch => store.set(STORAGE_KEYS.suggestPrefs, { ...db.suggestPrefs(), ...patch }),
+  suggestCache: () => store.get(STORAGE_KEYS.suggestCache, null),
+  saveSuggestCache: data => store.set(STORAGE_KEYS.suggestCache, data),
+  clearSuggestData: () => { store.del(STORAGE_KEYS.suggestPrefs); store.del(STORAGE_KEYS.suggestCache); },
+  validationCases: () => { const v = store.get(STORAGE_KEYS.validation, []); return Array.isArray(v) ? v : []; },
+  saveValidationCases: list => store.set(STORAGE_KEYS.validation, list),
+  clearValidation: () => store.del(STORAGE_KEYS.validation),
+  searchOff: () => store.str(STORAGE_KEYS.searchOff),
+  saveSearchOff: raw => store.setStr(STORAGE_KEYS.searchOff, raw),
+  clearSearchOff: () => store.del(STORAGE_KEYS.searchOff),
+  modelCooldown: () => store.get(STORAGE_KEYS.modelCooldown, null),
+  saveModelCooldown: data => store.set(STORAGE_KEYS.modelCooldown, data),
+  clearModelCooldown: () => store.del(STORAGE_KEYS.modelCooldown),
   perfLog: () => perfLog.all(),
   recordPerf: record => perfLog.push(record)
 };

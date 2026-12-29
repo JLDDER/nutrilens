@@ -27,6 +27,8 @@ function pickLatestFreeFlash(models = []) {
 /** True for strictly paid-only Gemini models (no free tier: 4-neon, 4-carbon, 4-argon, 3.1-pro). Pure. */
 const isPaidOnlyModel = model => {
   const id = String(model || '').trim();
+  const entry = modelCatalogEntry(id);
+  if (entry) return entry.paidOnly;
   return id === CONFIG.gemini.autoRoutes.probeModel
     || /^gemini-4-(?:neon|carbon|argon)\b/i.test(id)
     || /^gemini-3\.1-pro\b/i.test(id);
@@ -45,6 +47,8 @@ function isPaidOnlyQuotaError(err) {
 /** Safe per-model timeout: Gemini 4 models need 120 s for thinking and Google Search instead of 30 s. Pure. */
 function modelTimeoutFor(model) {
   const id = String(model || '').trim();
+  const entry = modelCatalogEntry(id);
+  if (entry?.timeoutMs) return entry.timeoutMs;
   const { paidWithLabel, paidNoLabel } = CONFIG.gemini.autoRoutes;
   if (isPaidOnlyModel(id) || /^gemini-4/i.test(id)) {
     return Math.max(paidWithLabel.timeoutMs, paidNoLabel.timeoutMs);
@@ -203,6 +207,16 @@ const stripMediaResolution = parts => (Array.isArray(parts) ? parts : []).map(p 
  */
 function thinkingAttemptsFor(model, overrideLevel = null) {
   const level = typeof overrideLevel === 'string' && ['low', 'medium', 'high', 'xhigh'].includes(overrideLevel) ? overrideLevel : null;
+  const family = modelCatalogEntry(model)?.thinking;
+  if (family === 'budget0') return [{ thinkingBudget: 0 }, null];
+  if (family === 'level4') {
+    const primary = { thinkingLevel: level || 'low' };
+    return primary.thinkingLevel !== 'low' ? [primary, { thinkingLevel: 'low' }, null] : [primary, null];
+  }
+  if (family === 'level3') {
+    if (!level) return [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
+    return level !== 'low' ? [{ thinkingLevel: level }, { thinkingLevel: 'low' }, null] : [{ thinkingLevel: 'low' }, null];
+  }
   if (/gemini-2\.5-pro/.test(model)) return [{ thinkingBudget: 128 }, null];
   if (/gemini-2\.5/.test(model)) return [{ thinkingBudget: 0 }, null];
   if (/gemini-4|gemini-3\.8|gemini-3(\.1)?-pro/.test(model)) {
@@ -274,7 +288,7 @@ const NUTRITION_TASK = {
  *  Stored as JSON { hash, until } (backward-compatibly reads legacy numeric timestamp strings). */
 const webSearch = {
   available(key = db.apiKey()) {
-    const raw = store.str(STORAGE_KEYS.searchOff);
+    const raw = db.searchOff();
     if (!raw) return true;
     const now = Date.now();
     if (/^\d+$/.test(raw.trim())) return !(Number(raw) > now);
@@ -289,9 +303,9 @@ const webSearch = {
     } catch { return true; }
   },
   turnOff(key = db.apiKey()) {
-    store.setStr(STORAGE_KEYS.searchOff, JSON.stringify({ hash: keyHash(key), until: Date.now() + CONFIG.gemini.searchOffHours * 3600_000 }));
+    db.saveSearchOff(JSON.stringify({ hash: keyHash(key), until: Date.now() + CONFIG.gemini.searchOffHours * 3600_000 }));
   },
-  reset() { store.del(STORAGE_KEYS.searchOff); }
+  reset() { db.clearSearchOff(); }
 };
 
 /** Purely reorders a fallback queue: healthy models first in original priority, cooled models at tail by earliest expiry. */
@@ -324,7 +338,7 @@ const modelCooldown = {
     if (IS_CLAUDE) return {};
     const hash = keyHash(key);
     if (!hash) return {};
-    const raw = store.get(STORAGE_KEYS.modelCooldown, null);
+    const raw = db.modelCooldown();
     if (!raw || raw.hash !== hash || !raw.until || typeof raw.until !== 'object') return {};
     const active = {};
     for (const [m, ts] of Object.entries(raw.until)) {
@@ -338,7 +352,7 @@ const modelCooldown = {
     if (!(ms > 0) || !hash) return 0;
     const active = this.get(key, now);
     active[model] = Math.max(active[model] || 0, now + ms);
-    store.set(STORAGE_KEYS.modelCooldown, { hash, until: active });
+    db.saveModelCooldown({ hash, until: active });
     return ms;
   },
   clearModel(key, model, now = Date.now()) {
@@ -348,10 +362,10 @@ const modelCooldown = {
     const active = this.get(key, now);
     if (!(model in active)) return;
     delete active[model];
-    if (Object.keys(active).length) store.set(STORAGE_KEYS.modelCooldown, { hash, until: active });
-    else store.del(STORAGE_KEYS.modelCooldown);
+    if (Object.keys(active).length) db.saveModelCooldown({ hash, until: active });
+    else db.clearModelCooldown();
   },
-  reset() { store.del(STORAGE_KEYS.modelCooldown); }
+  reset() { db.clearModelCooldown(); }
 };
 
 /** Tracks whether the page became hidden during one request so OS background socket drops never trip cooldowns. */

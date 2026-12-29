@@ -45,7 +45,7 @@ function applyTheme(theme, notify = false) {
   state.theme = theme === 'dark' ? 'dark' : 'light';
   const isDark = state.theme === 'dark';
   const scheme = isDark ? 'dark' : 'light dark';
-  store.setStr(STORAGE_KEYS.theme, state.theme);
+  db.saveTheme(state.theme);
   document.documentElement.classList.toggle('dark', isDark);
   if (document.documentElement.style) document.documentElement.style.colorScheme = scheme;
   $$('meta[name="color-scheme"]').forEach(m => m.setAttribute('content', scheme));
@@ -58,7 +58,7 @@ function applyTheme(theme, notify = false) {
 }
 function applyLanguage(next) {
   lang = next === 'en' ? 'en' : 'zh';
-  store.setStr(STORAGE_KEYS.lang, lang);
+  db.saveLang(lang);
   applyI18n(); renderAll(); renderAnalysis(); renderCalc();
   renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest(); renderVoiceButton();
   if (modal.isOpen('apiModal')) { fillModelSelect([], modalModel()); renderTierStatus(); }
@@ -224,11 +224,11 @@ function openRefManager() {
 
 /* 10.8 Data management */
 function clearAll() {
-  store.setStr(STORAGE_KEYS.cleared, 'true');
+  db.setCleared(true);
   db.saveMeals([]); db.saveWeights([]); db.saveWaists([]); db.saveFavs([]);
   db.saveScaleRefs([]); db.saveScaleRefsOn([]);
-  store.del(STORAGE_KEYS.suggestPrefs); store.del(STORAGE_KEYS.suggestCache); store.del(STORAGE_KEYS.validation);
-  store.del(STORAGE_KEYS.reminders);
+  db.clearSuggestData(); db.clearValidation();
+  db.clearReminders();
   apiUsage.clear(); fxCache.clear(); modelCooldown.reset(); perfLog.clear();
   db.saveCalcProfile({ ...DEFAULT_CALC });
   db.resetGoals(goalsFromMacros(computeMacros(DEFAULT_CALC)));
@@ -256,7 +256,7 @@ function clearAll() {
 }
 /** Additive: real records stay; the demo can be removed again with "Remove demo data". */
 function restoreDemo() {
-  store.del(STORAGE_KEYS.cleared);
+  db.setCleared(false);
   clearToasts({ keepAction: false });
   seedDemo(); modal.close(); toast(t('demoReloaded')); renderAll();
 }
@@ -291,7 +291,7 @@ function renderTierStatus({ detecting = false } = {}) {
   box.classList.toggle('hidden', IS_CLAUDE);
   if (IS_CLAUDE) return;
   const keyInput = $('#apiKeyInput');
-  const key = (keyInput ? keyInput.value : store.str(STORAGE_KEYS.apiKey)).trim();
+  const key = (keyInput ? keyInput.value : db.rawApiKey()).trim();
   const cached = key ? keyTierCache.get(key) : null;
   const tier = detecting ? 'unknown' : (cached?.tier || 'unknown');
   const freeFlash = cached?.freeFlash || CONFIG.gemini.defaultModel;
@@ -336,7 +336,7 @@ function onModelSelectInput(el) {
   syncApiDirty();
 }
 function openApiModal(_id, opts = {}) {
-  const key = store.str(STORAGE_KEYS.apiKey);
+  const key = db.rawApiKey();
   $('#apiKeyInput').value = key; $('#apiVerifyStatus').classList.add('hidden');
   setPasswordVisible($('#apiKeyInput'), $('#apiKeyEyeBtn'), false);
   fillModelSelect([], db.modelSetting());
@@ -388,7 +388,7 @@ async function redetectTier() {
   if (!key) { toast(t('needKey'), 'error'); return; }
   const btn = $('#redetectTierBtn'), spinner = $('#redetectTierIcon');
   if (btn) btn.disabled = true;
-  spinner?.classList.add('animate-spin');
+  spinner?.classList?.add('animate-spin');
   renderTierStatus({ detecting: true });
   try {
     const models = await gemini.listModels(key).catch(() => null);
@@ -400,7 +400,7 @@ async function redetectTier() {
       : res?.tier === 'free' ? t('tierUpdatedFree', { m: freeFlash })
       : t('tierUpdatedUnknown', { m: freeFlash }));
   } finally {
-    spinner?.classList.remove('animate-spin');
+    spinner?.classList?.remove('animate-spin');
     if (btn) btn.disabled = false;
   }
 }
@@ -408,21 +408,21 @@ function saveApiSettings() {
   const model = modalModel();
   dirtyGuard.clear('apiModal');
   if (IS_CLAUDE) {
-    store.setStr(STORAGE_KEYS.claudeModel, model);
-    store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
+    db.saveModel(model);
+    db.saveAnalysisMode($('#analysisModeSelect').value);
     modal.close(); toast(t('keySaved', { m: claudeAI.label(model) })); return;
   }
-  const prevKey = store.str(STORAGE_KEYS.apiKey).trim();
+  const prevKey = db.rawApiKey().trim();
   const key = $('#apiKeyInput').value.trim();
-  store.setStr(STORAGE_KEYS.apiKey, key); store.setStr(STORAGE_KEYS.model, model);
+  db.saveApiKey(key); db.saveModel(model);
   if (key !== prevKey) { webSearch.reset(); modelCooldown.reset(); }
-  store.setStr(STORAGE_KEYS.analysisMode, $('#analysisModeSelect').value === 'precise' ? 'precise' : 'standard');
+  db.saveAnalysisMode($('#analysisModeSelect').value);
   if (key && !keyTierCache.get(key)) ensureKeyTier(key).then(() => renderTierStatus()).catch(() => {});
   updateApiDot(); modal.close(); renderBanner();
   toast(t('keySaved', { m: model === AUTO_MODEL ? t('modelAutoTag') : model }));
 }
 function clearApiKey() {
-  store.del(STORAGE_KEYS.apiKey); store.del(STORAGE_KEYS.model); keyTierCache.clear(); webSearch.reset(); modelCooldown.reset();
+  db.clearApiKey(); keyTierCache.clear(); webSearch.reset(); modelCooldown.reset();
   $('#apiKeyInput').value = ''; $('#apiVerifyStatus').classList.add('hidden');
   dirtyGuard.clear('apiModal');
   renderTierStatus();
@@ -534,10 +534,7 @@ Object.assign(ACTIONS, {
   'switch-data-tab': el => switchDataTab(el.dataset.dataTab),
   'jump-date': el => jumpToDate(el.dataset.date),
   'open-modal': el => (MODAL_OPENERS[el.dataset.modal] || modal.open)(el.dataset.modal),
-  'shoot-meal': () => {                                    // the draft or empty plate in the day strip
-    if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: !hasLocalDraftPhotos() });
-    else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' }); $('[data-upload="0"]')?.click?.(); }
-  },
+  'shoot-meal': () => focusCaptureTrigger({ openPicker: !hasLocalDraftPhotos() }),
   'close-modal': el => modal.requestClose(el?.closest?.('.modal')?.id),
   'toggle-theme': () => applyTheme(state.theme === 'dark' ? 'light' : 'dark', true),
   'toggle-lang': () => applyLanguage(lang === 'zh' ? 'en' : 'zh'),
@@ -572,7 +569,7 @@ Object.assign(ACTIONS, {
   'clear-cooldown': () => { modelCooldown.reset(); toast(t('cooldownCleared')); renderDiagStats(); },
   'reset-usage': el => confirmTwice(el, 'confirmResetUsageBtn', () => { apiUsage.clear(); toast(t('usageResetDone')); renderDiagStats(); }),
   'clear-demo': () => { clearDemoData(); clearToasts({ keepAction: false }); toast(t('demoCleared')); renderAll(); },
-  'dismiss-hint': () => { store.setStr(STORAGE_KEYS.hintResult, '1'); $('#firstResultHint').classList.add('hidden'); },
+  'dismiss-hint': () => { db.markHint(STORAGE_KEYS.hintResult); $('#firstResultHint').classList.add('hidden'); },
   // API settings
   'verify-key': () => verifyKey(false),
   'redetect-tier': redetectTier,
@@ -844,8 +841,7 @@ function bindEvents() {
   document.addEventListener('click', e => { if (justFocused && e.target === justFocused) justFocused.select(); justFocused = null; }, true);
   document.addEventListener('change', e => {
     const el = e.target;
-    if (el.dataset.upload !== undefined) handleImage(el.files[0], Number(el.dataset.upload), el);
-    else if (el.dataset.draftShare) setDraftGroupShare(el.dataset.draftShare, el.value);
+    if (el.dataset.draftShare) setDraftGroupShare(el.dataset.draftShare, el.value);
     else if (el.dataset.draftCustomShare) setDraftGroupCustomShare(el.dataset.draftCustomShare, el.value, { commit: true, el });
     else if (el.dataset.valPhoto !== undefined) onValidationPhoto(el);
     else if (el.id === 'valRuns' || el.id === 'valStd' || el.id === 'valPre' || el.id === 'valHasLabel') updateValidationCost();
@@ -908,7 +904,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   mealTime.reset();
   bindEvents();
   applyI18n();
-  applyTheme(store.str(STORAGE_KEYS.theme, document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
+  applyTheme(db.theme(document.documentElement.classList.contains('dark') ? 'dark' : 'light'));
   updateApiDot();
   renderOfflineBadge();
   renderVoiceButton();

@@ -143,7 +143,7 @@ async function loadPhotos(id) {
   inFlight.set(id, p);
   return p;
 }
-const photoRetention = () => (store.str(STORAGE_KEYS.photoRetention) === 'forever' ? 'forever' : 'days');
+const photoRetention = () => db.photoRetention();
 
 /** Collects active `draft-<pid>` keys from capture.js so startup prune never deletes live drafts. */
 function activeDraftPhotoKeys() {
@@ -407,7 +407,7 @@ const photos = {
     } catch { $('#photoUsage').textContent = t('photoUnavailable'); }
   },
   onRetentionChange(el) {
-    store.setStr(STORAGE_KEYS.photoRetention, el.value === 'forever' ? 'forever' : 'days');
+    db.savePhotoRetention(el.value);
     (el.value === 'forever' ? Promise.resolve() : photos.prune()).then(photos.renderSettings);
     photos.scheduleCloudSync();
   }

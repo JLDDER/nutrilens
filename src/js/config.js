@@ -53,6 +53,24 @@ const STORAGE_KEYS = {
 
 const AUTO_MODEL = 'auto';
 
+/** Single source of truth for Gemini model options, paid-only status, per-model timeouts, thinking family and USD/1M pricing. */
+const MODEL_CATALOG = [
+  { id: 'gemini-4-hydrogen', option: true, paidOnly: false, timeoutMs: 120_000, thinking: 'level4', price: { in: 1.5, out: 7.5, cached: 0.15 } },
+  { id: 'gemini-4-neon', option: true, paidOnly: true, timeoutMs: 120_000, thinking: 'level4', price: { in: 3.0, out: 15.0, cached: 0.3 } },
+  { id: 'gemini-4-carbon', option: false, paidOnly: true, timeoutMs: 120_000, thinking: 'level4', price: { in: 3.0, out: 15.0, cached: 0.3 } },
+  { id: 'gemini-4-argon', option: false, paidOnly: true, timeoutMs: 120_000, thinking: 'level4', price: { in: 3.0, out: 15.0, cached: 0.3 } },
+  { id: 'gemini-3.8-flash', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'level4', price: { in: 0.75, out: 3.75, cached: 0.075 } },
+  { id: 'gemini-3.6-flash', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'level3', price: { in: 0.75, out: 3.75, cached: 0.075 } },
+  { id: 'gemini-3.5-flash-lite', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'level3', price: { in: 0.3, out: 2.5, cached: 0.03 } },
+  { id: 'gemini-3.1-flash-lite', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'level3', price: { in: 0.3, out: 2.5, cached: 0.03 } },
+  { id: 'gemini-3.1-pro', option: false, paidOnly: true, timeoutMs: 120_000, thinking: 'level4', price: { in: 2.0, out: 12.0, cached: 0.2 } },
+  { id: 'gemini-3-flash-preview', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'level3', price: { in: 0.5, out: 3.0, cached: 0.05 } },
+  { id: 'gemini-2.5-flash-lite', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'budget0', price: { in: 0.1, out: 0.4, cached: 0.01 } },
+  { id: 'gemini-2.5-flash', option: true, paidOnly: false, timeoutMs: 30_000, thinking: 'budget0', price: { in: 0.3, out: 2.5, cached: 0.03 } }
+];
+const MODEL_CATALOG_MAP = new Map(MODEL_CATALOG.map(m => [m.id, m]));
+const modelCatalogEntry = id => MODEL_CATALOG_MAP.get(String(id || '').trim().toLowerCase()) || null;
+
 const CONFIG = {
   gemini: {
     apiBase: 'https://generativelanguage.googleapis.com/v1beta',
@@ -70,10 +88,8 @@ const CONFIG = {
       voice: { model: 'gemini-3.5-flash-lite', thinkingLevel: 'low', timeoutMs: 15_000 },
       freeFlashPattern: /^gemini-(\d+(?:\.\d+)?)-flash$/
     },
-    /** Shown in the model picker even before the key has been verified. */
-    modelOptions: ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.6-flash',
-      'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview',
-      'gemini-2.5-flash-lite', 'gemini-2.5-flash'],
+    /** Shown in the model picker even before the key has been verified (derived from MODEL_CATALOG). */
+    modelOptions: MODEL_CATALOG.filter(m => m.option).map(m => m.id),
     /** Tried in order ONLY after the selected model fails (429 / 5xx / network / no answer
      *  within modelTimeoutMs). A request answered in time costs exactly one request. */
     backupModels: ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
@@ -101,18 +117,8 @@ const CONFIG = {
     searchOffHours: 12,
     /** Auto-mode per-model circuit breaker cooldowns (ms): busy = 5xx/timeout, quota = 429, dailyQuota = PerDay 429. */
     cooldown: { busyMs: 10 * 60_000, quotaMs: 15 * 60_000, dailyQuotaMs: 60 * 60_000 },
-    /** Paid-tier list prices (USD per 1M tokens: input, output incl. thoughts, cached input). */
-    pricing: {
-      'gemini-4-neon': { in: 3.0, out: 15.0, cached: 0.3 },
-      'gemini-4-hydrogen': { in: 1.5, out: 7.5, cached: 0.15 },
-      'gemini-3.8-flash': { in: 0.75, out: 3.75, cached: 0.075 },
-      'gemini-3.6-flash': { in: 0.75, out: 3.75, cached: 0.075 },
-      'gemini-3.5-flash-lite': { in: 0.3, out: 2.5, cached: 0.03 },
-      'gemini-3.1-flash-lite': { in: 0.3, out: 2.5, cached: 0.03 },
-      'gemini-3-flash-preview': { in: 0.5, out: 3.0, cached: 0.05 },
-      'gemini-2.5-flash': { in: 0.3, out: 2.5, cached: 0.03 },
-      'gemini-2.5-flash-lite': { in: 0.1, out: 0.4, cached: 0.01 }
-    },
+    /** Paid-tier list prices (USD per 1M tokens: input, output incl. thoughts, cached input; derived from MODEL_CATALOG). */
+    pricing: Object.fromEntries(MODEL_CATALOG.map(m => [m.id, m.price])),
     /** Open-source zero-key daily USD->TWD FX endpoint (Frankfurter v2) with offline fallback. */
     fx: { url: 'https://api.frankfurter.dev/v2/rate/USD/TWD', fallbackTwd: 32, timeoutMs: 4_000 },
     /** Local daily usage ledger retention window (days). */
@@ -275,12 +281,6 @@ const MACROS = [
   { id: 'C', field: 'c', dot: 'bg-amber-500', bar: 'bg-amber-500', label: 'macroCarbs' },
   { id: 'F', field: 'f', dot: 'bg-sky-500', bar: 'bg-sky-500', label: 'macroFat' }
 ];
-/** Photo slots. Only the main one is shown at first; the optional ones appear after a photo is chosen. */
-const UPLOAD_SLOTS = [
-  { icon: 'camera', tone: 'emerald', title: 'angle1Title', desc: 'angle1Desc', main: true },
-  { icon: 'box', tone: 'sky', title: 'angle2Title' },
-  { icon: 'ruler', tone: 'amber', title: 'angle3Title' }
-];
 /** Meal periods by hour, [from, to). Anything else is "late night". */
 const MEAL_PERIODS = [
   { from: 5, to: 11, label: 'periodBreakfast', tone: 'amber' },
@@ -344,6 +344,7 @@ const cleanText = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(
 const num = (v, fallback = 0) => { const n = parseFloat(v); return Number.isFinite(n) ? n : fallback; };
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round1 = n => Math.round(n * 10) / 10;
+const median = list => { const s = [...list].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const NUM_FMT = new Intl.NumberFormat('en-US');
 const fmtNum = n => NUM_FMT.format(Number(n));
 const prefersReducedMotion = () => !!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;

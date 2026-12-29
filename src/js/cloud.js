@@ -515,17 +515,13 @@ if (typeof registerCloudPhotos === 'function') {
         map[id] = present ? ts : -ts;
         store.setStr(STORAGE_KEYS.photoCloud, JSON.stringify(map));
       },
-      /** A JPEG data URL at most `px` on its long side (releases canvas & image buffers immediately). */
+      /** A JPEG data URL at most `px` on its long side (reuses encodeImage to release canvas & image buffers). */
       shrink: (src, px, quality) => new Promise((resolve, reject) => {
         const img = new Image();
         const release = () => { img.onload = img.onerror = null; img.src = ''; };
         img.onload = () => {
-          const k = Math.min(1, px / Math.max(img.width, img.height));
-          const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
-          try {
-            c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-            resolve(c.toDataURL('image/jpeg', quality));
-          } catch (err) { reject(err); } finally { c.width = 0; c.height = 0; release(); }
+          try { resolve(encodeImage(img, px, quality).data); }
+          catch (err) { reject(err); } finally { release(); }
         };
         img.onerror = err => { release(); reject(err); };
         img.src = src;

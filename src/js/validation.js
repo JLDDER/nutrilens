@@ -12,8 +12,8 @@ const validation = {
   images: [null, null, null], infos: [null, null, null], files: [null, null, null],
   hasNutritionLabel: false, ctrl: null, progress: '',
   opts: { std: true, pre: true, runs: 3 },
-  cases: () => store.get(STORAGE_KEYS.validation, []),
-  save: list => store.set(STORAGE_KEYS.validation, list.slice(-60))
+  cases: () => db.validationCases(),
+  save: list => db.saveValidationCases(list.slice(-60))
 };
 
 /** Mean, error and spread per mode for one test case. Pure (unit-tested). */
@@ -194,24 +194,32 @@ function renderValidation() {
     </div>` : `<p class="text-xs text-slate-500">${t('valEmpty')}</p>`}`;
   updateValidationCost();
 }
+function validationRoute() {
+  if (IS_CLAUDE) return resolveAnalysisRoute({ setting: db.model(), isClaude: true });
+  const setting = db.modelSetting();
+  const cached = keyTierCache.get();
+  return resolveAnalysisRoute({
+    setting: setting === AUTO_MODEL ? AUTO_MODEL : db.model(),
+    tier: cached?.tier, freeFlash: cached?.freeFlash,
+    hasNutritionLabel: validation.hasNutritionLabel
+  });
+}
 function validationDisplayModel() {
   if (IS_CLAUDE) return claudeAI.label(db.model(), true);
-  const setting = db.modelSetting();
-  if (setting === AUTO_MODEL) {
-    const cached = keyTierCache.get();
-    return resolveAnalysisRoute({ setting, tier: cached?.tier, freeFlash: cached?.freeFlash,
-      hasNutritionLabel: validation.hasNutritionLabel }).model;
-  }
-  return db.model();
+  return db.modelSetting() === AUTO_MODEL ? validationRoute().model : db.model();
 }
 function updateValidationCost() {
   syncValidationOpts();
+  const route = validationRoute();
   const noteEl = $('#valModelNote');
   if (noteEl) noteEl.textContent = t('valModelNote', { m: validationDisplayModel() });
   const el = $('#valCost'); if (!el) return;
   const { runs, std, pre } = validation.opts;
-  el.textContent = t(IS_CLAUDE ? 'claudeValCost' : 'valCost', { main: runs * ((std ? 1 : 0) + (pre ? 1 : 0)), lite: pre ? runs * 2 : 0,
-    n: runs * ((std ? 1 : 0) + (pre ? 3 : 0)) });
+  const wp = resolveWeightPlan({ mainModel: route.model, routeKind: route.routeKind, freeModel: route.freeModel });
+  const extraPerPre = Array.isArray(wp?.models) ? wp.models.length : 0;
+  const main = runs * ((std ? 1 : 0) + (pre ? 1 : 0));
+  const lite = pre ? runs * extraPerPre : 0;
+  el.textContent = t(IS_CLAUDE ? 'claudeValCost' : 'valCost', { main, lite, n: main + lite });
 }
 function openValidation() { modal.close(); renderValidation(); modal.open('validateModal'); }
 async function onValidationPhoto(el) {

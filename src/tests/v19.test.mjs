@@ -310,3 +310,86 @@ describe('v19 Phase 0 — CRITICAL state, transaction, trust-boundary, A11y & ca
     assert.match(css, /\.meal-swipe-more\s*\{[^}]*display:\s*inline-flex/, '.meal-swipe-more must default to display: inline-flex');
   });
 });
+
+describe('v19 Phase 2B — MODEL_CATALOG pricing, dynamic validation cost, and Refine photoCues fidelity', () => {
+  test('MODEL_CATALOG derives Gemini 4 carbon/argon and 3.1-pro pricing, timeouts, paid-only flags, and thinking floors', () => {
+    const app = loadApp();
+    const pricingForModel = app.get('pricingForModel');
+    const isPaidOnlyModel = app.get('isPaidOnlyModel');
+    const modelTimeoutFor = app.get('modelTimeoutFor');
+    const thinkingAttemptsFor = app.get('thinkingAttemptsFor');
+
+    for (const id of ['gemini-4-carbon', 'gemini-4-argon', 'gemini-3.1-pro', 'gemini-4-neon', 'gemini-4-hydrogen']) {
+      const p = plain(pricingForModel(id));
+      assert.ok(p && p.in > 0 && p.out > 0, `${id} must resolve non-null pricing`);
+    }
+    assert.equal(isPaidOnlyModel('gemini-4-carbon'), true);
+    assert.equal(isPaidOnlyModel('gemini-4-argon'), true);
+    assert.equal(isPaidOnlyModel('gemini-3.8-flash'), false);
+    assert.equal(modelTimeoutFor('gemini-4-carbon'), 120_000);
+    assert.equal(modelTimeoutFor('gemini-3.5-flash-lite'), 30_000);
+    assert.deepEqual(plain(thinkingAttemptsFor('gemini-4-neon', 'medium')).map(x => x?.thinkingLevel ?? null), ['medium', 'low', null]);
+    assert.deepEqual(plain(thinkingAttemptsFor('gemini-4-carbon', 'high')).map(x => x?.thinkingLevel ?? null), ['high', 'low', null]);
+  });
+
+  test('updateValidationCost computes exact call count from resolveWeightPlan (auto 1× cascade vs pinned 2× Flash-Lite)', () => {
+    const els = {
+      '#valModelNote': { textContent: '' },
+      '#valCost': { textContent: '' },
+      '#valStd': { checked: false },
+      '#valPre': { checked: true },
+      '#valRuns': { value: '3' },
+      '#valHasLabel': { checked: false }
+    };
+    const doc = {
+      addEventListener() {}, removeEventListener() {},
+      documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-TW' },
+      querySelector: sel => els[sel] || null, querySelectorAll: () => [],
+      getElementById: id => els['#' + id] || null, createElement: () => ({}), hidden: false, title: ''
+    };
+    const app = loadApp({
+      storage: { nutrilens_apikey_v1: 'PAID-KEY-VAL', nutrilens_apimodel_v1: 'auto' },
+      globals: { document: doc }
+    });
+    // Paid auto: resolveWeightPlan uses 1× Hydrogen cascade per precise run -> 3 main + 3 extra
+    app.get('keyTierCache').set('PAID-KEY-VAL', { tier: 'paid', freeFlash: 'gemini-3.8-flash' });
+    app.get('updateValidationCost')();
+    assert.match(els['#valCost'].textContent, /主模型 3 次、份量重估 3 次/, `paid auto 3× precise should show 3 main + 3 extra, got: ${els['#valCost'].textContent}`);
+
+    // Pinned non-G4 model: resolveWeightPlan uses 2× parallel Flash-Lite per precise run -> 3 main + 6 extra
+    app.get('db').saveModel('gemini-3.6-flash');
+    app.get('updateValidationCost')();
+    assert.match(els['#valCost'].textContent, /主模型 3 次、份量重估 6 次/, `pinned 3.6-flash 3× precise should show 3 main + 6 extra, got: ${els['#valCost'].textContent}`);
+  });
+
+  test('combinePrecise attaches non-trivial photoCues onto item.src and serializeRefineItem forwards them to buildRefinePrompt', () => {
+    const app = loadApp();
+    const items = plain(app.get('combinePrecise')([{
+      name: '麻辣牛肉湯', method: 'plain', foodType: 'other', fatSource: 'sauce',
+      weight: 300, proteinPer100g: 3, carbsPer100g: 2, fatPer100g: 4,
+      oilSheen: 'heavy', separatedOil: true, soupOil: 'thick', bowlDiameterCm: 18,
+      storePackaging: true, diningSetting: 'store'
+    }]));
+    const soup = items[0];
+    assert.deepEqual(soup.src.photoCues, {
+      oilSheen: 'heavy', separatedOil: true, soupOil: 'thick',
+      bowlDiameterCm: 18, storePackaging: true, diningSetting: 'store'
+    });
+    const serialized = plain(app.get('serializeRefineItem')(soup));
+    assert.equal(serialized.oilSheen, 'heavy');
+    assert.equal(serialized.separatedOil, true);
+    assert.equal(serialized.soupOil, 'thick');
+    assert.equal(serialized.bowlDiameterCm, 18);
+    assert.equal(serialized.storePackaging, true);
+    assert.equal(serialized.diningSetting, 'store');
+
+    const prompt = plain(app.get('buildRefinePrompt')({
+      currentName: '牛肉麵', currentItems: [soup], instruction: '只喝一半湯', photoCount: 1
+    }));
+    assert.match(prompt.user, /"soupOil":"thick"/);
+    assert.match(prompt.user, /"separatedOil":true/);
+    assert.match(prompt.user, /"bowlDiameterCm":18/);
+    assert.match(prompt.system, /never override untouched items preserved by rule 2/);
+  });
+});
+

@@ -39,43 +39,9 @@ const macroBarTemplate = m => `
     </div>
   </div>`;
 
-const uploadSlotTemplate = (s, i) => `
-  <div class="relative ${s.main ? 'col-span-2' : 'hidden'}" data-slot="${i}">
-    <label
-      class="border-2 border-dashed
-             ${s.main ? 'border-emerald-400 dark:border-emerald-700 h-36 sm:h-40' : 'border-slate-300 dark:border-night-border h-24'}
-             hover:border-emerald-500 rounded-xl p-3 flex flex-col items-center
-             justify-center cursor-pointer transition bg-slate-50/60
-             dark:bg-night-panel/50 overflow-hidden relative
-             focus-within:border-emerald-600 dark:focus-within:border-emerald-400
-             focus-within:ring-2 focus-within:ring-emerald-600/40 dark:focus-within:ring-emerald-400/50">
-      <input type="file" accept="image/*" class="sr-only" data-upload="${i}" />
-      <img id="preview${i}" class="absolute inset-0 w-full h-full object-cover hidden" alt="" />
-      <div id="placeholder${i}" class="text-center">
-        <div
-          class="${s.main ? 'w-12 h-12 text-xl' : 'w-8 h-8'} mx-auto rounded-full
-                 ${TONE_CLASSES[s.tone]} flex items-center justify-center mb-1.5">${icon(s.icon)}</div>
-        <div class="${s.main ? 'text-base' : 'text-sm'} font-bold" data-i18n="${s.title}"></div>
-        ${s.desc ? `<div class="text-sm text-slate-500 mt-0.5" data-i18n="${s.desc}"></div>` : ''}
-      </div>
-    </label>
-    <button type="button" id="clearBtn${i}" data-action="clear-image" data-idx="${i}" data-i18n-aria-label="removePhoto"
-      class="hidden absolute top-2 right-2 w-11 h-11 sm:w-9 sm:h-9 bg-slate-900/70
-             hover:bg-rose-600 text-white rounded-full items-center justify-center
-             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400">${icon('x')}</button>
-  </div>`;
-/** Syncs the unified capture tray (v17) and optional scale-ref / legacy label rows. */
+/** Syncs the unified capture tray (v17) and optional scale-ref row. */
 function renderUploadSlots(opts) {
-  const hasLegacy = state.images.some(Boolean);
-  const hasDraft = typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos();
-  if (typeof renderCaptureTray === 'function' && !hasLegacy) {
-    renderCaptureTray(opts);
-  } else {
-    UPLOAD_SLOTS.forEach((s, i) => { if (!s.main) $(`[data-slot="${i}"]`)?.classList?.toggle('hidden', !hasLegacy); });
-  }
-  const labelRow = $('#labelHintRow');
-  if (labelRow) labelRow.classList.toggle('hidden', !hasLegacy);
-  if (!hasLegacy && !hasDraft) { const cb = $('#hasNutritionLabel'); if (cb) cb.checked = false; }
+  if (typeof renderCaptureTray === 'function') renderCaptureTray(opts);
   renderRefRow();
 }
 
@@ -126,7 +92,6 @@ const calcModeButton = m => `<button type="button" data-action="calc-mode" data-
 function renderStaticTemplates() {
   $('#macroBars').innerHTML = MACROS.map(macroBarTemplate).join('');
   if (typeof renderCaptureTray === 'function') renderCaptureTray();
-  else $('#uploadSlots').innerHTML = UPLOAD_SLOTS.map(uploadSlotTemplate).join('');
   const modes = $('#calcModes');
   if (modes) modes.innerHTML = CALC_UI_MODES.map(calcModeButton).join('');
   $('#calcBody').innerHTML = CALC_SLIDERS.body.map(calcSliderTemplate).join('') + activitySelectTemplate();
@@ -508,10 +473,10 @@ function renderTimeline(dayMeals, allMeals = null) {
     if (det) det.open = true;
   });
   const blocked = (typeof onboardingOpen === 'function' && onboardingOpen()) || (typeof modal !== 'undefined' && modal.top());
-  if (!blocked && !store.has(STORAGE_KEYS.hintSwipe) && !prefersReducedMotion()) {
+  if (!blocked && !db.hasHint(STORAGE_KEYS.hintSwipe) && !prefersReducedMotion()) {
     const firstFg = $('#timeline .meal-swipe-fg');
     if (firstFg) {
-      store.setStr(STORAGE_KEYS.hintSwipe, '1');
+      db.markHint(STORAGE_KEYS.hintSwipe);
       setTimeout(() => {
         if (!firstFg.isConnected || firstFg.closest('.meal-swipe')?.classList.contains('is-swiped')) return;
         firstFg.style.transform = 'translate3d(-34px, 0, 0)';
@@ -528,7 +493,7 @@ function renderTimeline(dayMeals, allMeals = null) {
 /** True when Adaptive TDEE has an actionable suggestion and at least 7 days passed since the last check-in. */
 function adaptiveCheckinDue(res, today = todayStr()) {
   if (!res || res.status !== 'ready' || !res.needsAdjustment) return false;
-  const last = store.get(STORAGE_KEYS.reminders, {}).adaptiveCheckinAt || '';
+  const last = db.reminders().adaptiveCheckinAt || '';
   return !DATE_RE.test(last) || daysBetween(last, today) >= 7;
 }
 
@@ -976,7 +941,7 @@ const refManageRowTemplate = r => `
 /** Chips under the photos: shown once there is a photo, as the references only go with photos. */
 function renderRefRow() {
   const row = $('#refRow'); if (!row) return;
-  const anyPhoto = state.images.some(Boolean) || (typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos());
+  const anyPhoto = typeof hasLocalDraftPhotos === 'function' && hasLocalDraftPhotos();
   row.classList.toggle('hidden', !anyPhoto);
   const refs = db.scaleRefs(), on = new Set(db.scaleRefsOn());
   row.innerHTML = refs.length
@@ -1010,7 +975,7 @@ function renderCloudStatus() {
 function renderBackupStatus() {
   renderCloudStatus();
   const el = $('#backupStatus'); if (!el) return;
-  const last = store.str(STORAGE_KEYS.lastBackup);
+  const last = db.lastBackup();
   if (!DATE_RE.test(last)) { el.textContent = t('backupNever'); return; }
   const n = daysBetween(last, todayStr());
   el.textContent = n === 0 ? t('backupToday') : t('backupLast', { d: last.slice(5).replace('-', '/'), n });
@@ -1038,19 +1003,19 @@ const BANNER_STATES = [
 /** Days since the last backup (or since the first real record when there was none), when a reminder is due. */
 function backupReminder() {
   return backupReminderDue({
-    meals: db.meals(), lastBackup: store.str(STORAGE_KEYS.lastBackup),
-    snoozedUntil: store.get(STORAGE_KEYS.reminders, {}).backupSnoozedUntil
+    meals: db.meals(), lastBackup: db.lastBackup(),
+    snoozedUntil: db.reminders().backupSnoozedUntil
   });
 }
 /** The weight the goals were calculated with vs the latest real weight, when they differ by enough. */
 function recalcReminder() {
   return recalcReminderDue({
     weights: db.weights(), profile: db.calcProfile(),
-    snoozedAt: store.get(STORAGE_KEYS.reminders, {}).recalcSnoozedAt
+    snoozedAt: db.reminders().recalcSnoozedAt
   });
 }
 function snoozeReminder(patch) {
-  store.set(STORAGE_KEYS.reminders, { ...store.get(STORAGE_KEYS.reminders, {}), ...patch });
+  db.patchReminders(patch);
   renderBanner();
 }
 const bannerItemTemplate = banner => `<div
