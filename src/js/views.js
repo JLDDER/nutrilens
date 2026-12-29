@@ -356,6 +356,8 @@ function mealItemsGridHtml(items) {
 }
 
 function mealCardTemplate(m, isFavorite) {
+  const isToday = m.date ? m.date === todayStr() : state.viewDate === todayStr();
+  const logLabel = isToday ? t('swipeLogAgain') : t('swipeLogToday');
   const macroPills = `
     <span class="flex flex-wrap gap-1.5 text-xs mono">
       <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">P ${m.p} g</span>
@@ -392,7 +394,7 @@ function mealCardTemplate(m, isFavorite) {
         </div>
         <div class="flex items-center justify-between sm:justify-end gap-1 shrink-0 pt-0.5 sm:pt-0">
           <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base sm:mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
-          <div class="flex items-center gap-1 -mr-1 sm:mr-0">
+          <div class="flex items-center gap-0.5">
             <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
               class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
                      hover:bg-slate-100 dark:hover:bg-night-hover
@@ -408,10 +410,7 @@ function mealCardTemplate(m, isFavorite) {
                      focus-ring"
               title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
             <button type="button" data-action="swipe-toggle" data-id="${esc(m.id)}" aria-expanded="false"
-              class="meal-swipe-more w-11 h-11 sm:w-10 sm:h-10 items-center justify-center rounded-lg
-                     hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                     hover:text-emerald-600 dark:hover:text-emerald-400
-                     focus-ring"
+              class="meal-swipe-more w-11 h-11 sm:w-10 sm:h-10 items-center justify-center rounded-lg focus-ring"
               title="${t('mealMoreActions')}" aria-label="${t('mealMoreActions')}">${icon('dots', 'text-lg')}</button>
           </div>
         </div>
@@ -421,19 +420,22 @@ function mealCardTemplate(m, isFavorite) {
     </div>
     <div class="meal-swipe-actions" role="group" aria-label="${esc(t('mealMoreActions'))}">
       <button type="button" data-action="log-again" data-id="${esc(m.id)}"
-        class="meal-swipe-btn bg-emerald-600 hover:bg-emerald-700
-               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
-        ${icon('plus', 'text-base')}<span>${t('swipeLogToday')}</span>
+        class="meal-swipe-btn bg-emerald-100 hover:bg-emerald-200/80 text-emerald-800 border border-emerald-200
+               dark:bg-emerald-900 dark:hover:bg-emerald-800 dark:text-emerald-200 dark:border-emerald-700
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+        ${icon('plus', 'text-base shrink-0')}<span class="whitespace-pre-line text-center">${esc(logLabel)}</span>
       </button>
       <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
-        class="meal-swipe-btn bg-slate-600 dark:bg-slate-500 hover:bg-slate-700 dark:hover:bg-slate-400
-               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
-        ${icon('pencil', 'text-base')}<span>${t('swipeEdit')}</span>
+        class="meal-swipe-btn bg-sky-50 hover:bg-sky-100 text-sky-700 border border-sky-200
+               dark:bg-sky-900 dark:hover:bg-sky-800 dark:text-sky-200 dark:border-sky-700
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-600 dark:focus-visible:ring-sky-300">
+        ${icon('pencil', 'text-base shrink-0')}<span>${t('swipeEdit')}</span>
       </button>
       <button type="button" data-action="delete-meal" data-id="${esc(m.id)}"
-        class="meal-swipe-btn bg-rose-600 hover:bg-rose-700
+        class="meal-swipe-btn bg-rose-600 hover:bg-rose-700 text-white border border-rose-600
+               dark:bg-rose-700 dark:hover:bg-rose-600 dark:text-rose-50 dark:border-rose-600
                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
-        ${icon('trash', 'text-base')}<span>${t('delete')}</span>
+        ${icon('trash', 'text-base shrink-0')}<span>${t('delete')}</span>
       </button>
     </div>
   </article>`;

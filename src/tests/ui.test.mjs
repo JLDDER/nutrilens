@@ -1656,15 +1656,22 @@ describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', ()
     assert.doesNotMatch(dashEls.calorieStatusBadge.textContent, /300/, 'over badge must not duplicate the 300 kcal hero number');
     assert.equal(dashEls.calorieStatusBadge.textContent, a.get('t')('statusOverTarget'));
 
-    // 4. Meal card header keeps only fav/share (+ desktop ⋯ toggle); swipe tray holds log-again, edit-meal & delete-meal
-    const cardHtml = a.get('mealCardTemplate')({ id: 'm1', time: '12:00', name: '雞胸便當', angleCount: 1, cal: 500, p: 40, c: 50, f: 12, items: [] }, false);
+    // 4. Meal card header keeps only fav/share (+ ⋯ toggle with no negative margin / sticky touch hover); swipe tray holds Scheme C + Copy 3A
+    const cardHtml = a.get('mealCardTemplate')({ id: 'm1', date: today, time: '12:00', name: '雞胸便當', angleCount: 1, cal: 500, p: 40, c: 50, f: 12, items: [] }, false);
     const [fgHtml, trayHtml = ''] = cardHtml.split('class="meal-swipe-actions"');
     assert.doesNotMatch(fgHtml, /data-action="(delete-meal|edit-meal)"/, 'meal card foreground header must not show delete or edit buttons');
+    assert.doesNotMatch(fgHtml, /-mr-1/, 'meal card action icons must not protrude past .meal-swipe-fg with -mr-1');
     assert.match(fgHtml, /data-action="fav-meal"/);
     assert.match(fgHtml, /data-action="share-meal"/);
     assert.match(trayHtml, /data-action="log-again"/);
     assert.match(trayHtml, /data-action="edit-meal"/);
     assert.match(trayHtml, /data-action="delete-meal"/);
+    assert.match(trayHtml, /bg-emerald-100[\s\S]*dark:bg-emerald-900/, 'log-again button uses Scheme C celadon tint');
+    assert.match(trayHtml, /bg-sky-50[\s\S]*dark:bg-sky-900/, 'edit-meal button uses Scheme C muted sky tint');
+    assert.match(trayHtml, /bg-rose-600[\s\S]*dark:bg-rose-700/, 'delete-meal button uses Scheme C terracotta brick');
+    assert.match(trayHtml, />再記一次<\/span>/, 'today meal uses single-line 再記一次');
+    const pastHtml = a.get('mealCardTemplate')({ id: 'm2', date: '2025-01-01', time: '12:00', name: '舊餐', angleCount: 0, cal: 400, p: 30, c: 40, f: 10, items: [] }, false);
+    assert.match(pastHtml, /whitespace-pre-line[^>]*>今天\n再記一次<\/span>/, 'past-date meal uses two-line 今天\\n再記一次');
     assert.equal((cardHtml.match(/data-action="edit-meal"/g) || []).length, 1, 'meal card must have only one edit-meal button');
 
     // 5. Key guide images include explicit width and height to prevent CLS

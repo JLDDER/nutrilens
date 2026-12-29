@@ -377,31 +377,31 @@ html.dark .fav-chip.is-pressing {
 .meal-swipe-fg.is-dragging { transition: none; will-change: transform; }
 .meal-swipe-actions {
   position: absolute;
-  top: 6px;
-  bottom: 6px;
-  right: 0;
+  top: 8px;
+  bottom: 8px;
+  right: 1px;
   z-index: 0;
-  width: 198px;
+  width: 200px;
   display: flex;
   align-items: stretch;
-  border-radius: 12px;
-  overflow: hidden;
+  gap: 4px;
 }
 .meal-swipe-btn {
   flex: 1 1 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
   padding: 8px 4px;
-  font-size: 11px;
+  border-radius: 10px;
+  font-size: 12px;
   font-weight: 700;
-  line-height: 1.2;
-  color: #FFFFFF;
-  transition: filter 150ms ease;
+  line-height: 1.25;
+  transition: background-color 150ms ease, filter 120ms ease;
 }
-.meal-swipe-btn:active { filter: brightness(0.92); }
+.meal-swipe-btn:active { filter: brightness(0.94); }
 .meal-swipe:has(details[open]) .meal-swipe-btn {
   justify-content: flex-start;
   padding-top: 28px;
@@ -409,15 +409,32 @@ html.dark .fav-chip.is-pressing {
 .meal-swipe-more {
   display: inline-flex;
   opacity: 0.72;
+  color: #646F6A;
   transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
 }
-.meal-swipe.is-swiped .meal-swipe-more,
+html.dark .meal-swipe-more { color: #9AABA3; }
 .meal-swipe-more:focus-visible,
-.meal-swipe-more:active { opacity: 1; }
+.meal-swipe-more:active {
+  opacity: 1;
+  color: #3F6E5E;
+}
+html.dark .meal-swipe-more:focus-visible,
+html.dark .meal-swipe-more:active { color: #76AE98; }
+.meal-swipe.is-swiped .meal-swipe-more {
+  opacity: 1;
+  color: #3F6E5E;
+  background-color: transparent;
+}
+html.dark .meal-swipe.is-swiped .meal-swipe-more {
+  color: #76AE98;
+  background-color: transparent;
+}
 @media (hover: hover) and (pointer: fine) {
   .meal-swipe-more { opacity: 0.35; }
   .meal-swipe:hover .meal-swipe-more,
   .meal-swipe:focus-within .meal-swipe-more,
   .meal-swipe.is-swiped .meal-swipe-more { opacity: 1; }
+  .meal-swipe-more:hover { background-color: #E1E8E3; color: #3F6E5E; }
+  html.dark .meal-swipe-more:hover { background-color: #2E3C36; color: #76AE98; }
 }
 

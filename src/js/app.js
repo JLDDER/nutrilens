@@ -652,7 +652,7 @@ function bindFavoriteLongPress() {
   });
 }
 
-const MEAL_SWIPE = { width: 198, openPx: 66, closeDragPx: 44, edgeGuard: 20, lockPx: 10, suppressMs: 450 };
+const MEAL_SWIPE = { width: 210, openPx: 66, closeDragPx: 44, edgeGuard: 20, lockPx: 10, suppressMs: 450 };
 let openSwipeCard = null;
 let suppressSwipeClickUntil = 0;
 
