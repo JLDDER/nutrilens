@@ -175,7 +175,7 @@ function armVoiceTimers() {
 async function startGeminiVoice() {
   if (IS_CLAUDE || typeof ai?.transcribeMealAudio !== 'function') return;
   if (isOffline()) { toast(t('voiceOffline'), 'error'); return; }
-  if (!db.apiKey()) { toast(t('voiceNeedKey'), 'error'); MODAL_OPENERS.apiModal(); return; }
+  if (!db.apiKey()) { toast(t('voiceNeedKey'), 'error'); MODAL_OPENERS.apiModal('apiModal', { keepToast: true }); return; }
   const gen = ++voiceCtrl.gen;
   Object.assign(voiceCtrl, { starting: true, aborted: false, overSize: false, chunks: [], totalBytes: 0 });
   renderVoiceButton();

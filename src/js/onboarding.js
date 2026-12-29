@@ -495,7 +495,7 @@ function finishOnboarding(shoot) {
   closeOnboarding();
   toast(t('obDone'));
   if (shoot) {
-    if (typeof openCaptureChoice === 'function') openCaptureChoice({ mode: 'auto' });
+    if (typeof openCaptureChoice === 'function') openCaptureChoice({ mode: 'auto', keepToast: true });
     else if (typeof focusCaptureTrigger === 'function') focusCaptureTrigger({ openPicker: true });
     else { $('#uploadSlots')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' }); $('[data-upload="0"]')?.click?.(); }
   }

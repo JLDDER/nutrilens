@@ -485,12 +485,12 @@ async function mergeAnalysisIntoExisting(el) {
       if (newPhotoId) photoHooks.removeById(newPhotoId);
       return;
     }
-    const merged = mergeAnalysisIntoMeal(freshTarget, addition, { lang });
+    const merged = sanitizeMeal(mergeAnalysisIntoMeal(freshTarget, addition, { lang }));
     if (photoRes?.photoId) {
       merged.photoId = photoRes.photoId;
       if (photoRes.count) merged.angleCount = Math.min(CONFIG.photos.maxPerMeal, Math.max(merged.angleCount, photoRes.count));
     }
-    const mergedSnap = JSON.stringify(merged);
+    const mergedSnap = canonicalJson(merged);
     if (!db.saveMeals(latestMeals.map(m => (m.id === freshTarget.id ? merged : m)))) {
       if (newPhotoId) photoHooks.removeById(newPhotoId);
       return;
@@ -504,10 +504,9 @@ async function mergeAnalysisIntoExisting(el) {
       run: () => {
         const cur = db.meals();
         const idx = cur.findIndex(m => m.id === freshTarget.id);
-        if (idx >= 0 && JSON.stringify(cur[idx]) === mergedSnap) {
-          cur[idx] = freshTarget;
-          db.saveMeals(cur);
-        }
+        if (idx < 0 || canonicalJson(cur[idx]) !== mergedSnap) return;
+        cur[idx] = freshTarget;
+        if (!db.saveMeals(cur)) return;
         if (createdPhotoId) photoHooks.removeById(createdPhotoId);
         if (!state.analysis) {
           state.analysis = analysisSnap;
@@ -568,7 +567,7 @@ function quickLogFavorite(idx) {
   const mult = state.favHalf ? 0.5 : 1;
   const meal = mealFromFavorite(fav, selectedDate(), mealTime.current(), mult);
   const undo = undoable().track('meals', [meal.id]);              // tracked as "did not exist" → Undo removes it
-  db.addMeal(meal);
+  if (!db.addMeal(meal)) return;
   if (state.favHalf) state.favHalf = false;
   mealTime.reset(); renderAll();
   // A second tap on the same chip is often a mis-tap: say so, next to the Undo button
@@ -866,7 +865,7 @@ function saveWeight(rawValue, date = selectedDate()) {
   const v = parseFloat(rawValue);
   if (!Number.isFinite(v) || v < CONFIG.weight.min || v > CONFIG.weight.max) { toast(t('weightInvalid'), 'error'); return false; }
   const kg = round1(v);
-  db.upsertWeight(date, kg);
+  if (!db.upsertWeight(date, kg)) return false;
   clearToasts({ keepAction: false });
   return kg;
 }
@@ -888,7 +887,7 @@ function logWeightFromForm() {
 /** Removes the weight recorded on the selected date, with Undo. */
 function deleteWeightForDate(date = selectedDate()) {
   const list = db.weights(), entry = list.find(w => w.date === date); if (!entry) return;
-  db.saveWeights(list.filter(w => w.date !== date));
+  if (!db.saveWeights(list.filter(w => w.date !== date))) return;
   renderAll();
   toast(t('weightDeleted', { d: date.slice(5).replace('-', '/') }), 'success', { label: t('undo'), run: () => {
     if (!db.weights().some(w => w.date === date)) db.saveWeights([...db.weights(), entry].sort((a, b) => a.date.localeCompare(b.date)));
@@ -899,7 +898,7 @@ function saveWaist(rawValue, date = selectedDate()) {
   const v = parseFloat(rawValue);
   if (!Number.isFinite(v) || v < CONFIG.waist.min || v > CONFIG.waist.max) { toast(t('waistInvalid'), 'error'); return false; }
   const cm = round1(v);
-  db.upsertWaist(date, cm);
+  if (!db.upsertWaist(date, cm)) return false;
   clearToasts({ keepAction: false });
   return cm;
 }
@@ -1157,11 +1156,13 @@ function clearAll() {
   clearFoodSearch('analysis');
   const refineInp = $('#refineInput'); if (refineInp) refineInp.value = '';
   state.analysis = null; renderAnalysis();
+  state.suggest?.ctrl?.abort?.('USER');
   state.suggest = null;
   validation.ctrl?.abort?.('USER');
   validation.images = [null, null, null]; validation.infos = [null, null, null];
   validation.files = [null, null, null]; validation.hasNutritionLabel = false;
   const weightInput = $('#dailyWeightInput'); if (weightInput) weightInput.value = '';
+  const waistInput = $('#dailyWaistInput'); if (waistInput) waistInput.value = '';
   clearToasts({ keepAction: false });
   modal.close(); toast(t('cleared')); renderAll();
   renderRefRow();
@@ -1249,7 +1250,7 @@ function onModelSelectInput(el) {
   renderTierStatus();
   syncApiDirty();
 }
-function openApiModal() {
+function openApiModal(_id, opts = {}) {
   const key = store.str(STORAGE_KEYS.apiKey);
   $('#apiKeyInput').value = key; $('#apiVerifyStatus').classList.add('hidden');
   setPasswordVisible($('#apiKeyInput'), $('#apiKeyEyeBtn'), false);
@@ -1263,7 +1264,7 @@ function openApiModal() {
     renderTierStatus();
   }
   dirtyGuard.reset('apiModal', apiDraftSnapshot());
-  modal.open('apiModal');
+  modal.open('apiModal', opts);
   if (!IS_CLAUDE && key.trim().length > 10) verifyKey(true);
 }
 let verifyKeySeq = 0;
@@ -1717,6 +1718,7 @@ function bindFavoriteLongPress() {
   };
   document.addEventListener('pointerup', end);
   document.addEventListener('pointercancel', end);
+  window.addEventListener('blur', clear);
   document.addEventListener('scroll', () => { if (lp && !lp.fired) clear(); }, true);
   document.addEventListener('contextmenu', e => {
     const chip = e.target?.closest?.('#favoritesList [data-action="quick-log"]');
@@ -1757,20 +1759,33 @@ function toggleSwipeCard(mealId) {
 
 function bindTimelineSwipe() {
   let sw = null;
+  const finishSwipe = cancelled => {
+    if (!sw) return;
+    const cur = sw;
+    sw = null;
+    cur.fg.classList.remove('is-dragging');
+    if (cur.axis !== 'x') return;
+    suppressSwipeClickUntil = Date.now() + MEAL_SWIPE.suppressMs;
+    if (cancelled) { setSwipeCard(cur.card, cur.startOffset < 0); return; }
+    const shouldOpen = cur.startOffset === 0
+      ? cur.curOffset <= -MEAL_SWIPE.openPx
+      : cur.curOffset <= -(MEAL_SWIPE.width - MEAL_SWIPE.closeDragPx);
+    setSwipeCard(cur.card, shouldOpen);
+  };
   document.addEventListener('touchstart', e => {
-    if (!e.touches || e.touches.length !== 1) { sw = null; return; }
+    if (!e.touches || e.touches.length !== 1) { if (sw) finishSwipe(true); return; }
     const card = e.target?.closest?.('#timeline .meal-swipe');
     if (!card) {
       if (openSwipeCard && !e.target?.closest?.('.meal-swipe-actions')) closeOpenSwipeCard();
-      sw = null;
+      if (sw) finishSwipe(true);
       return;
     }
-    if (e.target?.closest?.('.meal-swipe-actions')) { sw = null; return; }
+    if (e.target?.closest?.('.meal-swipe-actions')) { if (sw) finishSwipe(true); return; }
     const t0 = e.touches[0], vw = window.innerWidth || 9999;
-    if (t0.clientX < MEAL_SWIPE.edgeGuard || t0.clientX > vw - MEAL_SWIPE.edgeGuard) { sw = null; return; }
+    if (t0.clientX < MEAL_SWIPE.edgeGuard || t0.clientX > vw - MEAL_SWIPE.edgeGuard) { if (sw) finishSwipe(true); return; }
     if (openSwipeCard && openSwipeCard !== card) closeOpenSwipeCard();
     const fg = $('.meal-swipe-fg', card);
-    if (!fg) { sw = null; return; }
+    if (!fg) { if (sw) finishSwipe(true); return; }
     const startOffset = card.classList.contains('is-swiped') ? -MEAL_SWIPE.width : 0;
     sw = { card, fg, startX: t0.clientX, startY: t0.clientY, startOffset, curOffset: startOffset, axis: null };
   }, { passive: true });
@@ -1794,19 +1809,6 @@ function bindTimelineSwipe() {
     sw.curOffset = off;
     sw.fg.style.transform = `translate3d(${off}px, 0, 0)`;
   }, { passive: false });
-  const finishSwipe = cancelled => {
-    if (!sw) return;
-    const cur = sw;
-    sw = null;
-    cur.fg.classList.remove('is-dragging');
-    if (cur.axis !== 'x') return;
-    suppressSwipeClickUntil = Date.now() + MEAL_SWIPE.suppressMs;
-    if (cancelled) { setSwipeCard(cur.card, cur.startOffset < 0); return; }
-    const shouldOpen = cur.startOffset === 0
-      ? cur.curOffset <= -MEAL_SWIPE.openPx
-      : cur.curOffset <= -(MEAL_SWIPE.width - MEAL_SWIPE.closeDragPx);
-    setSwipeCard(cur.card, shouldOpen);
-  };
   document.addEventListener('touchend', () => finishSwipe(false), { passive: true });
   document.addEventListener('touchcancel', () => finishSwipe(true), { passive: true });
   document.addEventListener('click', e => {

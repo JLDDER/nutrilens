@@ -423,7 +423,7 @@ function serializeRefineItem(it) {
   const macros = refineItemPer100(it, w, hasBase);
   const foodKey = edited ? '' : promptData(src?.key || it.foodKey || '');
   const rawMethod = src?.method || it.method;
-  const method = hasBase && COOK_METHODS[rawMethod] ? rawMethod : 'plain';
+  const method = hasBase && Object.hasOwn(COOK_METHODS, rawMethod) ? rawMethod : 'plain';
   const fromLabel = !edited && (src?.kind === 'label' || it.fromLabel === true);
   const published = !edited && !fromLabel && (src?.kind === 'published' || it.published === true);
   const labelKcal = refineItemLabelKcal(it, w, fromLabel);
@@ -494,12 +494,18 @@ function searchNorm(s) {
   for (const ch of base) out += VARIANT_MAP.get(ch) || ch;
   return out;
 }
-const FOOD_SEARCH_INDEX = FOOD_TABLE.map((row, idx) => ({
-  row, idx,
-  keyNorm: searchNorm(row.key),
-  aliasNorms: (row.aliases || []).map(searchNorm),
-  cal: kcalFromMacros(row.p, row.c, row.f)
-}));
+let _foodSearchIndex = null;
+function getFoodSearchIndex() {
+  if (!_foodSearchIndex) {
+    _foodSearchIndex = FOOD_TABLE.map((row, idx) => ({
+      row, idx,
+      keyNorm: searchNorm(row.key),
+      aliasNorms: (row.aliases || []).map(searchNorm),
+      cal: kcalFromMacros(row.p, row.c, row.f)
+    }));
+  }
+  return _foodSearchIndex;
+}
 /** Ranks one indexed FOOD_TABLE entry against normalized query `q` (lower tier = stronger match, -1 = miss). Pure. */
 function scoreFoodSearch(entry, q, tokens) {
   const { keyNorm, aliasNorms } = entry;
@@ -519,7 +525,7 @@ function searchFoods(query, limit = 8) {
   if (!q || !(limit > 0)) return [];
   const tokens = raw.split(/\s+/).map(searchNorm).filter(Boolean);
   const hits = [];
-  for (const entry of FOOD_SEARCH_INDEX) {
+  for (const entry of getFoodSearchIndex()) {
     const tier = scoreFoodSearch(entry, q, tokens);
     if (tier >= 0) hits.push({ entry, tier });
   }
@@ -649,7 +655,7 @@ function votedOil(votes, info, ctx) {
 }
 /** [low, typical, high] g of oil per 100 g served for a method and food type (suggestions, prompt notes). */
 function cookOil(method, foodType, name = '') {
-  const o = oilFor(subMethod(COOK_METHODS[method] ? method : 'plain', { name, foodType }), { name });
+  const o = oilFor(subMethod(Object.hasOwn(COOK_METHODS, method) ? method : 'plain', { name, foodType }), { name });
   return [o.lo, o.mid, o.hi];
 }
 
@@ -760,8 +766,8 @@ function resolveItemWeight(raw, { index = 0, name = String(raw.name || '').slice
 
 /** Merges photo cooking-method votes with note cooking words and dish rules (spec 3.1-2, 3.3.2, 3.3.5). Pure. */
 function resolveMethodVotes(raw, { index, name, context, seg, rule, ruleApplies, methodSets, mainWeight = 1 }) {
-  const mainMethod = COOK_METHODS[raw.method] ? raw.method : 'plain';
-  const otherMethods = methodSets.map(ms => ms?.[index]).filter(m => COOK_METHODS[m]);
+  const mainMethod = Object.hasOwn(COOK_METHODS, raw.method) ? raw.method : 'plain';
+  const otherMethods = methodSets.map(ms => ms?.[index]).filter(m => Object.hasOwn(COOK_METHODS, m));
   const mw = Math.max(1, Math.round(num(mainWeight, 1)));
   let votes = [...Array(mw).fill(mainMethod), ...otherMethods];
   let methodFromNote = false, forcedSub = '';
@@ -982,7 +988,7 @@ function collectConventionalToppings(parent, { raw, index, name, names, context,
     const removed = parsedNote.removed.some(r => /醬|油|美乃滋|奶油|奶酥|肉燥|料/.test(r) || r.includes(word));
     const listed = names.some((nm, k) => k !== index && TOPPING_WORDS.test(nm) && (nm.includes(word) || lcsLen(nm, row.key) >= 2));
     if (removed || listed) continue;
-    const pieces = tr.perPiece ? Math.max(1, count) : 1;
+    const pieces = tr.perPiece ? Math.min(20, Math.max(1, count)) : 1;
     const g = tr.g.map(x => x * pieces);
     const fatAt = gr => row.f * gr / 100;
     if (tr.tier === 2 && context !== 'store') {       // unknown: range only
@@ -1267,7 +1273,7 @@ function parseSuggestions(parsed, plan) {
 }
 /** How far one option is from its meal's target: the relative calorie gap plus the relative protein shortfall. Pure. */
 const optionGap = (o, target) => ({
-  cal: Math.abs(o.cal - target.cal) / target.cal,
+  cal: target.cal > 0 ? Math.abs(o.cal - target.cal) / target.cal : 0,
   protein: target.p > 0 ? Math.max(0, target.p - o.p) / target.p : 0
 });
 /** Options more than CONFIG.suggest.correctAbove off in calories, or more than CONFIG.suggest.proteinShortAbove short of protein. Pure. */

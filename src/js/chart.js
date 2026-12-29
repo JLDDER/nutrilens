@@ -353,24 +353,29 @@ function observeWeightChartResize(host, width, onResize) {
 }
 
 /** Renders the inline SVG weight trend chart into `#weightHistoryChart` with interactive inspection. */
-function renderWeightChart(list) {
+function renderWeightChart(list, { force = false } = {}) {
   const host = $('#weightHistoryChart');
   if (!host || !chartsAvailable()) return;
-  host._wcCleanup?.();
-  host._wcCleanup = null;
 
   const width = Math.max(280, Math.round(host.clientWidth || 560));
   const height = Math.max(180, Math.round(host.clientHeight || 224));
+  const targetWeight = typeof db !== 'undefined' ? db.calcProfile().targetWeight : null;
+  const sig = `${lang}|${state.weightRange}|${width}x${height}|${targetWeight ?? ''}|${list.map(w => `${w.date}:${w.weight}`).join(',')}`;
+  if (!force && host._wcSig === sig && host.innerHTML) return;
+
+  host._wcCleanup?.();
+  host._wcCleanup = null;
+  host._wcSig = sig;
+
   const labels = {
     daily: t('chartDaily'), ma: t('chartMA'), target: t('chartTarget'), empty: t('noData'), ariaLabel: t('weightSecTitle')
   };
-  const targetWeight = typeof db !== 'undefined' ? db.calcProfile().targetWeight : null;
   const chart = buildWeightChartSvg(list, state.weightRange, labels, { width, height, targetWeight });
   if (chart.empty) { host.innerHTML = chart.svg; return; }
 
   host.innerHTML = `${chart.svg}<div class="wc-tooltip hidden" aria-hidden="true"></div>`
     + `<div class="wc-live sr-only" aria-live="polite"></div>`;
   const cleanupInteract = bindWeightChartInteraction(host, host.querySelector('svg'), chart, labels);
-  const cleanupResize = observeWeightChartResize(host, width, () => renderWeightChart(list));
+  const cleanupResize = observeWeightChartResize(host, width, () => renderWeightChart(list, { force: true }));
   host._wcCleanup = () => { cleanupInteract(); cleanupResize(); };
 }

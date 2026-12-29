@@ -384,7 +384,7 @@ function subMethod(method, { name = '', foodType = 'mixed', fatPer100 = 0, skinl
     return 'panfry_lean';
   }
   if (method === 'deepfry_plain' && /茄子|烤麩|豆腐|麵筋/.test(name)) return 'deepfry_porous';
-  return OIL_STATS[method] ? method : 'plain';
+  return Object.hasOwn(OIL_STATS, method) ? method : 'plain';
 }
 const isFry = m => m.startsWith('deepfry');
 
@@ -426,8 +426,10 @@ function applyOilUpperBounds(sub, r, context, separatedOil) {
  * ctx: { name, context, sheen ('none'|'light'|'heavy'|'unclear'|''), separatedOil, lessOil, dryFry }.
  */
 function oilFor(sub, { name = '', context = 'unknown', sheen = '', separatedOil = false, lessOil = false, dryFry = false } = {}) {
-  const s = OIL_STATS[sub] || OIL_STATS.plain;
-  if (sub === 'plain') return { lo: 0, mid: 0, hi: 0, src: '' };
+  const key = Object.hasOwn(OIL_STATS, sub) ? sub : 'plain';
+  const s = OIL_STATS[key];
+  if (key === 'plain') return { lo: 0, mid: 0, hi: 0, src: '' };
+  sub = key;
   let r = { lo: s.lo, mid: s.mid, hi: s.hi, src: s.assumed ? `#${s.assumed}` : '八訂' };
   const ind = OIL_INDIVIDUAL.find(row => row.method === sub && row.re.test(name));
   if (ind) r = applyIndividualOil(sub, s, ind, r);

@@ -133,8 +133,11 @@ function sanitizeDraftMeta(raw) {
   };
 }
 
+let draftMutationSeq = 0;
+
 /** Saves draft metadata (never Base64) to STORAGE_KEYS.draft; flips degraded flag if localStorage rejects write. */
 function saveDraftMeta() {
+  draftMutationSeq++;
   draftState.updatedAt = Date.now();
   if (draftTotalCount() === 0) {
     store.del(STORAGE_KEYS.draft);
@@ -246,6 +249,7 @@ function initCaptureDraft() {
 /** Clears local draft state and deletes all associated draft-* IDB records. */
 async function clearLocalDraft({ deletePhotos = true } = {}) {
   draftGen++;
+  draftMutationSeq++;
   const pids = allDraftPids();
   const discardedPids = (lastDiscardedPool?.metas || []).map(p => p.pid);
   clearDiscardedPoolSnapshot();
@@ -330,10 +334,12 @@ function splitEachPoolToGroups() {
   }
   draftState.activeGroupId = draftState.groups[0]?.id || null;
   saveDraftMeta();
+  const undoGen = draftGen, undoMut = draftMutationSeq;
   refreshCaptureUI();
   toast(t('capSplitDone', { n: moved.length }), 'success', {
     label: t('undo'),
     run: () => {
+      if (draftGen !== undoGen || draftMutationSeq !== undoMut) return;
       draftState.pool = snap.pool;
       draftState.groups = snap.groups;
       draftState.activeGroupId = snap.activeGroupId;
@@ -867,15 +873,29 @@ const cameraLevel = {
 /* ── In-app WebRTC Burst Camera (#cameraModal) ──────────────────────── */
 const burstCamera = {
   stream: null,
-  sessionPids: [],
-  wasSimpleEligible: false,
-  simpleBaseCount: 0,
-  ingestMode: 'auto',
+  activeSession: null,
+  sessionSeq: 0,
   opening: false,
   ready: false,
-  finishing: false,
   openGen: 0,
   lastFlashAt: 0,
+  _ensureSession() {
+    if (!this.activeSession) {
+      this.activeSession = {
+        id: ++this.sessionSeq, pids: [], ingestMode: 'auto',
+        wasSimpleEligible: false, simpleBaseCount: 0, pendingShots: 0, finalized: false
+      };
+    }
+    return this.activeSession;
+  },
+  get sessionPids() { return this.activeSession ? this.activeSession.pids : []; },
+  set sessionPids(v) { this._ensureSession().pids = Array.isArray(v) ? v : []; },
+  get ingestMode() { return this.activeSession ? this.activeSession.ingestMode : 'auto'; },
+  set ingestMode(v) { this._ensureSession().ingestMode = v; },
+  get wasSimpleEligible() { return this.activeSession ? this.activeSession.wasSimpleEligible : false; },
+  set wasSimpleEligible(v) { this._ensureSession().wasSimpleEligible = Boolean(v); },
+  get simpleBaseCount() { return this.activeSession ? this.activeSession.simpleBaseCount : 0; },
+  set simpleBaseCount(v) { this._ensureSession().simpleBaseCount = Number(v) || 0; },
   canUseWebRTC: () => !IS_CLAUDE && typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia),
   toggleLevel() { cameraLevel.toggle(); },
   setOverlay(mode, err = null) {
@@ -914,21 +934,31 @@ const burstCamera = {
     if (cameraLevel.enabled) cameraLevel.requestPermissionSync();
     this.opening = true;
     this.ready = false;
-    this.finishing = false;
-    this.ingestMode = targetMode;
     const gen = ++this.openGen;
-    this.sessionPids = [];
-    this.wasSimpleEligible = targetMode === 'auto' && draftState.pool.length === 0 && draftState.groups.length <= 1;
-    this.simpleBaseCount = draftSelectedCount();
+    this.activeSession = {
+      id: ++this.sessionSeq,
+      pids: [],
+      ingestMode: targetMode,
+      wasSimpleEligible: targetMode === 'auto' && draftState.pool.length === 0 && draftState.groups.length <= 1,
+      simpleBaseCount: draftSelectedCount(),
+      pendingShots: 0,
+      finalized: false
+    };
     this.renderStrip();
     this.setOverlay('loading');
     cameraLevel.syncUi();
     modal.open('cameraModal');
+    let timer = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const gumP = navigator.mediaDevices.getUserMedia({
         video: { facingMode: { ideal: 'environment' }, width: { ideal: 1440 }, height: { ideal: 1080 }, aspectRatio: { ideal: 4 / 3 } },
         audio: false
       });
+      const timeoutP = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Object.assign(new Error('Camera timeout'), { name: 'TimeoutError' })), 15000);
+      });
+      const stream = await Promise.race([gumP, timeoutP]);
+      clearTimeout(timer);
       if (gen !== this.openGen || document.hidden || !modal.isOpen('cameraModal')) {
         stream.getTracks?.().forEach(tr => tr.stop?.());
         return;
@@ -950,6 +980,7 @@ const burstCamera = {
       this.setOverlay('live');
       cameraLevel.start();
     } catch (err) {
+      clearTimeout(timer);
       this.stop();
       if (modal.isOpen('cameraModal')) this.setOverlay('fallback', err);
     } finally {
@@ -976,23 +1007,31 @@ const burstCamera = {
       setTimeout(() => fl.classList.add('hidden'), 120);
     }
     const gen = draftGen;
+    const ses = this._ensureSession();
+    ses.pendingShots++;
     return enqueueDraftOp(async () => {
-      if (gen !== draftGen) return;
-      if (draftTotalCount() >= CONFIG.photos.maxDraftPool) {
-        toast(t('capPoolLimit', { max: CONFIG.photos.maxDraftPool }), 'error');
-        return;
+      try {
+        if (gen !== draftGen) return;
+        if (draftTotalCount() >= CONFIG.photos.maxDraftPool) {
+          toast(t('capPoolLimit', { max: CONFIG.photos.maxDraftPool }), 'error');
+          return;
+        }
+        const res = await storeOneDraftEncoded(encoded, { toPool: true });
+        if (gen !== draftGen || !res || res === 'limit') return;
+        ses.pids.push(res.pid);
+        if (this.activeSession === ses) this.renderStrip();
+        refreshCaptureUI();
+      } finally {
+        ses.pendingShots = Math.max(0, ses.pendingShots - 1);
       }
-      const res = await storeOneDraftEncoded(encoded, { toPool: true });
-      if (gen !== draftGen || !res || res === 'limit') return;
-      this.sessionPids.push(res.pid);
-      this.renderStrip();
-      refreshCaptureUI();
     });
   },
   deleteShot(pid) {
+    const ses = this.activeSession;
     return enqueueDraftOp(async () => {
-      const prevIdx = this.sessionPids.indexOf(pid);
-      this.sessionPids = this.sessionPids.filter(id => id !== pid);
+      const pids = ses ? ses.pids : [];
+      const prevIdx = pids.indexOf(pid);
+      if (ses) ses.pids = pids.filter(id => id !== pid);
       const found = findDraftPhoto(pid);
       if (found) {
         if (found.loc === 'pool') draftState.pool.splice(found.index, 1);
@@ -1002,20 +1041,24 @@ const burstCamera = {
         saveDraftMeta();
         await photoHooks.deleteDraftPhotos([pid]);
       }
-      this.renderStrip();
+      if (this.activeSession === ses) this.renderStrip();
       refreshCaptureUI();
       const btns = $$('#cameraStrip [data-action="camera-del-shot"]');
       const nextBtn = btns[Math.min(Math.max(0, prevIdx), btns.length - 1)];
       (nextBtn || $('#cameraShutterBtn'))?.focus?.();
     });
   },
-  finalizeSession({ notify = true } = {}) {
-    const pidSet = new Set(this.sessionPids);
+  finalizeSession({ notify = true, session = null } = {}) {
+    const ses = session || this.activeSession;
+    if (!ses || ses.finalized) return;
+    ses.finalized = true;
+    const pidSet = new Set(ses.pids);
     const taken = draftState.pool.filter(p => pidSet.has(p.pid));
-    this.sessionPids = [];
+    ses.pids = [];
     const count = taken.length;
-    const mode = this.ingestMode;
-    this.ingestMode = 'auto';
+    const mode = ses.ingestMode;
+    ses.ingestMode = 'auto';
+    if (this.activeSession === ses) this.activeSession = null;
     if (count > 0) {
       if (mode === 'new-group') {
         if (count <= CONFIG.photos.maxGroupPhotos && draftSelectedCount() + count <= CONFIG.photos.maxPerMeal
@@ -1028,7 +1071,7 @@ const burstCamera = {
         } else if (draftState.groups.length < CONFIG.photos.maxPerMeal) {
           addDraftGroup(nowTime());
         }
-      } else if (this.wasSimpleEligible && (this.simpleBaseCount + count) <= CONFIG.photos.maxGroupPhotos
+      } else if (ses.wasSimpleEligible && (ses.simpleBaseCount + count) <= CONFIG.photos.maxGroupPhotos
         && draftState.pool.length === count) {
         const g = ensureActiveDraftGroup(nowTime());
         g.photos.push(...draftState.pool.splice(0, count));
@@ -1042,18 +1085,21 @@ const burstCamera = {
     }
   },
   finish() {
-    this.finishing = true;
+    const ses = this.activeSession;
+    this.activeSession = null;
     this.stop();
     if (modal.isOpen('cameraModal')) modal.close();
+    if (!ses) return Promise.resolve();
     return enqueueDraftOp(async () => {
-      try { this.finalizeSession({ notify: true }); }
-      finally { this.finishing = false; }
+      this.finalizeSession({ notify: true, session: ses });
     });
   },
   onModalClosed() {
+    const ses = this.activeSession;
+    this.activeSession = null;
     this.stop();
-    if (!this.finishing && this.sessionPids.length > 0) {
-      enqueueDraftOp(async () => { this.finalizeSession({ notify: true }); });
+    if (ses && !ses.finalized && (ses.pids.length > 0 || ses.pendingShots > 0)) {
+      enqueueDraftOp(async () => { this.finalizeSession({ notify: true, session: ses }); });
     }
   },
   stop() {
@@ -1070,9 +1116,10 @@ const burstCamera = {
   renderStrip() {
     const badge = $('#cameraCountBadge');
     if (badge) badge.textContent = t('camBadge', { n: draftTotalCount(), max: CONFIG.photos.maxDraftPool });
+    const pids = this.sessionPids;
     const doneBtn = $('#cameraDoneBtn');
     if (doneBtn) {
-      const n = this.sessionPids.length;
+      const n = pids.length;
       doneBtn.textContent = n > 0 ? t('camDoneCount', { n }) : t('camDone');
       const doneBase = 'btn font-bold px-4 py-2 min-h-[44px] text-sm min-w-[72px] border-0 '
         + 'focus-visible:ring-emerald-400 focus-visible:ring-offset-black';
@@ -1082,8 +1129,8 @@ const burstCamera = {
     }
     const strip = $('#cameraStrip');
     if (!strip) return;
-    strip.classList.toggle('hidden', this.sessionPids.length === 0);
-    strip.innerHTML = this.sessionPids.map((pid, idx) => {
+    strip.classList.toggle('hidden', pids.length === 0);
+    strip.innerHTML = pids.map((pid, idx) => {
       const src = draftMem.get(pid)?.thumb || '';
       return `<div class="relative w-14 h-14 shrink-0">
         <div class="w-14 h-14 rounded-lg overflow-hidden border border-white/30">
@@ -1099,7 +1146,7 @@ const burstCamera = {
       </div>`;
     }).join('');
     strip.scrollLeft = strip.scrollWidth;
-    if (this.sessionPids.length > 0 && typeof bindScrollFade === 'function') bindScrollFade(strip);
+    if (pids.length > 0 && typeof bindScrollFade === 'function') bindScrollFade(strip);
   }
 };
 
@@ -1520,7 +1567,7 @@ async function submitDraftAnalysis() {
 }
 
 let captureChoiceMode = 'auto';
-function openCaptureChoice({ mode = 'auto' } = {}) {
+function openCaptureChoice({ mode = 'auto', keepToast = false } = {}) {
   if (draftTotalCount() >= CONFIG.photos.maxDraftPool) {
     return toast(t('capPoolLimit', { max: CONFIG.photos.maxDraftPool }), 'error');
   }
@@ -1536,7 +1583,7 @@ function openCaptureChoice({ mode = 'auto' } = {}) {
   const lbl = $('#captureChoiceBurstLabel'), desc = $('#captureChoiceBurstDesc');
   if (lbl) { lbl.dataset.i18n = canBurst ? 'capBurstBtn' : 'capChoiceSysCam'; lbl.textContent = t(lbl.dataset.i18n); }
   if (desc) { desc.dataset.i18n = canBurst ? 'capBurstDesc' : 'capChoiceSysCamDesc'; desc.textContent = t(desc.dataset.i18n); }
-  modal.open('captureChoiceModal');
+  modal.open('captureChoiceModal', { keepToast });
 }
 
 function pickCaptureChoice(kind) {

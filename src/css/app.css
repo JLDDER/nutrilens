@@ -242,7 +242,6 @@ details[open] .chev { transform: rotate(180deg); }
 /* Burst camera spirit-level crosshair overlay */
 #cameraLevelDot {
   transition: transform 90ms linear, stroke 140ms ease-out;
-  will-change: transform;
 }
 #cameraLevelOverlay[data-level-state="flat"] .cam-level-target,
 #cameraLevelOverlay[data-level-state="flat"] #cameraLevelDot { color: #52C099; }
@@ -267,19 +266,20 @@ details[open] .chev { transform: rotate(180deg); }
 .toast-item {
   touch-action: none;
   transition: transform 220ms cubic-bezier(.22, 1, .36, 1), opacity 220ms ease-out;
-  will-change: transform, opacity;
 }
-.toast-item.is-dragging { transition: none; }
+.toast-item.is-dragging { transition: none; will-change: transform, opacity; }
 .toast-item.is-closing { pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto !important; }
   .animate-spin { animation: none !important; opacity: .75; }
-  .toast-item, #cameraLevelDot, #calBar, [id^="bar"] {
+  .toast-item, #cameraLevelDot, #calBar, [id^="bar"], .meal-swipe-fg, .fav-chip, .chev, #obDots span {
     transition-property: opacity, background-color, color, border-color !important;
     transition-duration: 120ms !important;
   }
-  .btn:active, .icon-btn:active, #cameraShutterBtn:active { transform: none !important; }
+  .btn:active, .icon-btn:active, #cameraShutterBtn:active, .fav-chip.is-pressing { transform: none !important; }
+  .slider:active::-webkit-slider-thumb { transform: none !important; }
+  .slider:active::-moz-range-thumb { transform: none !important; }
 }
 
 /* Dark theme: small grey text drawn with the light theme's greys is lifted to a readable grey on the dark plates
@@ -370,9 +370,8 @@ html.dark .fav-chip.is-pressing {
   z-index: 1;
   touch-action: pan-y;
   transition: transform 220ms cubic-bezier(.22, 1, .36, 1);
-  will-change: transform;
 }
-.meal-swipe-fg.is-dragging { transition: none; }
+.meal-swipe-fg.is-dragging { transition: none; will-change: transform; }
 .meal-swipe-actions {
   position: absolute;
   top: 6px;
@@ -404,13 +403,16 @@ html.dark .fav-chip.is-pressing {
   justify-content: flex-start;
   padding-top: 28px;
 }
-.meal-swipe-more { display: none; }
+.meal-swipe-more {
+  display: inline-flex;
+  opacity: 0.72;
+  transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.meal-swipe.is-swiped .meal-swipe-more,
+.meal-swipe-more:focus-visible,
+.meal-swipe-more:active { opacity: 1; }
 @media (hover: hover) and (pointer: fine) {
-  .meal-swipe-more {
-    display: inline-flex;
-    opacity: 0;
-    transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
-  }
+  .meal-swipe-more { opacity: 0.35; }
   .meal-swipe:hover .meal-swipe-more,
   .meal-swipe:focus-within .meal-swipe-more,
   .meal-swipe.is-swiped .meal-swipe-more { opacity: 1; }

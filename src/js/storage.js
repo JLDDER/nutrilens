@@ -33,13 +33,52 @@ const kv = (() => {
   };
 })();
 
+const _dbCache = new Map();
+function cachedRead(key, parse) {
+  let raw = null;
+  try { raw = kv.get(key); } catch { raw = null; }
+  const hit = _dbCache.get(key);
+  if (hit && hit.raw === raw) return hit.val;
+  let parsed;
+  try { parsed = raw === null ? null : JSON.parse(raw); } catch { parsed = null; }
+  const val = parse(parsed);
+  _dbCache.set(key, { raw, val });
+  return val;
+}
 const store = {
   get(key, fallback) { try { const raw = kv.get(key); return raw === null ? fallback : JSON.parse(raw); } catch { return fallback; } },
-  set(key, value) { try { kv.set(key, JSON.stringify(value)); return true; } catch { toast(t('storageFail'), 'error'); return false; } },
+  set(key, value) {
+    try { kv.set(key, JSON.stringify(value)); _dbCache.delete(key); return true; }
+    catch { toast(t('storageFail'), 'error'); return false; }
+  },
   str(key, fallback = '') { try { return kv.get(key) ?? fallback; } catch { return fallback; } },
-  setStr(key, value) { try { kv.set(key, value); } catch { /* storage unavailable: ignore */ } },
+  setStr(key, value) { try { kv.set(key, value); _dbCache.delete(key); return true; } catch { return false; } },
   has(key) { try { return kv.get(key) !== null; } catch { return false; } },
-  del(key) { try { kv.del(key); } catch { /* storage unavailable: ignore */ } }
+  del(key) { try { kv.del(key); _dbCache.delete(key); } catch { /* storage unavailable: ignore */ } },
+  /** Atomic multi-key write: snapshots prior values and rolls back every touched key on any QuotaExceededError. */
+  transaction(entries) {
+    const prev = new Map();
+    for (const [k] of entries) {
+      if (!prev.has(k)) {
+        try { prev.set(k, kv.get(k)); } catch { prev.set(k, null); }
+      }
+    }
+    try {
+      for (const [k, v, raw] of entries) {
+        if (v === undefined) kv.del(k);
+        else kv.set(k, raw ? String(v) : JSON.stringify(v));
+        _dbCache.delete(k);
+      }
+      return true;
+    } catch {
+      for (const [k, old] of prev) {
+        try { if (old === null) kv.del(k); else kv.set(k, old); } catch { /* best-effort rollback */ }
+        _dbCache.delete(k);
+      }
+      toast(t('storageFail'), 'error');
+      return false;
+    }
+  }
 };
 lang = detectInitialLang();
 
@@ -230,6 +269,7 @@ const cloud = {
           const ref = col.doc(docId), snap = await ref.get();
           const cur = snap.exists ? this.readMealDoc(snap.data()) : { items: {}, mt: {}, del: {} };
           for (const id of ids) {
+            if (!isSafeKey(id)) continue;
             const meal = byId.get(id), ts = sentMealTs.get(id);
             const theirs = Math.max(Number(cur.mt[id]) || 0, Number(cur.del[id]) || 0);
             if (theirs > ts) continue;                               // the cloud has a newer change: the next read brings it
@@ -409,16 +449,22 @@ const cloudOverlay = {
     this.el.className = 'fixed inset-0 z-[80] bg-white dark:bg-night-base flex items-center justify-center p-6 text-center overscroll-contain';
     this.el.setAttribute?.('role', 'dialog');
     this.el.setAttribute?.('aria-modal', 'true');
+    this.el.setAttribute?.('aria-labelledby', 'cloudOverlayTitle');
     document.body.append(this.el);
     return this.el;
   },
   show(kind) {
-    this.ensure().innerHTML = kind === 'loading'
-      ? `<div class="space-y-3 text-slate-600 dark:text-slate-300" role="status" aria-live="polite">${icon('loader', 'animate-spin text-2xl text-emerald-600 dark:text-emerald-400')}
+    const el = this.ensure();
+    el.innerHTML = kind === 'loading'
+      ? `<div class="space-y-3 text-slate-600 dark:text-slate-300" role="status" aria-live="polite">
+          <h2 id="cloudOverlayTitle" class="sr-only">${t('cloudLoading')}</h2>
+          ${icon('loader', 'animate-spin text-2xl text-emerald-600 dark:text-emerald-400')}
           <p class="text-sm">${t('cloudLoading')}</p></div>` : '';
+    if (typeof dialogA11y !== 'undefined') dialogA11y.activate(el);
   },
   hide() {
     if (this.el && this.onClick) this.el.removeEventListener('click', this.onClick);
+    if (this.el && typeof dialogA11y !== 'undefined') dialogA11y.deactivate(this.el);
     this.onClick = null; this.el?.remove(); this.el = null;
   },
   ask() {
@@ -428,13 +474,14 @@ const cloudOverlay = {
     if (this.onClick) { el.removeEventListener('click', this.onClick); this.onClick = null; }
     el.innerHTML = `<div class="max-w-sm space-y-4">
       ${icon('circle-alert', 'text-3xl text-amber-500 dark:text-amber-400')}
-      <h2 class="text-lg font-bold">${t('cloudDownTitle')}</h2>
+      <h2 id="cloudOverlayTitle" class="text-lg font-bold">${t('cloudDownTitle')}</h2>
       <p class="text-sm text-slate-600 dark:text-slate-300">${t('cloudDownBody')}</p>
       <p class="text-xs text-slate-500 dark:text-slate-400">${t(persistent ? 'cloudDownLocal' : 'cloudDownMemory')}</p>
       <div class="space-y-2">
         <button type="button" data-cloud="retry" class="btn btn-primary w-full py-3">${t('cloudRetry')}</button>
         <button type="button" data-cloud="offline" class="btn btn-outline w-full py-3">${t('cloudGoOffline')}</button>
       </div></div>`;
+    if (typeof dialogA11y !== 'undefined') dialogA11y.activate(el);
     return new Promise(resolve => {
       const onClick = e => {
         const b = e.target.closest('[data-cloud]'); if (!b) return;
@@ -467,28 +514,31 @@ const sanitizeItem = it => {
   if (Number.isFinite(sp) && sp >= 10 && sp <= 150 && Math.round(sp) !== 100) out.sharePct = Math.round(sp);
   return out;
 };
-const sanitizeMeal = m => ({
-  id: String(m?.id ?? uid()),
-  date: DATE_RE.test(m?.date) ? m.date : todayStr(),
-  time: TIME_RE.test(m?.time) ? m.time : '12:00',
-  name: String(m?.name ?? '').slice(0, 120),
-  angleCount: clamp(Math.round(num(m?.angleCount, 1)), 0, CONFIG.photos.maxPerMeal),
-  reasoning: String(m?.reasoning ?? '').slice(0, 2000),
-  cal: Math.max(0, Math.round(num(m?.cal))), p: Math.max(0, Math.round(num(m?.p))),
-  c: Math.max(0, Math.round(num(m?.c))), f: Math.max(0, Math.round(num(m?.f))),
-  items: Array.isArray(m?.items) ? m.items.map(sanitizeItem) : [],
-  favId: typeof m?.favId === 'string' && m.favId ? m.favId : undefined,
-  photoId: typeof m?.photoId === 'string' && /^[\w-]{1,40}$/.test(m.photoId) ? m.photoId : undefined,   // key in photoStore
-  source: m?.source === 'text' ? 'text' : undefined,  // analysed from a description only (no photo)
-  demo: m?.demo === true ? true : undefined           // seeded demo record (see clearDemoData)
-});
+const sanitizeMeal = m => {
+  const rawId = m?.id != null ? String(m.id) : '';
+  return {
+    id: isSafeKey(rawId) ? rawId : uid(),
+    date: isValidDate(m?.date) ? m.date : todayStr(),
+    time: isValidTime(m?.time) ? m.time : '12:00',
+    name: String(m?.name ?? '').slice(0, 120),
+    angleCount: clamp(Math.round(num(m?.angleCount, 1)), 0, CONFIG.photos.maxPerMeal),
+    reasoning: String(m?.reasoning ?? '').slice(0, 2000),
+    cal: Math.max(0, Math.round(num(m?.cal))), p: Math.max(0, Math.round(num(m?.p))),
+    c: Math.max(0, Math.round(num(m?.c))), f: Math.max(0, Math.round(num(m?.f))),
+    items: Array.isArray(m?.items) ? m.items.map(sanitizeItem) : [],
+    favId: typeof m?.favId === 'string' && m.favId ? m.favId : undefined,
+    photoId: typeof m?.photoId === 'string' && /^[\w-]{1,40}$/.test(m.photoId) ? m.photoId : undefined,   // key in photoStore
+    source: m?.source === 'text' ? 'text' : undefined,  // analysed from a description only (no photo)
+    demo: m?.demo === true ? true : undefined           // seeded demo record (see clearDemoData)
+  };
+};
 const sanitizeFavorite = f => ({
-  id: typeof f?.id === 'string' && f.id ? f.id : uid(),
+  id: isSafeKey(f?.id) ? f.id : uid(),
   name: String(f?.name || '').slice(0, 60),
   cal: Math.max(0, num(f?.cal)), p: Math.max(0, num(f?.p)), c: Math.max(0, num(f?.c)), f: Math.max(0, num(f?.f)),
   reasoning: String(f?.reasoning || '').slice(0, 200), items: Array.isArray(f?.items) ? f.items.map(sanitizeItem) : undefined
 });
-const sanitizeGoalEntry = g => (DATE_RE.test(g?.from) && num(g?.cal) > 0
+const sanitizeGoalEntry = g => (isValidDate(g?.from) && num(g?.cal) > 0
   ? { from: g.from, cal: Math.round(num(g.cal)), p: Math.max(0, Math.round(num(g.p))),
     c: Math.max(0, Math.round(num(g.c))), f: Math.max(0, Math.round(num(g.f))),
     ...(g.demo === true ? { demo: true } : {}) } : null);
@@ -550,15 +600,15 @@ function sanitizeCalcProfile(p) {
 const sanitizeScaleRef = r => {
   const name = String(r?.name ?? '').trim().slice(0, CONFIG.scaleRefs.nameMax);
   const size = String(r?.size ?? '').trim().slice(0, CONFIG.scaleRefs.sizeMax);
-  return name && /\d/.test(size) ? { id: typeof r?.id === 'string' && r.id ? r.id : uid(), name, size } : null;
+  return name && /\d/.test(size) ? { id: isSafeKey(r?.id) ? r.id : uid(), name, size } : null;
 };
 /** Places must be known SUGGEST_PLACES ids; restrictions are one line of text. */
 const sanitizeSuggestPrefs = v => ({
   places: Array.isArray(v?.places) ? [...new Set(v.places.filter(id => Object.hasOwn(SUGGEST_PLACES, id)))] : [],
   diet: cleanText(v?.diet, CONFIG.suggest.dietMax)
 });
-const isValidWeightEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.weight, NaN));
-const isValidWaistEntry = w => DATE_RE.test(w?.date) && Number.isFinite(num(w?.cm, NaN))
+const isValidWeightEntry = w => isValidDate(w?.date) && Number.isFinite(num(w?.weight, NaN));
+const isValidWaistEntry = w => isValidDate(w?.date) && Number.isFinite(num(w?.cm, NaN))
   && num(w?.cm, NaN) >= CONFIG.waist.min && num(w?.cm, NaN) <= CONFIG.waist.max;
 const JOB_STATUSES = new Set(['queued', 'running', 'done', 'error', 'cancelled', 'interrupted']);
 const VALID_THUMB_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/i;
@@ -606,49 +656,43 @@ const keyTierCache = {
 
 /** Repository: the only place that knows how each collection is stored. */
 const db = {
-  meals: () => { const v = store.get(STORAGE_KEYS.meals, []); return Array.isArray(v) ? v.map(sanitizeMeal) : []; },
+  meals: () => cachedRead(STORAGE_KEYS.meals, v => (Array.isArray(v) ? v.map(sanitizeMeal) : [])).map(m => ({ ...m })),
   saveMeals(list) {
     const ok = store.set(STORAGE_KEYS.meals, list);
-    if (IS_CLAUDE) photoHooks.scheduleCloudSync();   // the cloud keeps the photos of logged meals
+    if (ok && IS_CLAUDE) photoHooks.scheduleCloudSync();   // the cloud keeps the photos of logged meals
     return ok;
   },
   addMeal(meal) { const all = db.meals(); all.push(meal); return db.saveMeals(all); },
   updateMeal: meal => db.saveMeals(db.meals().map(m => (m.id === meal.id ? meal : m))),
   deleteMeal: id => db.saveMeals(db.meals().filter(m => m.id !== id)),
 
-  weights: () => {
-    const v = store.get(STORAGE_KEYS.weights, []);
-    return (Array.isArray(v) ? v : []).filter(isValidWeightEntry)
-      .map(w => ({ date: w.date, weight: num(w.weight), ...(w.demo === true ? { demo: true } : {}) }))
-      .sort((a, b) => a.date.localeCompare(b.date));
-  },
+  weights: () => cachedRead(STORAGE_KEYS.weights, v => (Array.isArray(v) ? v : [])
+    .filter(isValidWeightEntry)
+    .map(w => ({ date: w.date, weight: num(w.weight), ...(w.demo === true ? { demo: true } : {}) }))
+    .sort((a, b) => a.date.localeCompare(b.date))).map(w => ({ ...w })),
   saveWeights: list => store.set(STORAGE_KEYS.weights, list),
   upsertWeight(date, weight) {
-    const list = db.weights(), entry = list.find(w => w.date === date);
-    if (entry) { entry.weight = weight; delete entry.demo; } else list.push({ date, weight });   // a real entry replaces a demo one
+    const list = db.weights(), idx = list.findIndex(w => w.date === date);
+    if (idx >= 0) list[idx] = { date, weight }; else list.push({ date, weight });   // a real entry replaces a demo one
     return db.saveWeights(list);
   },
 
-  waists: () => {
-    const v = store.get(STORAGE_KEYS.waists, []);
-    return (Array.isArray(v) ? v : []).filter(isValidWaistEntry)
-      .map(w => ({ date: w.date, cm: round1(num(w.cm)) }))
-      .sort((a, b) => a.date.localeCompare(b.date));
-  },
+  waists: () => cachedRead(STORAGE_KEYS.waists, v => (Array.isArray(v) ? v : [])
+    .filter(isValidWaistEntry)
+    .map(w => ({ date: w.date, cm: round1(num(w.cm)) }))
+    .sort((a, b) => a.date.localeCompare(b.date))).map(w => ({ ...w })),
   saveWaists: list => store.set(STORAGE_KEYS.waists, list),
   upsertWaist(date, cm) {
-    const list = db.waists(), entry = list.find(w => w.date === date);
-    if (entry) entry.cm = round1(cm); else list.push({ date, cm: round1(cm) });
+    const list = db.waists(), idx = list.findIndex(w => w.date === date);
+    if (idx >= 0) list[idx] = { date, cm: round1(cm) }; else list.push({ date, cm: round1(cm) });
     return db.saveWaists(list);
   },
   deleteWaist: date => db.saveWaists(db.waists().filter(w => w.date !== date)),
 
   /** Current goals: what the calculator shows and today is measured against. */
-  goals: () => sanitizeGoals(store.get(STORAGE_KEYS.goals, {})),
-  goalHistory: () => {
-    const v = store.get(STORAGE_KEYS.goalHistory, []);
-    return Array.isArray(v) ? v.map(sanitizeGoalEntry).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)) : [];
-  },
+  goals: () => ({ ...cachedRead(STORAGE_KEYS.goals, v => sanitizeGoals(v || {})) }),
+  goalHistory: () => cachedRead(STORAGE_KEYS.goalHistory, v => (Array.isArray(v)
+    ? v.map(sanitizeGoalEntry).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)) : [])).map(g => ({ ...g })),
   /** The goals that applied on `date` (with optional weekend flexibility), so a later change never rewrites past days. */
   goalsFor: date => goalsForWeekday(goalsOn(db.goalHistory(), date) || db.goals(), date, db.calcProfile()),
   /** Sets new goals, in force from `from` (default today) until the next change. */
@@ -664,7 +708,10 @@ const db = {
   },
   /** Earliest date with a meal or weight, or today: goals of unknown age are taken to apply from there. */
   firstRecordedDate: () => [...db.meals(), ...db.weights()].map(r => r.date).sort()[0] || todayStr(),
-  calcProfile: () => sanitizeCalcProfile(store.get(STORAGE_KEYS.calc, {})),
+  calcProfile: () => {
+    const p = cachedRead(STORAGE_KEYS.calc, v => sanitizeCalcProfile(v || {}));
+    return { ...p, ...(p.customGoals ? { customGoals: { ...p.customGoals } } : {}) };
+  },
   saveCalcProfile: profile => store.set(STORAGE_KEYS.calc, profile),
   clearRecalcSnooze() {
     const rem = store.get(STORAGE_KEYS.reminders, null);
@@ -674,12 +721,13 @@ const db = {
     store.set(STORAGE_KEYS.reminders, next);
   },
 
-  favs: () => { const v = store.get(STORAGE_KEYS.favs, null); return Array.isArray(v) ? v.map(sanitizeFavorite).filter(f => f.name) : [...DEFAULT_FAVORITES]; },
+  favs: () => cachedRead(STORAGE_KEYS.favs, v => (Array.isArray(v) ? v.map(sanitizeFavorite).filter(f => f.name) : [...DEFAULT_FAVORITES]))
+    .map(f => ({ ...f })),
   saveFavs: list => store.set(STORAGE_KEYS.favs, list),
 
-  scaleRefs: () => { const v = store.get(STORAGE_KEYS.scaleRefs, []); return Array.isArray(v) ? v.map(sanitizeScaleRef).filter(Boolean) : []; },
+  scaleRefs: () => cachedRead(STORAGE_KEYS.scaleRefs, v => (Array.isArray(v) ? v.map(sanitizeScaleRef).filter(Boolean) : [])).map(r => ({ ...r })),
   saveScaleRefs: list => store.set(STORAGE_KEYS.scaleRefs, list),
-  scaleRefsOn: () => { const v = store.get(STORAGE_KEYS.scaleRefsOn, []); return Array.isArray(v) ? v.filter(id => typeof id === 'string') : []; },
+  scaleRefsOn: () => cachedRead(STORAGE_KEYS.scaleRefsOn, v => (Array.isArray(v) ? v.filter(id => typeof id === 'string') : [])).slice(),
   saveScaleRefsOn: ids => store.set(STORAGE_KEYS.scaleRefsOn, ids),
 
   jobs: () => {
@@ -990,6 +1038,7 @@ function importJSON(file, onDone = null) {
       if (typeof d !== 'object' || d === null || Array.isArray(d) || !IMPORT_KEYS.some(k => Object.hasOwn(d, k))) {
         throw new Error('invalid backup');
       }
+      const writes = [];
       let pendingGoals = null;
       const history = Array.isArray(d.goalHistory)
         ? d.goalHistory.map(sanitizeGoalEntry).filter(Boolean).sort((a, b) => a.from.localeCompare(b.from)) : [];
@@ -1000,39 +1049,58 @@ function importJSON(file, onDone = null) {
             cal: Math.round(rawCal), p: Math.max(0, Math.round(num(d.goals.p))),
             c: Math.max(0, Math.round(num(d.goals.c))), f: Math.max(0, Math.round(num(d.goals.f)))
           };
-          if (history.length) { store.set(STORAGE_KEYS.goals, goals); db.saveGoalHistory(history); }
+          if (history.length) { writes.push([STORAGE_KEYS.goals, goals], [STORAGE_KEYS.goalHistory, history]); }
           else pendingGoals = goals;                                    // backup made before goal history: set after the meals
         }
       } else if (history.length) {
-        db.saveGoalHistory(history);
         const latest = history.at(-1);
-        store.set(STORAGE_KEYS.goals, { cal: latest.cal, p: latest.p, c: latest.c, f: latest.f });
+        writes.push(
+          [STORAGE_KEYS.goalHistory, history],
+          [STORAGE_KEYS.goals, { cal: latest.cal, p: latest.p, c: latest.c, f: latest.f }]
+        );
       }
       if (d.calcProfile && typeof d.calcProfile === 'object' && !Array.isArray(d.calcProfile)) {
-        db.saveCalcProfile(sanitizeCalcProfile(d.calcProfile));
+        writes.push([STORAGE_KEYS.calc, sanitizeCalcProfile(d.calcProfile)]);
       }
-      if (Array.isArray(d.weights)) db.saveWeights(d.weights.filter(w => w && typeof w === 'object')
-        .map(w => ({ date: w.date, weight: num(w.weight) }))
-        .filter(w => DATE_RE.test(w.date) && w.weight >= CONFIG.weight.min && w.weight <= CONFIG.weight.max));
-      if (Array.isArray(d.waists)) db.saveWaists(d.waists.filter(isValidWaistEntry)
-        .map(w => ({ date: w.date, cm: round1(num(w.cm)) })));
-      if (Array.isArray(d.favorites)) db.saveFavs(d.favorites.map(sanitizeFavorite).filter(f => f.name));
+      const nextWeights = Array.isArray(d.weights)
+        ? d.weights.filter(w => w && typeof w === 'object')
+          .map(w => ({ date: w.date, weight: num(w.weight) }))
+          .filter(w => isValidDate(w.date) && w.weight >= CONFIG.weight.min && w.weight <= CONFIG.weight.max)
+        : null;
+      if (nextWeights) writes.push([STORAGE_KEYS.weights, nextWeights]);
+      if (Array.isArray(d.waists)) {
+        writes.push([STORAGE_KEYS.waists, d.waists.filter(isValidWaistEntry).map(w => ({ date: w.date, cm: round1(num(w.cm)) }))]);
+      }
+      const nextFavs = Array.isArray(d.favorites) ? d.favorites.map(sanitizeFavorite).filter(f => f.name) : null;
+      if (nextFavs) writes.push([STORAGE_KEYS.favs, nextFavs]);
       if (d.suggestPrefs && typeof d.suggestPrefs === 'object' && !Array.isArray(d.suggestPrefs)) {
-        store.set(STORAGE_KEYS.suggestPrefs, sanitizeSuggestPrefs(d.suggestPrefs));
+        writes.push([STORAGE_KEYS.suggestPrefs, sanitizeSuggestPrefs(d.suggestPrefs)]);
       }
       if (Array.isArray(d.scaleRefs)) {
-        db.saveScaleRefs(d.scaleRefs.map(sanitizeScaleRef).filter(Boolean).slice(0, CONFIG.scaleRefs.max));
-        db.saveScaleRefsOn(Array.isArray(d.scaleRefsOn) ? d.scaleRefsOn.filter(id => typeof id === 'string') : []);
+        writes.push(
+          [STORAGE_KEYS.scaleRefs, d.scaleRefs.map(sanitizeScaleRef).filter(Boolean).slice(0, CONFIG.scaleRefs.max)],
+          [STORAGE_KEYS.scaleRefsOn, Array.isArray(d.scaleRefsOn) ? d.scaleRefsOn.filter(id => typeof id === 'string') : []]
+        );
       }
+      let nextMeals = null;
       if (Array.isArray(d.meals)) {
         const meals = d.meals.map(sanitizeMeal);
         // Backups made before favorites had ids: re-link by name, as migration 2 does.
         const legacy = Array.isArray(d.favorites) && d.favorites.some(f => !f?.id);
-        db.saveMeals(legacy ? linkMealsToFavoritesByName(meals, db.favs()) : meals);
+        nextMeals = legacy ? linkMealsToFavoritesByName(meals, nextFavs || db.favs()) : meals;
+        writes.push([STORAGE_KEYS.meals, nextMeals]);
       }
-      if (pendingGoals) db.resetGoals(pendingGoals, db.firstRecordedDate());
+      if (pendingGoals) {
+        const earliest = [...(nextMeals ?? db.meals()), ...(nextWeights ?? db.weights())].map(r => r.date).sort()[0] || todayStr();
+        writes.push(
+          [STORAGE_KEYS.goalHistory, [{ from: earliest, ...pendingGoals }]],
+          [STORAGE_KEYS.goals, pendingGoals]
+        );
+      }
+      writes.push([STORAGE_KEYS.lastBackup, todayStr(), true]);         // what is stored now is also in that file
+      if (!store.transaction(writes)) return;                           // rolled back; storageFail toast stays visible
+      if (nextMeals && IS_CLAUDE) photoHooks.scheduleCloudSync();
       if (Array.isArray(d.photos)) photoHooks.importList(d.photos);     // backups since 2026-11-18 carry the meal photos
-      store.setStr(STORAGE_KEYS.lastBackup, todayStr());           // what is stored now is also in that file
       clearToasts({ keepAction: false });
       modal.close(); toast(t('importOk')); renderAll(); onDone?.();
     } catch { toast(t('importBad'), 'error'); }

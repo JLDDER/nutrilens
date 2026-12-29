@@ -453,11 +453,14 @@ const itemGroupMeta = it => {
 /* Editable analysis items store per-gram density `d`. Weight and portion edits
  * recompute nutrients from the density, so repeated edits never accumulate error. */
 function toEditableItem(raw) {
-  const weight = Math.max(1, num(raw.weight, 100));
-  return { name: String(raw.name || '').slice(0, 80), weight,
-    d: { cal: num(raw.cal) / weight, p: num(raw.p) / weight, c: num(raw.c) / weight, f: num(raw.f) / weight },
+  const weight = Math.max(1, num(raw?.weight, 100));
+  return { name: String(raw?.name || '').slice(0, 80), weight,
+    d: {
+      cal: Math.max(0, num(raw?.cal)) / weight, p: Math.max(0, num(raw?.p)) / weight,
+      c: Math.max(0, num(raw?.c)) / weight, f: Math.max(0, num(raw?.f)) / weight
+    },
     ...itemGroupMeta(raw),
-    ...(raw.src ? { src: raw.src, range: raw.range } : {}) };
+    ...(raw?.src ? { src: raw.src, range: raw.range } : {}) };
 }
 const effectiveWeight = (item, portion) => item.weight * portion;
 function itemNutrients(item, portion) {
@@ -480,9 +483,11 @@ function clampMacrosPer100({ p, c, f }) {
   const rp = num(p), rc = num(c), rf = num(f);
   const hadNeg = rp < 0 || rc < 0 || rf < 0;
   const P = Math.max(0, rp), C = Math.max(0, rc), F = Math.max(0, rf);
-  const sum = P + C + F;
+  let sum = P + C + F;
   if (sum <= 100) return { p: P, c: C, f: F, clamped: hadNeg };
-  const s = 100 / sum;
+  // Guard against extreme values whose sum overflows to Infinity (e.g. 1e308): scale down before normalizing.
+  const maxV = Math.max(P, C, F);
+  const s = Number.isFinite(sum) ? (100 / sum) : (100 / ((P / maxV) + (C / maxV) + (F / maxV)) / maxV);
   const out = { p: round1(P * s), c: round1(C * s), f: round1(F * s) };
   let excess = round1(out.p + out.c + out.f - 100);
   while (excess > 0) {
@@ -496,10 +501,10 @@ function clampMacrosPer100({ p, c, f }) {
 /** Converts the model's per-100 g macros into absolute amounts for the estimated weight.
  *  Calories are computed here rather than asked from the model, so they always match P/C/F. */
 function per100gToAbsolute(apiItem) {
-  const weight = Math.max(1, num(apiItem.weight, 100)), k = weight / 100;
-  const m = clampMacrosPer100({ p: apiItem.proteinPer100g, c: apiItem.carbsPer100g, f: apiItem.fatPer100g });
+  const weight = clamp(num(apiItem?.weight, 100), 1, 3000), k = weight / 100;
+  const m = clampMacrosPer100({ p: apiItem?.proteinPer100g, c: apiItem?.carbsPer100g, f: apiItem?.fatPer100g });
   const p = m.p * k, c = m.c * k, f = m.f * k;
-  return { name: apiItem.name, weight, cal: kcalFromMacros(p, c, f), p, c, f };
+  return { name: String(apiItem?.name || '').slice(0, 80), weight, cal: kcalFromMacros(p, c, f), p, c, f };
 }
 
 /** Builds the Meal to store from the analysis being edited (portion already applied). */
@@ -921,12 +926,13 @@ function foldPerfIntoUsage(ledger, rec, maxDays = CONFIG.gemini.usageRetentionDa
   const date = localDateFromIso(rec.at, today);
   const rawPrev = ownObj(base.byDate, date) || {};
   const byKind = { ...(isPlainObj(rawPrev.byKind) ? rawPrev.byKind : {}) };
-  const byModel = { ...(isPlainObj(rawPrev.byModel) ? rawPrev.byModel : {}) };
+  const byModel = Object.assign(Object.create(null), isPlainObj(rawPrev.byModel) ? rawPrev.byModel : {});
   let recUsd = 0;
   for (const r of runs) {
     const usd = estimateRunCostUsd(r), ok = r.result === 'ok' ? 1 : 0;
     const ms = ok ? Math.max(0, num(r.endMs, 0) - num(r.startMs, 0)) : 0;
     recUsd += usd;
+    if (r.model === '__proto__') continue;
     const cur = ownObj(byModel, r.model) || {};
     byModel[r.model] = {
       calls: num(cur.calls, 0) + 1, ok: num(cur.ok, 0) + ok,
@@ -935,10 +941,15 @@ function foldPerfIntoUsage(ledger, rec, maxDays = CONFIG.gemini.usageRetentionDa
   }
   const kind = usageKindOf(rec), prevK = ownObj(byKind, kind) || {};
   byKind[kind] = { ops: num(prevK.ops, 0) + countOp, usd: num(prevK.usd, 0) + recUsd };
+  const plainModels = {};
+  for (const k of Object.keys(byModel)) {
+    if (k === '__proto__') continue;
+    Object.defineProperty(plainModels, k, { value: byModel[k], enumerable: true, writable: true, configurable: true });
+  }
   const nextByDate = {
     ...base.byDate,
     [date]: {
-      usd: num(rawPrev.usd, 0) + recUsd, ops: num(rawPrev.ops, 0) + countOp, calls: num(rawPrev.calls, 0) + runs.length, byKind, byModel
+      usd: num(rawPrev.usd, 0) + recUsd, ops: num(rawPrev.ops, 0) + countOp, calls: num(rawPrev.calls, 0) + runs.length, byKind, byModel: plainModels
     }
   };
   const cutoff = shiftDate(today, -(Math.max(1, maxDays) - 1));

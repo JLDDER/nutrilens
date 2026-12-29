@@ -264,8 +264,10 @@ const photos = {
   async getForJob(id) {
     try {
       const rec = await photoStore.get(id);
-      return Array.isArray(rec?.images) ? [...rec.images] : [];
-    } catch { return []; }
+      if (Array.isArray(rec?.images) && rec.images.length) return [...rec.images];
+    } catch { /* fall through to in-memory photoCache when IDB is unavailable */ }
+    const cached = photoCache.get(id);
+    return Array.isArray(cached) ? [...cached] : [];
   },
 
   /** Persists a single local draft photo under `draft-<pid>` so burst shots never rewrite the whole draft set. */
@@ -330,12 +332,19 @@ const photos = {
       const mergedCaps = [...prevCaps, ...addCaps].slice(0, merged.length);
       const hasCaps = mergedCaps.some(Boolean);
       const rec = {
-        id, date: prevRec?.date || (DATE_RE.test(date) ? date : todayStr()), savedAt: Date.now(), images: merged,
+        id, date: prevRec?.date || (isValidDate(date) ? date : todayStr()), savedAt: Date.now(), images: merged,
         ...(hasCaps ? { captions: mergedCaps } : {})
       };
-      await photoStore.put(rec);
       cachePhoto(id, merged, null, hasCaps ? mergedCaps : null);
       if (IS_CLAUDE) cloudPhotos.pending.set(id, merged.slice(0, 1));
+      try { await photoStore.put(rec); }
+      catch (err) {
+        if (!IS_CLAUDE) {
+          photoCache.delete(id);
+          photoCaptionsCache.delete(id);
+          throw err;
+        }
+      }
       return { photoId: id, count: merged.length };
     } catch { return null; }
     finally { pendingWrites.delete(id); }
@@ -464,11 +473,16 @@ const photos = {
     const select = $('#photoRetention'); if (!select) return;
     select.value = photoRetention();
     $('#photoForeverWarn').classList.toggle('hidden', select.value !== 'forever');
+    if (IS_CLAUDE) {
+      $('#photoUsage').textContent = t('photoCloudCount', { n: cloudPhotos.ids().length });   // what survives is the cloud copy
+      return;
+    }
     try {
       const [keys, estimate] = await Promise.all([photoStore.keys(), navigator.storage?.estimate?.().catch(() => null)]);
       const count = keys.filter(id => !isDraftKey(id)).length;
-      $('#photoUsage').textContent = IS_CLAUDE ? t('photoCloudCount', { n: cloudPhotos.ids().length })   // what survives is the cloud copy
-        : estimate?.usage ? t('photoUsage', { n: count, mb: Math.max(0.1, estimate.usage / 1048576).toFixed(1) }) : t('photoCount', { n: count });
+      $('#photoUsage').textContent = estimate?.usage
+        ? t('photoUsage', { n: count, mb: Math.max(0.1, estimate.usage / 1048576).toFixed(1) })
+        : t('photoCount', { n: count });
     } catch { $('#photoUsage').textContent = t('photoUnavailable'); }
   },
   onRetentionChange(el) {
@@ -692,7 +706,10 @@ const periodText = time => t(mealPeriod(time).label);
 async function paintCanvas(paint) {
   // Canvas text does not wait for web fonts: load the handwritten face first (falls back if it cannot load).
   try { await Promise.all([400, 700].map(w => document.fonts?.load(`${w} 40px "LXGW WenKai TC"`, '今日 0123'))); } catch { /* fallback face */ }
-  const height = Math.max(1, Math.ceil(await paint(document.createElement('canvas').getContext('2d'))));
+  const scratch = document.createElement('canvas');
+  let height;
+  try { height = Math.max(1, Math.ceil(await paint(scratch.getContext('2d')))); }
+  finally { scratch.width = 0; scratch.height = 0; }
   const scale = Math.min(1, Math.sqrt(CONFIG.share.maxPixels / (SHARE.w * height)));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.floor(SHARE.w * scale)); canvas.height = Math.max(1, Math.floor(height * scale));
@@ -902,7 +919,12 @@ async function buildShareImage() {
     const meal = share.kind === 'meal' ? db.meals().find(m => m.id === share.id) : null;
     if (share.kind === 'meal' && !meal) return modal.close();
     const canvas = meal ? await renderMealShare(meal) : await renderDayShare(share.id, $('#shareGoals').checked);
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', CONFIG.share.jpegQuality));
+    let blob;
+    try {
+      blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', CONFIG.share.jpegQuality));
+    } finally {
+      canvas.width = 0; canvas.height = 0;
+    }
     if (seq !== share.seq) return;
     if (!blob) throw new Error('toBlob returned null');
     if (share.url) URL.revokeObjectURL(share.url);
@@ -960,6 +982,17 @@ Object.assign(CHANGE_HANDLERS, {
   shareGoals: () => buildShareImage()
 });
 Object.assign(modal.onClose, {
+  photoModal: () => {
+    viewer.seq++;
+    viewer.images = [];
+    viewer.slots = null;
+    viewer.captions = null;
+    viewer.touchStart = null;
+    const img = $('#photoImg');
+    if (img) { img.removeAttribute?.('src'); img.src = ''; img.classList?.remove?.('zoomed'); }
+    const strip = $('#photoFilmstrip');
+    if (strip) strip.innerHTML = '';
+  },
   shareModal: () => {
     share.seq++;
     if (share.url) { URL.revokeObjectURL(share.url); share.url = null; }
@@ -981,6 +1014,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   scroller.addEventListener('touchstart', e => {
     viewer.touchStart = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
   }, { passive: true });
+  scroller.addEventListener('touchcancel', () => { viewer.touchStart = null; }, { passive: true });
   scroller.addEventListener('touchend', e => {
     const start = viewer.touchStart; viewer.touchStart = null;
     if (!start || $('#photoImg').classList.contains('zoomed')) return;

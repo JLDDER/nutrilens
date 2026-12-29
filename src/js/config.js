@@ -359,7 +359,14 @@ const TIME_RE = /^\d{2}:\d{2}$/;
 const fmtDate = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 /** Parses YYYY-MM-DD in the local time zone (new Date('YYYY-MM-DD') would be UTC). */
 const parseDate = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-const isValidDate = s => DATE_RE.test(s) && fmtDate(parseDate(s)) === s;
+const isValidDate = s => typeof s === 'string' && DATE_RE.test(s) && fmtDate(parseDate(s)) === s;
+const isValidTime = s => {
+  if (typeof s !== 'string' || !TIME_RE.test(s)) return false;
+  const h = Number(s.slice(0, 2)), m = Number(s.slice(3, 5));
+  return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+};
+const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isSafeKey = s => typeof s === 'string' && s.length > 0 && !UNSAFE_KEYS.has(s);
 const shiftDate = (s, days) => { const d = parseDate(s); d.setDate(d.getDate() + days); return fmtDate(d); };
 /** Whole days from date a to date b (YYYY-MM-DD). */
 const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
@@ -433,7 +440,7 @@ function download(blob, filename) {
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = filename; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   return Promise.resolve(true);
 }
 
@@ -476,8 +483,8 @@ function detectInitialLang(nav = typeof navigator !== 'undefined' ? navigator : 
 let lang = 'zh';
 /** Translates `key`, replacing {name} placeholders from `vars`. Falls back to zh, then the key itself. */
 function t(key, vars) {
-  let s = I18N[lang][key] ?? I18N.zh[key] ?? key;
-  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, v);
+  let s = I18N[lang]?.[key] ?? I18N.zh[key] ?? key;
+  if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, () => String(v));
   return s;
 }
 

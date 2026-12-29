@@ -155,7 +155,7 @@ function renderAll() {
   renderDashboard(dayMeals, db.goalsFor(date), date);
   renderTimeline(dayMeals, meals);
   if (state.tab === 'history') renderHistory(meals);
-  renderWeight();
+  renderWeight(meals);
   renderFavorites();
   renderRecentMeals(meals);
   renderBanner();
@@ -744,7 +744,7 @@ const statTile = (label, val, sub, cls = '') => `<div class="px-1"><div class="t
   <div class="text-xl sm:text-2xl font-bold mono mt-0.5 ${cls}">${val}</div>${sub ? `<div class="text-xs text-slate-500 dark:text-night-muted mt-0.5 mono">${sub}</div>` : ''}</div>`;
 const kgHtml = v => `${v} <span class="text-sm font-normal text-slate-500">kg</span>`;
 
-function renderWeight() {
+function renderWeight(meals = null) {
   const date = selectedDate(), list = db.weights();
   // A past date is spelled out in an amber pill, so nobody logs today's weight onto yesterday by accident
   const isToday = date === todayStr(), dateLabel = $('#weightDateLabel');
@@ -786,7 +786,7 @@ function renderWeight() {
       statTile(t('statChangeW'), '--') +
       statTile(t('statWeeklyRate'), '--', t('statRateNeedSpan'));
   }
-  renderWeightAdaptive(list);
+  renderWeightAdaptive(list, meals || db.meals());
   const activeRange = normalizeWeightRange(state.weightRange);
   $$('[data-action="weight-range"]').forEach(b => b.setAttribute('aria-pressed', String(normalizeWeightRange(b.dataset.range) === activeRange)));
   renderWaist(date);
@@ -1791,7 +1791,11 @@ const bannerItemTemplate = banner => `<div
       class="btn ${cls} text-xs px-3 py-1.5">${t(label)}</button>`).join('')}</span>
 </div>`;
 function activeBanners() {
-  const primary = BANNER_STATES.slice(0, 5).map(s => s()).find(Boolean);
+  let primary = null;
+  for (let i = 0; i < 5; i++) {
+    const b = BANNER_STATES[i]();
+    if (b) { primary = b; break; }
+  }
   const recalc = onboarding.status() === 'done' && !hasDemoData() ? BANNER_STATES[5]() : null;
   return [primary, recalc].filter(Boolean);
 }

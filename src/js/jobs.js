@@ -64,16 +64,19 @@ async function upgradeLabelPhotos(activeSlots, images, imageInfo, snapFiles) {
 
 /** Atomic job commit: saves photos to IDB and persists job queue before running onCommitted (e.g. clearing drafts). */
 async function enqueuePreparedJob(job, persistedImages, { queueOffline = false, onCommitted = null } = {}) {
+  let savedPhotos = false;
   if (persistedImages.length) {
     const saved = await photoHooks.saveForJob(job, persistedImages);
     if (queueOffline && saved === false) {
       toast(t('storageFail'), 'error');
       return false;
     }
+    savedPhotos = saved !== false;
   }
   state.jobs.push(job);
   if (!persistJobs()) {
     state.jobs.pop();
+    if (savedPhotos && job.photoId) photoHooks.removeById(job.photoId);
     renderJobs();
     return false;
   }
@@ -108,8 +111,6 @@ async function submitAnalysis() {
   const refs = activeSlots.length ? refTexts(db.scaleRefs(), db.scaleRefsOn()) : [];
   const queueOffline = !IS_CLAUDE && isOffline() && Boolean(apiKey);
 
-  // If online, clear the form at once so the user can keep logging; if offline, wait until IDB photo save completes.
-  if (!queueOffline) resetCaptureForm();
   const images = [...snapImages];
   const imageInfo = activeSlots.map((slot, k) => (snapInfo[k] ? { ...snapInfo[k], slot } : null));
   submitAnalysis.busy = true;
@@ -128,7 +129,7 @@ async function submitAnalysis() {
       .filter(Boolean);
     await enqueuePreparedJob(job, persistedImages, {
       queueOffline,
-      onCommitted: queueOffline ? () => resetCaptureForm() : null
+      onCommitted: () => resetCaptureForm()
     });
   } finally {
     submitAnalysis.busy = false;

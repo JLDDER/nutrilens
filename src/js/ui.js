@@ -265,6 +265,7 @@ function toast(message, type = 'success', action = null) {
   };
   el.addEventListener('pointerup', e => endDrag(e, false));
   el.addEventListener('pointercancel', e => endDrag(e, true));
+  el.addEventListener('lostpointercapture', e => endDrag(e, true));
 
   toastHandles.set(el, { dispose });
   box.append(el);
@@ -437,7 +438,7 @@ const dirtyGuard = {
   }
 };
 const hasUnsavedWork = () => liveJobs.size > 0 || !!state.analysis?.dirty || !!state.analysis?.refining
-  || !!state.analysisDirty || dirtyGuard.anyDirty()
+  || dirtyGuard.anyDirty()
   || (typeof validation !== 'undefined' && !!validation?.ctrl)
   || (typeof hasDegradedDraftWork === 'function' && hasDegradedDraftWork());
 function onBeforeUnload(e) {
@@ -593,8 +594,14 @@ const modal = {
   /** Per-modal cleanup when it closes (Cancel, ✕, Esc or backdrop). */
   onClose: {
     goalModal: () => { state.calcInit = null; },
-    cameraModal: () => { if (typeof burstCamera !== 'undefined' && typeof burstCamera.onModalClosed === 'function') burstCamera.onModalClosed(); },
-    validateModal: () => { if (typeof validation !== 'undefined' && validation?.ctrl) validation.ctrl.abort('USER'); },
+    validateModal: () => {
+      if (typeof validation !== 'undefined') {
+        if (validation?.ctrl) validation.ctrl.abort('USER');
+        validation.images = [null, null, null];
+        validation.infos = [null, null, null];
+        validation.files = [null, null, null];
+      }
+    },
     mealModal: () => {
       const ed = state.editing;
       const returnToData = !!ed?.returnToDataModal;
@@ -622,6 +629,7 @@ const modal = {
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */
   open(id, { keepToast = false, initialFocus = null } = {}) {
     modal.seq++;
+    if (typeof cancelVoiceRecording === 'function' && state.voice?.status === 'recording') cancelVoiceRecording();
     if (typeof closeOpenFoodSearch === 'function') closeOpenFoodSearch();
     if (!keepToast) clearToasts();                              // a stale toast must not cover the dialog
     const el = $('#' + id); if (!el) return;

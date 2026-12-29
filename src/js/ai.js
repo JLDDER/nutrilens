@@ -243,11 +243,18 @@ async function apiError(res) {
   return err;
 }
 
+const MAX_PARSED_ITEMS = 40;
+function cleanParsedItems(items) {
+  if (!Array.isArray(items)) return [];
+  return items.filter(it => it && typeof it === 'object' && !Array.isArray(it)).slice(0, MAX_PARSED_ITEMS);
+}
+
 /** Parses a generateContent response into { name, reasoning, items: FoodItem[] }. Pure; throws on unusable output. */
 function parseNutritionResponse(data) {
   const { parsed, chars } = parseJsonText(data);
-  if (!Array.isArray(parsed?.items) || parsed.items.length === 0) throw new Error(t('emptyResult'));
-  return { name: parsed.name, reasoning: parsed.reasoning, rawItems: parsed.items, items: parsed.items.map(per100gToAbsolute), responseChars: chars };
+  const rawItems = cleanParsedItems(parsed?.items);
+  if (!rawItems.length) throw new Error(t('emptyResult'));
+  return { name: parsed.name, reasoning: parsed.reasoning, rawItems, items: rawItems.map(per100gToAbsolute), responseChars: chars };
 }
 
 /** What one generateContent call asks for and how its answer is read. */
@@ -377,15 +384,27 @@ function schemaToJson(s) {
   return out;
 }
 
-/** The JSON value in a reply: the whole reply, else one Markdown fence, else from the first { to the last }. */
+/** The JSON value in a reply: the whole reply, else any Markdown fence, else balanced JSON object, else first { to last }. */
 function extractJsonText(text) {
   const s = String(text || '').trim();
   const ok = x => { try { JSON.parse(x); return true; } catch { return false; } };
   if (ok(s)) return s;
-  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/);
-  if (fence && ok(fence[1].trim())) return fence[1].trim();
+  for (const m of s.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)) {
+    const inner = m[1].trim();
+    if (ok(inner)) return inner;
+  }
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  return a >= 0 && b > a ? s.slice(a, b + 1) : s;
+  if (a >= 0 && b > a) {
+    const slice = s.slice(a, b + 1);
+    if (ok(slice)) return slice;
+    // Prose may include stray `{…}` before the real JSON payload: try from later `{` positions.
+    for (let pos = s.indexOf('{', a + 1); pos >= 0 && pos < b; pos = s.indexOf('{', pos + 1)) {
+      const cand = s.slice(pos, b + 1);
+      if (ok(cand)) return cand;
+    }
+    return slice;
+  }
+  return s;
 }
 
 const dataPartToBlob = ({ mime_type: type, data }) => {
@@ -444,7 +463,7 @@ const claudeAI = {
       throw err;
     }
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');   // cancelled while the answer was on its way
-    const used = res.modelApplied || `tier:${res.modelTierApplied}`;
+    const used = res.modelApplied || (res.modelTierApplied ? `tier:${res.modelTierApplied}` : model);
     run?.attempts.push({ status: 'ok', ms: Date.now() - startedAt, used, truncated: res.truncated });
     if (res.truncated) throw Object.assign(new Error(t('emptyResult')), { status: 'claude' });
     const result = task.parse({ candidates: [{ content: { parts: [{ text: extractJsonText(res.text) }] } }] });
@@ -767,8 +786,9 @@ const PRECISE_TASK = {
   search: true,
   parse(data) {
     const { parsed, chars } = parseJsonText(data);
-    if (!Array.isArray(parsed?.items) || parsed.items.length === 0) throw new Error(t('emptyResult'));
-    return { name: parsed.name, reasoning: parsed.reasoning, rawItems: parsed.items, packageKcal: num(parsed.packageKcal, 0), responseChars: chars };
+    const rawItems = cleanParsedItems(parsed?.items);
+    if (!rawItems.length) throw new Error(t('emptyResult'));
+    return { name: parsed.name, reasoning: parsed.reasoning, rawItems, packageKcal: num(parsed.packageKcal, 0), responseChars: chars };
   },
   /** Precise mode gives every model at least 'low' thinking: with 'minimal', Flash-Lite answered the same photo with 28 g and 112 g carbs. */
   thinking: thinkingAttemptsMinLow,
