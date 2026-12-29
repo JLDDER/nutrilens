@@ -227,8 +227,7 @@ const OB_STEP_VIEWS = {
           <button type="button" data-action="toggle-password" data-target="obKey" aria-pressed="false"
             aria-label="${esc(t('showKey'))}" title="${esc(t('showKey'))}"
             class="absolute right-0.5 w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg text-slate-500
-                   hover:text-slate-700 dark:hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2
-                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">${icon('eye')}</button>
+                   hover:text-slate-700 dark:hover:text-slate-200 focus-ring">${icon('eye')}</button>
         </div>
         <button type="button" data-action="ob-paste" class="btn btn-soft text-xs shrink-0">${t('obPaste')}</button>
       </div>

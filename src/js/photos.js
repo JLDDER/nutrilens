@@ -72,94 +72,17 @@ const photoStore = {
   clear: () => photoStore.run('readwrite', s => s.clear())
 };
 
-/**
- * Claude build: the artifact's browser storage may be emptied when the app is reopened, so each logged meal's top
- * view is also kept in the viewer's private cloud collection data/users/<id>/photos/items/<photoId>, shrunk to
- * CONFIG.photos.cloudPx (about 40 KB; documents may hold 256 KiB, the whole database 100 MB). Side views and labels
- * are only needed for the analysis. The ids kept there are listed in STORAGE_KEYS.photoCloud (synced like any
- * record), so photos of deleted or expired meals are removed without reading the collection.
- */
-const cloudPhotos = {
+/* Populated by js/cloud.js via registerCloudPhotos in dev, tests, and --claude builds. */
+let cloudPhotos = {
   timer: null, running: false, again: false, booted: false,
-  pending: new Map(),            // photos not (yet) in IndexedDB: from a backup file, or when this browser cannot store them
-  goneSince: new Map(),          // photo id → when its meal disappeared; deleted only after the undo time has passed
-  col: () => (IS_CLAUDE ? cloud.photoCol : null),
-  /** Ids of the photos in the cloud (STORAGE_KEYS.photoCloud is { id: change time }, negative once removed). */
-  ids() { return Object.entries(JSON.parse(mergeStampMap(store.str(STORAGE_KEYS.photoCloud), null))).filter(([, ts]) => ts > 0).map(([id]) => id); },
-  mark(id, present) {
-    const map = JSON.parse(mergeStampMap(store.str(STORAGE_KEYS.photoCloud), null)), ts = cloud.clock();
-    map[id] = present ? ts : -ts;
-    store.setStr(STORAGE_KEYS.photoCloud, JSON.stringify(map));
-  },
-  /** A JPEG data URL at most `px` on its long side (releases canvas & image buffers immediately). */
-  shrink: (src, px, quality) => new Promise((resolve, reject) => {
-    const img = new Image();
-    const release = () => { img.onload = img.onerror = null; img.src = ''; };
-    img.onload = () => {
-      const k = Math.min(1, px / Math.max(img.width, img.height));
-      const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * k), height: Math.round(img.height * k) });
-      try {
-        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', quality));
-      } catch (err) { reject(err); } finally { c.width = 0; c.height = 0; release(); }
-    };
-    img.onerror = err => { release(); reject(err); };
-    img.src = src;
-  }),
-  /** Resolves [src] when found, [] when confirmed missing/invalid, or null on network/unavailable error (do not cache). */
-  async fetch(id) {
-    const col = this.col(); if (!col) return null;
-    try {
-      const snap = await col.doc(id).get();
-      const src = snap.exists ? snap.data()?.src : '';
-      if (typeof src !== 'string' || !PHOTO_DATA_URL_RE.test(src)) return [];
-      photoStore.put({ id, date: snap.data().date || todayStr(), savedAt: Date.now(), images: [src] }).catch(() => {});
-      return [src];
-    } catch { return null; }
-  },
-  /** Uploads the photos of logged meals not yet in the cloud and deletes those no longer wanted. One write at a time. */
-  async sync() {
-    const col = this.col(); if (!col) return;
-    if (this.running) { this.again = true; return; }
-    this.running = true;
-    try {
-      const cutoff = photoRetention() === 'days' ? shiftDate(todayStr(), -CONFIG.photos.retentionDays) : '';
-      const wanted = new Map(db.meals().filter(m => m.photoId && !m.demo && m.date >= cutoff).map(m => [m.photoId, m.date]));
-      const have = new Set(this.ids());
-      for (const [id, date] of wanted) {
-        this.goneSince.delete(id);
-        if (have.has(id)) { cloudPhotos.pending.delete(id); continue; }
-        try {                                                          // one bad photo must not stop the others
-          const stored = await photoStore.get(id).then(r => r?.images || []).catch(() => []);
-          const images = stored.length ? stored : cloudPhotos.pending.get(id) || [];
-          if (!images.length) continue;                                // not on this device: another device sends it
-          let src = await this.shrink(images[0], CONFIG.photos.cloudPx, 0.7);
-          if (src.length > 200_000) src = await this.shrink(images[0], CONFIG.photos.cloudPx, 0.45);
-          await col.doc(id).set({ date, src });
-          cloudPhotos.pending.delete(id);
-          have.add(id); this.mark(id, true);
-        } catch (err) { console.warn('[NutriLens] cloud photo skipped', id, err); }
-      }
-      // A meal just deleted may come back with "Undo": its photo is deleted only once the undo time is over.
-      const wait = CONFIG.ui.undoToastMs + 3000, now = Date.now();
-      let later = false;
-      for (const id of [...have]) {
-        if (wanted.has(id)) continue;
-        if (!this.goneSince.has(id)) this.goneSince.set(id, this.booted ? now : 0);
-        if (now - this.goneSince.get(id) < wait) { later = true; continue; }
-        try {
-          await col.doc(id).delete();
-          have.delete(id); this.mark(id, false); this.goneSince.delete(id);
-        } catch (err) { console.warn('[NutriLens] cloud photo not deleted', id, err); }
-      }
-      this.booted = true;
-      if (later) { clearTimeout(this.timer); this.timer = setTimeout(() => this.sync(), wait); }
-    } catch (err) { console.warn('[NutriLens] cloud photos', err); } finally {
-      this.running = false;
-      if (this.again) { this.again = false; this.sync(); }
-    }
-  }
+  pending: new Map(), goneSince: new Map(),
+  col: () => null, ids: () => [], mark() {}, fetch: async () => null, sync: async () => {}
 };
+function registerCloudPhotos(factory) {
+  if (typeof factory === 'function') {
+    cloudPhotos = factory({ store: photoStore, getRetention: photoRetention, dataUrlRe: PHOTO_DATA_URL_RE });
+  }
+}
 
 const ANGLE_LABELS = ['photoAngle1', 'photoAngle2', 'photoAngle3'];
 /** Loaded photos by id ([] = known to be missing), LRU-capped by record count AND total images for mobile RAM safety. */
@@ -965,6 +888,7 @@ const saveShare = () => { if (share.blob) download(share.blob, shareFileName());
 
 /* ── P6. Wiring ─────────────────────────────────────────────────────── */
 registerPhotoHooks(photos);
+registerPhotoHooks({ renderViewer: () => renderPhotoViewer() });
 Object.assign(ACTIONS, {
   'view-photos': el => openPhotoViewer(el.dataset.id),
   'photo-prev': () => stepPhoto(-1),
@@ -983,7 +907,7 @@ Object.assign(CHANGE_HANDLERS, {
 });
 Object.assign(modal.onClose, {
   photoModal: () => {
-    viewer.seq++;
+    viewSeq++;
     viewer.images = [];
     viewer.slots = null;
     viewer.captions = null;

@@ -84,8 +84,7 @@ const stepButton = (s, dir) => `<button type="button" data-action="calc-step" da
   data-i18n-step-dir="${dir > 0 ? 'inc' : 'dec'}" data-i18n-step-label="${s.label}"
   class="w-11 h-11 sm:w-10 sm:h-10 rounded-lg border border-slate-200 dark:border-night-border
          bg-white dark:bg-night-panel hover:bg-slate-100 dark:hover:bg-night-hover
-         text-base font-bold leading-none focus-visible:outline-none focus-visible:ring-2
-         focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+         text-base font-bold leading-none focus-ring"
   aria-label="${esc(t(dir > 0 ? 'stepInc' : 'stepDec', { name: t(s.label) }))}">${dir > 0 ? '+' : '−'}</button>`;
 const calcSliderTemplate = s => `
   <div class="flex flex-col gap-1 ${s.wide ? 'sm:col-span-2' : ''}">
@@ -123,8 +122,7 @@ const activitySelectTemplate = () => `
 
 const calcModeButton = m => `<button type="button" data-action="calc-mode" data-mode="${m.id}" aria-pressed="false"
   class="px-4 py-1.5 min-h-[44px] sm:min-h-[36px] rounded-full text-sm transition-colors
-         focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-         dark:focus-visible:ring-emerald-400" data-i18n="${m.label}"></button>`;
+         focus-ring" data-i18n="${m.label}"></button>`;
 
 function renderStaticTemplates() {
   $('#macroBars').innerHTML = MACROS.map(macroBarTemplate).join('');
@@ -239,7 +237,7 @@ const plateTemplate = m => {
     + 'flex items-center justify-center overflow-hidden';
   const face = m.photoId
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
-         class="${rimCls} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+         class="${rimCls} focus-ring">
          ${emptyPlateFace(initial)}
          <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img width="84" height="84" class="w-full h-full object-cover" alt="" /></span>
        </button>`
@@ -254,7 +252,7 @@ const draftPlateTemplate = d => {
   <button type="button" data-action="shoot-meal"
     aria-label="${esc(`${t('plateDraftTitle')} ${sub}`)}"
     class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-end rounded-xl
-           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+           focus-ring">
     <span class="relative w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600 dark:border-emerald-400
                  bg-emerald-50/50 dark:bg-emerald-950/30 p-0.5 flex items-center justify-center">
       ${d.leadThumb
@@ -270,7 +268,7 @@ const draftPlateTemplate = d => {
 const nextPlateTemplate = () => `
   <button type="button" data-action="shoot-meal"
     class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-end rounded-xl
-           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+           focus-ring">
     <span class="w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600/80 dark:border-emerald-400/80
                  bg-emerald-50/40 dark:bg-emerald-950/20 text-emerald-700 dark:text-emerald-300
                  flex flex-col items-center justify-center gap-0.5">${icon('camera')}
@@ -434,7 +432,7 @@ function mealCardTemplate(m, isFavorite) {
             <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
               class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
                      hover:bg-slate-100 dark:hover:bg-night-hover
-                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
+                     focus-ring
                      ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
               aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
               <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
@@ -443,13 +441,13 @@ function mealCardTemplate(m, isFavorite) {
               class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
                      hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
                      hover:text-emerald-600 dark:hover:text-emerald-400
-                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+                     focus-ring"
               title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
             <button type="button" data-action="swipe-toggle" data-id="${esc(m.id)}" aria-expanded="false"
               class="meal-swipe-more w-11 h-11 sm:w-10 sm:h-10 items-center justify-center rounded-lg
                      hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
                      hover:text-emerald-600 dark:hover:text-emerald-400
-                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+                     focus-ring"
               title="${t('mealMoreActions')}" aria-label="${t('mealMoreActions')}">${icon('dots', 'text-lg')}</button>
           </div>
         </div>
@@ -637,8 +635,7 @@ function renderHistory(meals) {
     const w = weightByDate[date];
     return `<button type="button" data-action="jump-date" data-date="${date}"
       class="history-row w-full text-left py-3 px-1 flex items-center gap-2 sm:gap-3 rounded-lg
-             hover:bg-slate-50 dark:hover:bg-night-panel/50 transition-colors focus-visible:outline-none
-             focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+             hover:bg-slate-50 dark:hover:bg-night-panel/50 transition-colors focus-ring">
       <div class="w-12 sm:w-14 shrink-0">
         <div class="font-bold mono">${date.slice(5).replace('-', '/')}</div>
         <div class="text-xs text-slate-500">${t(d.n === 1 ? 'mealsNOne' : 'mealsN', { n: d.n })}</div>
@@ -871,15 +868,13 @@ const itemScaleChips = (scope, i) => `
       class="px-2 min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] inline-flex items-center justify-center rounded-md border
              border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
              hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
-             transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-             dark:focus-visible:ring-emerald-400">½</button>
+             transition-colors focus-ring">½</button>
     <button type="button" data-action="scale-item" data-scope="${scope}" data-idx="${i}" data-mult="1.5"
       aria-label="${esc(t('scaleItemMore'))}"
       class="px-2 min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] inline-flex items-center justify-center rounded-md border
              border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
              hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
-             transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-             dark:focus-visible:ring-emerald-400">1.5×</button>
+             transition-colors focus-ring">1.5×</button>
   </div>`;
 
 function analysisItemBodyHtml(it, i, n) {
@@ -923,15 +918,13 @@ function analysisItemTemplate(it, i, compact = false, open = false, firstInCours
         class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
                border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-panel
                hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
-               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>`;
+               transition-colors focus-ring">${t('resHalfQuick')}</button>`;
   return `<div data-idx="${i}" class="py-1.5 first:pt-0 last:pb-0${topCls}">
     <div class="flex items-center gap-1.5 min-w-0">
       <button type="button" data-action="toggle-analysis-row" data-idx="${i}" aria-expanded="${open}"
         class="flex-1 min-w-0 min-h-[44px] px-1.5 flex items-center gap-2 text-left rounded-lg
                hover:bg-slate-50 dark:hover:bg-night-panel/70 transition-colors
-               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">
+               focus-ring">
         ${dot}
         <span data-compact-name class="font-bold text-sm text-slate-800 dark:text-slate-100 truncate min-w-0 flex-1">${esc(it.name)}</span>
         <span data-compact-w class="mono text-xs text-slate-500 dark:text-night-muted shrink-0">${fmtNum(w)} g</span>
@@ -975,8 +968,7 @@ function renderFoodSearchResults(scope, query) {
       data-action="pick-food-row" data-scope="${scopeKey}" data-key="${esc(r.key)}"
       class="w-full text-left px-3 py-2 min-h-[40px] flex items-center justify-between gap-2 text-xs
              hover:bg-emerald-50/70 dark:hover:bg-night-hover transition-colors
-             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-             dark:focus-visible:ring-emerald-400">
+             focus-ring">
       <span class="min-w-0">
         <span class="font-bold text-sm text-slate-800 dark:text-slate-100 block truncate">${esc(r.key)}</span>
         <span class="mono text-slate-500 dark:text-slate-400">100 g · P ${r.p} · C ${r.c} · F ${r.f}</span>
@@ -1160,10 +1152,10 @@ function renderAnalysisTotals() {
 
 const CALC_MODE_CLS = {
   on: 'px-4 py-1.5 min-h-[36px] rounded-full text-sm font-bold transition bg-emerald-600 text-white '
-    + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400',
+    + 'focus-ring',
   off: 'px-4 py-1.5 min-h-[36px] rounded-full text-sm font-normal transition text-slate-600 dark:text-slate-300 '
     + 'hover:text-slate-900 dark:hover:text-white '
-    + 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
+    + 'focus-ring'
 };
 
 function renderCalcModes(cs, r) {
@@ -1234,7 +1226,8 @@ function renderCalcOptionalFields(cs, r) {
   }
   const advBadge = $('#calcAdvBadge');
   if (advBadge) {
-    const active = (cs.weekendFlex ? 1 : 0) + (cs.targetWeight != null ? 1 : 0) + (!isCustom && cs.bodyFatPct != null ? 1 : 0);
+    const hasVal = v => v !== null && v !== undefined;
+    const active = (cs.weekendFlex ? 1 : 0) + (hasVal(cs.targetWeight) ? 1 : 0) + (!isCustom && hasVal(cs.bodyFatPct) ? 1 : 0);
     advBadge.classList.toggle('hidden', active === 0);
     if (active > 0) advBadge.textContent = t('calcAdvActive', { n: active });
   }
@@ -1330,8 +1323,7 @@ function renderCalc() {
   $$('[data-action="calc-gender"]').forEach(b => {
     const on = b.dataset.gender === cs.gender;
     b.className = `px-4 py-1.5 min-h-[36px] inline-flex items-center justify-center rounded-full transition
-      focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-      dark:focus-visible:ring-emerald-400 ${on
+      focus-ring ${on
       ? 'font-bold bg-emerald-600 text-white'
       : 'font-normal text-slate-500 hover:text-slate-900 dark:hover:text-white'}`;
     b.setAttribute('aria-pressed', String(on));
@@ -1648,15 +1640,13 @@ function editRowTemplate(it, i, compact = false, open = false) {
         class="px-2 min-h-[36px] min-w-[36px] shrink-0 inline-flex items-center justify-center rounded-md border
                border-slate-200 dark:border-night-border bg-slate-50 dark:bg-night-card
                hover:bg-emerald-50 dark:hover:bg-night-hover text-xs mono text-slate-600 dark:text-slate-300
-               transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">${t('resHalfQuick')}</button>`;
+               transition-colors focus-ring">${t('resHalfQuick')}</button>`;
   return `<div data-idx="${i}" class="bg-white dark:bg-night-panel rounded-xl border border-slate-200 dark:border-night-border px-2.5 py-1.5">
     <div class="flex items-center gap-1.5 min-w-0">
       <button type="button" data-action="toggle-edit-row" data-idx="${i}" aria-expanded="${open}"
         class="flex-1 min-w-0 min-h-[44px] px-1 flex items-center gap-2 text-left rounded-lg
                hover:bg-slate-50 dark:hover:bg-night-hover/60 transition-colors
-               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">
+               focus-ring">
         <span data-compact-name class="font-bold text-sm text-slate-800 dark:text-slate-100 truncate min-w-0 flex-1">${esc(it.name)}</span>
         <span data-compact-w class="mono text-xs text-slate-500 dark:text-night-muted shrink-0">${fmtNum(Math.round(it.weight))} g</span>
         <span data-compact-cal class="mono text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">${fmtNum(Math.round(it.cal))} kcal</span>

@@ -367,6 +367,9 @@ const isValidTime = s => {
 };
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const isSafeKey = s => typeof s === 'string' && s.length > 0 && !UNSAFE_KEYS.has(s);
+/** JSON with object keys sorted at every level, so equal content always yields identical text. */
+const canonicalJson = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x)
+  ? Object.fromEntries(Object.keys(x).sort().map(key => [key, x[key]])) : x));
 const shiftDate = (s, days) => { const d = parseDate(s); d.setDate(d.getDate() + days); return fmtDate(d); };
 /** Whole days from date a to date b (YYYY-MM-DD). */
 const daysBetween = (a, b) => Math.round((parseDate(b) - parseDate(a)) / 864e5);
@@ -505,7 +508,8 @@ const PHOTO_HOOK_DEFAULTS = {
   importList: () => Promise.resolve(),
   scheduleCloudSync: () => {},
   clear: () => Promise.resolve(),
-  renderSettings: () => Promise.resolve()
+  renderSettings: () => Promise.resolve(),
+  renderViewer: () => {}
 };
 const photoHooks = { ...PHOTO_HOOK_DEFAULTS };
 /** Registers lifecycle hooks from photos.js (or test doubles); missing keys retain safe no-op defaults. */

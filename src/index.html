@@ -144,6 +144,37 @@
         @apply font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800
                dark:text-emerald-300;
       }
+      .focus-ring {
+        @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
+               dark:focus-visible:ring-offset-night-card;
+      }
+      .focus-ring-panel {
+        @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
+               dark:focus-visible:ring-offset-night-panel;
+      }
+      .modal-header {
+        @apply flex items-center justify-between gap-2 pb-1;
+      }
+      .modal-footer {
+        @apply flex gap-2 sticky bottom-0 bg-white/95 dark:bg-night-card/95 backdrop-blur-sm
+               pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] -mx-5 sm:-mx-6 px-5 sm:px-6
+               border-t border-slate-100 dark:border-night-border;
+      }
+      .toggle-pill {
+        @apply inline-flex items-center justify-center rounded-xl border border-slate-200
+               dark:border-night-border bg-white dark:bg-night-panel text-slate-600
+               dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-night-hover
+               min-h-[44px] sm:min-h-[36px] text-xs font-medium transition-colors
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
+               dark:focus-visible:ring-emerald-400 focus-visible:ring-offset-1
+               dark:focus-visible:ring-offset-night-card;
+      }
+      .toggle-pill[aria-pressed="true"] {
+        @apply border-emerald-600 dark:border-emerald-400 bg-emerald-50
+               dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold;
+      }
     }
   </style>
   <!-- TAILWIND:END -->
@@ -249,8 +280,7 @@
             type="button"
             data-action="date-prev"
             class="w-11 h-11 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
-                   justify-center focus-visible:outline-none focus-visible:ring-2
-                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+                   justify-center focus-ring"
             data-i18n-title="prevDay"
             data-i18n-aria-label="prevDay"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"/></svg></button>
           <input
@@ -262,8 +292,7 @@
             type="button"
             data-action="date-next"
             class="w-11 h-11 sm:w-10 sm:h-10 shrink-0 rounded-full hover:bg-slate-200 dark:hover:bg-night-hover inline-flex items-center
-                   justify-center focus-visible:outline-none focus-visible:ring-2
-                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+                   justify-center focus-ring"
             data-i18n-title="nextDay"
             data-i18n-aria-label="nextDay"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"/></svg></button>
         </div>
@@ -482,8 +511,7 @@
             type="button"
             data-action="dismiss-hint"
             class="font-bold underline shrink-0 min-h-[44px] sm:min-h-[36px] inline-flex items-center px-1.5 rounded
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                   dark:focus-visible:ring-emerald-400"
+                   focus-ring"
             data-i18n="gotIt"></button>
         </div>
         <div>
@@ -732,8 +760,7 @@
             type="button"
             data-action="date-today"
             class="font-bold underline shrink-0 min-h-[44px] sm:min-h-[36px] inline-flex items-center px-1.5 rounded
-                   text-amber-800 dark:text-amber-300 focus-visible:outline-none focus-visible:ring-2
-                   focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+                   text-amber-800 dark:text-amber-300 focus-ring"
             data-i18n="btnBackToday"></button>
         </div>
 
@@ -752,8 +779,7 @@
                 data-i18n-aria-label="favHalfAria"
                 class="inline-flex items-center gap-1 px-2.5 py-1 min-h-[44px] sm:min-h-[36px] rounded-full border text-xs mono shrink-0
                        border-slate-200 dark:border-night-border bg-white dark:bg-night-panel text-slate-600 dark:text-slate-300
-                       hover:border-emerald-400 transition-colors focus-visible:outline-none focus-visible:ring-2
-                       focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+                       hover:border-emerald-400 transition-colors focus-ring">
                 <span id="favHalfLabel" data-i18n="favHalfMode"></span>
               </button>
               <button
@@ -762,8 +788,7 @@
                 data-modal="dataModal"
                 class="text-xs font-bold text-emerald-700 dark:text-emerald-400 min-h-[44px] sm:min-h-[36px] px-1.5 rounded-lg
                        hover:bg-slate-100 dark:hover:bg-night-hover transition-colors whitespace-nowrap
-                       focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                       dark:focus-visible:ring-emerald-400"
+                       focus-ring"
                 data-i18n="refManage"></button>
             </div>
           </div>
@@ -933,16 +958,14 @@
             <button
               type="button"
               class="px-4 py-1.5 min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center rounded-full font-normal transition-colors
-                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                     dark:focus-visible:ring-emerald-400"
+                     focus-ring"
               data-action="calc-gender"
               data-gender="male"
               data-i18n="genderMale"></button>
             <button
               type="button"
               class="px-4 py-1.5 min-h-[44px] sm:min-h-[36px] inline-flex items-center justify-center rounded-full font-normal transition-colors
-                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                     dark:focus-visible:ring-emerald-400"
+                     focus-ring"
               data-action="calc-gender"
               data-gender="female"
               data-i18n="genderFemale"></button>
@@ -1507,8 +1530,7 @@
             data-action="open-guide"
             class="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline
                    min-h-[44px] sm:min-h-[36px] inline-flex items-center px-1
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                   dark:focus-visible:ring-emerald-400 rounded"
+                   focus-ring rounded"
             data-i18n="guideLink"></button>
         </div>
         <div class="relative flex items-center">
@@ -1529,8 +1551,7 @@
             data-i18n-title="showKey"
             class="absolute right-0.5 w-11 h-11 sm:w-9 sm:h-9 inline-flex items-center justify-center rounded-lg
                    text-slate-500 hover:text-slate-700 dark:hover:text-slate-200
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                   dark:focus-visible:ring-emerald-400">
+                   focus-ring">
             <svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg>
           </button>
         </div>
@@ -1567,8 +1588,7 @@
             type="button"
             data-action="clear-key"
             class="text-rose-600 dark:text-rose-300 hover:underline min-h-[44px] sm:min-h-[36px] inline-flex items-center px-1.5
-                   rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                   dark:focus-visible:ring-emerald-400">
+                   rounded focus-ring">
             <span data-i18n="btnClearKey"></span>
           </button>
         </div>
@@ -1969,8 +1989,7 @@
           type="button"
           data-action="ob-later"
           class="text-xs text-slate-500 dark:text-slate-400 hover:underline min-h-[44px] sm:min-h-[36px] inline-flex items-center px-2
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                 dark:focus-visible:ring-emerald-400 rounded"
+                 focus-ring rounded"
           data-i18n="obLater"></button>
       </div>
       <div id="obBody" class="flex flex-col gap-4"></div>
@@ -2169,8 +2188,7 @@
           data-action="capture-choice-burst"
           class="w-full rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60
                  border border-emerald-200 dark:border-emerald-800/60 p-3.5 min-h-[64px] flex items-center gap-3 text-left
-                 text-emerald-900 dark:text-emerald-100 transition-colors focus-visible:outline-none
-                 focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+                 text-emerald-900 dark:text-emerald-100 transition-colors focus-ring">
           <span class="w-10 h-10 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300
                        flex items-center justify-center shrink-0">
             <svg class="icon text-lg" aria-hidden="true"><use href="#i-camera"/></svg>
@@ -2185,8 +2203,7 @@
           data-action="capture-choice-gallery"
           class="w-full rounded-xl bg-white dark:bg-night-panel hover:bg-slate-50 dark:hover:bg-night-hover
                  border border-slate-200 dark:border-night-border p-3.5 min-h-[64px] flex items-center gap-3 text-left
-                 text-slate-900 dark:text-slate-100 transition-colors focus-visible:outline-none
-                 focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+                 text-slate-900 dark:text-slate-100 transition-colors focus-ring">
           <span class="w-10 h-10 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300
                        flex items-center justify-center shrink-0">
             <svg class="icon text-lg" aria-hidden="true"><use href="#i-image"/></svg>
@@ -2258,11 +2275,12 @@
 
 
 <script src="js/i18n.js"></script>
+<script src="js/i18n-claude.js"></script>
 <script src="js/foods.js"></script>
 <script src="js/fat.js"></script>
 <script src="js/config.js"></script>
-<script src="js/storage.js"></script>
 <script src="js/domain.js"></script>
+<script src="js/storage.js"></script>
 <script src="js/precise.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/chart.js"></script>
@@ -2276,5 +2294,6 @@
 <script src="js/voice.js"></script>
 <script src="js/app.js"></script>
 <script src="js/photos.js"></script>
+<script src="js/cloud.js"></script>
 </body>
 </html>

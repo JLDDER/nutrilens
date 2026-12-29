@@ -1,10 +1,11 @@
 [
   "js/i18n.js",
+  "js/i18n-claude.js",
   "js/foods.js",
   "js/fat.js",
   "js/config.js",
-  "js/storage.js",
   "js/domain.js",
+  "js/storage.js",
   "js/precise.js",
   "js/ai.js",
   "js/chart.js",
@@ -17,5 +18,6 @@
   "js/jobs.js",
   "js/voice.js",
   "js/app.js",
-  "js/photos.js"
+  "js/photos.js",
+  "js/cloud.js"
 ]

@@ -367,23 +367,6 @@ function watchHidden() {
   };
 }
 
-/** A Gemini responseSchema as standard JSON Schema text, fields in their propertyOrdering (reasoning first). */
-function schemaToJson(s) {
-  if (!s || typeof s !== 'object') return s;
-  const out = {};
-  for (const [k, v] of Object.entries(s)) {
-    if (k === 'propertyOrdering') continue;
-    if (k === 'type') out.type = String(v).toLowerCase();
-    else if (k === 'items') out.items = schemaToJson(v);
-    else if (k === 'properties') {
-      const order = s.propertyOrdering || Object.keys(v);
-      out.properties = Object.fromEntries([...order, ...Object.keys(v).filter(n => !order.includes(n))]
-        .filter(n => v[n]).map(n => [n, schemaToJson(v[n])]));
-    } else out[k] = v;
-  }
-  return out;
-}
-
 /** The JSON value in a reply: the whole reply, else any Markdown fence, else balanced JSON object, else first { to last }. */
 function extractJsonText(text) {
   const s = String(text || '').trim();
@@ -407,72 +390,12 @@ function extractJsonText(text) {
   return s;
 }
 
-const dataPartToBlob = ({ mime_type: type, data }) => {
-  const bin = atob(data), bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return new Blob([bytes], { type });
-};
-
-/**
- * The Claude build's AI (IS_CLAUDE): the same prompts, tasks and parsing as Gemini, sent through the artifact runtime's
- * `sample` on the viewer's own Claude account. `sample` has no system prompt or response schema, so the rules, the
- * per-request text and the JSON Schema go in one prompt, with the photos attached. Answers are never replayed from
- * the runtime's cache: the two weight re-estimates send the same input and must stay independent.
- */
-const claudeAI = {
-  sampleP: null,
-  sample() {                       // a null answer is not kept: the runtime may only have been slow to start
-    this.sampleP ??= (globalThis.claude?.use ? Promise.resolve(globalThis.claude.use('sample')).catch(() => null) : Promise.resolve(null))
-      .then(f => { if (!f) this.sampleP = null; return f; });
-    return this.sampleP;
-  },
-  validModel: id => (CONFIG.claude.modelOptions.some(([v]) => v === id) ? id : CONFIG.claude.defaultModel),
-  /** sample options for a stored choice: a tier, or a named model that falls back to the tier it belongs to. */
-  modelOptions(id) {
-    if (id.startsWith('tier:')) return { modelTier: id.slice(5) };
-    return { model: id, modelTier: /opus/.test(id) ? 'complex' : 'default' };
-  },
-  /** The name shown in the model list (`short`: without "(recommended)", for result notes). */
-  label(id, short = false) {
-    const opt = CONFIG.claude.modelOptions.find(([v]) => v === id);
-    if (opt) return opt[1].startsWith('Claude') ? opt[1] : t(short ? 'claudeModelDefaultShort' : opt[1]);
-    return id.startsWith('tier:') ? t('claudeTier', { tier: t(`claudeTier_${id.slice(5)}`) }) : id;
-  },
-  /** One rejected `sample` call as an Error the app can show; a cancel becomes an AbortError like fetch's. */
-  error(e) {
-    if (e?.code === 'cancelled') return new DOMException('Aborted', 'AbortError');
-    const key = { rate_limited: 'claudeRateLimited', not_granted: 'claudeNotGranted', sampling_disabled: 'claudeDisabled',
-      session_expired: 'claudeSignIn', image_rejected: 'claudeImage', images_unavailable: 'claudeImage', refused: 'claudeRefused',
-      invalid_json: 'emptyResult', empty_completion: 'emptyResult', upstream_error: 'claudeBusy' }[e?.code];
-    return Object.assign(new Error(key ? t(key) : t('claudeOther', { code: String(e?.code || 'error') })), { status: 'claude', code: e?.code });
-  },
-  async generate({ model, parts, system, signal, run, task = NUTRITION_TASK }) {
-    const startedAt = Date.now();
-    const sample = await this.sample();
-    if (!sample) throw Object.assign(new Error(t('claudeUnavailable')), { status: 'claude' });
-    const text = parts.filter(p => p.text).map(p => p.text).join('\n');
-    const images = parts.filter(p => p.inline_data).map(p => dataPartToBlob(p.inline_data));
-    const prompt = `${system}\n\n${text}\n\nReply with only one JSON object (no Markdown, no other text) that follows this JSON Schema, `
-      + `writing its fields in the order listed:\n${JSON.stringify(schemaToJson(task.schema))}`;
-    const opts = { signal, cache: false, ...this.modelOptions(model), ...(images.length ? { images } : {}) };
-    let res;
-    try { res = await sample(prompt, opts); }
-    catch (e) {
-      const err = this.error(e);
-      run?.attempts.push({ error: `${e?.code || 'error'}: ${String(e?.message || '').slice(0, 80)}`, ms: Date.now() - startedAt });
-      throw err;
-    }
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');   // cancelled while the answer was on its way
-    const used = res.modelApplied || (res.modelTierApplied ? `tier:${res.modelTierApplied}` : model);
-    run?.attempts.push({ status: 'ok', ms: Date.now() - startedAt, used, truncated: res.truncated });
-    if (res.truncated) throw Object.assign(new Error(t('emptyResult')), { status: 'claude' });
-    const result = task.parse({ candidates: [{ content: { parts: [{ text: extractJsonText(res.text) }] } }] });
-    if (run) Object.assign(run, { used, chars: res.text.length }, task.summarize(result));
-    result.meta = { ms: Date.now() - startedAt, attempts: 1, model: used, claude: true };
-    result.modelUsed = this.label(used, true);
-    console.info('[NutriLens] Claude', used, result.meta);
-    return result;
-  }
+/* Populated by js/cloud.js in dev, tests, and --claude builds (omitted from standard bundle). */
+let claudeAI = {
+  validModel: id => id,
+  modelOptions: () => ({}),
+  label: id => String(id || ''),
+  generate: async () => { throw Object.assign(new Error('Claude runtime unavailable'), { status: 'claude' }); }
 };
 
 const gemini = {
@@ -1139,7 +1062,7 @@ async function analyzeJob(job, { apiKey, model, signal, rec, mode = 'standard', 
     freeModel = freeModel ?? route.freeModel;
     routeKind = routeKind ?? route.routeKind;
     backups = backups ?? route.backups;
-  } else if (!IS_CLAUDE && model && timeoutMs == null) {
+  } else if (!IS_CLAUDE && model && (timeoutMs === null || timeoutMs === undefined)) {
     timeoutMs = modelTimeoutFor(model);
   }
   if (mode === 'precise') {

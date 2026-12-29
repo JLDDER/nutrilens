@@ -1187,7 +1187,7 @@ function renderCourseCard(g, idx, hasPool) {
     <button type="button" data-action="draft-quick" data-pid="${esc(p.pid)}"
       aria-label="${esc(t(p.isLabel ? 'capThumbLabelAria' : 'capThumbAria', { i: k + 1 }))}"
       class="relative w-16 h-16 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-night-border
-             focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+             focus-ring">
       <img src="${esc(draftThumbSrc(p.pid))}" width="64" height="64" alt="" class="w-full h-full object-cover" />
       ${p.isLabel ? `<span class="absolute bottom-0.5 left-0.5 px-1 py-0.5 rounded bg-emerald-700 text-white text-[11px] font-bold leading-none">${t('capLabelTag')}</span>` : ''}
     </button>`).join('');
@@ -1196,8 +1196,7 @@ function renderCourseCard(g, idx, hasPool) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <button type="button" data-action="draft-set-target" data-gid="${esc(g.id)}" aria-pressed="${isTarget}"
           class="inline-flex items-center gap-1.5 text-sm font-bold text-left min-h-[44px] sm:min-h-[36px]
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-                 dark:focus-visible:ring-emerald-400 rounded-lg pr-1">
+                 focus-ring rounded-lg pr-1">
           <span class="w-5 h-5 rounded-full text-xs inline-flex items-center justify-center font-bold mono
                        ${isTarget ? 'bg-emerald-600 text-white' : 'bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300'}">${idx + 1}</span>
           <span>${t('capGroupTitle', { n: idx + 1 })}${dotSep}<span class="mono font-normal text-slate-500 dark:text-night-muted">${esc(g.time)}</span></span>
@@ -1323,7 +1322,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
           class="rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60
                  border border-emerald-200 dark:border-emerald-800/60 py-5 px-3 flex flex-col items-center justify-center
                  gap-1 text-emerald-800 dark:text-emerald-200 transition-colors min-h-[116px]
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+                 focus-ring">
           <span class="w-10 h-10 rounded-full ${TONE_CLASSES.emerald} flex items-center justify-center mb-0.5">${icon('camera', 'text-lg')}</span>
           <span class="text-sm font-bold">${t('capBurstBtn')}</span>
           <span class="text-xs text-emerald-700/90 dark:text-emerald-300/90 text-pretty">${t('capBurstDesc')}</span>
@@ -1332,7 +1331,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
           class="rounded-xl bg-white dark:bg-night-card hover:bg-slate-50 dark:hover:bg-night-hover
                  border border-slate-200 dark:border-night-border py-5 px-3 flex flex-col items-center justify-center
                  gap-1 text-slate-800 dark:text-slate-100 transition-colors min-h-[116px]
-                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+                 focus-ring">
           <span class="w-10 h-10 rounded-full ${TONE_CLASSES.sky} flex items-center justify-center mb-0.5">${icon('image', 'text-lg')}</span>
           <span class="text-sm font-bold">${t('capPickBtn')}</span>
           <span class="text-xs text-slate-500 dark:text-night-muted text-pretty">${t('capPickDesc')}</span>
@@ -1347,7 +1346,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
       <button type="button" data-action="draft-quick" data-pid="${esc(p.pid)}"
         aria-label="${esc(t(p.isLabel ? 'capThumbLabelAria' : 'capThumbAria', { i: k + 1 }))}"
         class="relative w-20 h-20 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-night-border
-               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
+               focus-ring">
         <img src="${esc(draftThumbSrc(p.pid))}" width="80" height="80" alt="" class="w-full h-full object-cover" />
         ${p.isLabel ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[11px] font-bold leading-none">${t('capLabelTag')}</span>` : ''}
       </button>`).join('');
@@ -1356,8 +1355,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
         class="w-20 h-20 shrink-0 rounded-xl border-2 border-dashed border-slate-300 dark:border-night-border
                bg-slate-50/70 dark:bg-night-panel/50 text-emerald-700 dark:text-emerald-300
                flex flex-col items-center justify-center gap-0.5 text-xs font-bold
-               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600
-               dark:focus-visible:ring-emerald-400">
+               focus-ring">
         ${icon('plus')}<span>${t('capAddMore')}</span>
       </button>` : '';
     host.className = 'mb-3 space-y-2.5';

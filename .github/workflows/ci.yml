@@ -28,6 +28,11 @@ jobs:
       - name: Check service worker syntax
         run: node --check src/sw.js && node --check sw.js
 
+      - name: Run ESLint (shared global scope)
+        run: |
+          npm --prefix /tmp/nl-lint install --no-save eslint@9 globals@15
+          NODE_PATH=/tmp/nl-lint/node_modules node src/tests/lint.mjs
+
       - name: Run full test suite
         run: node --test "src/tests/*.test.mjs"
 

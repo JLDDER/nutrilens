@@ -287,6 +287,8 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
     assert.doesNotMatch(claudeRes.stdout, /\bsw\.js\b/, '--claude log must not claim sw.js was copied');
     assert.doesNotMatch(claudeRes.outHtml, /<link rel="manifest"/);
     assert.match(claudeRes.outHtml, /<script>window\.NUTRILENS_PROVIDER = 'claude';<\/script>\s*<\/head>/);
+    assert.match(claudeRes.outHtml, /I18N_CLAUDE/, '--claude build must inline js/i18n-claude.js');
+    assert.match(claudeRes.outHtml, /CLOUD_MEALS_FMT/, '--claude build must inline js/cloud.js');
 
     const stdRes = runIsolatedBuild({ args: [] });
     assert.equal(stdRes.status, 0, stdRes.stderr);
@@ -295,6 +297,8 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
     assert.match(stdRes.stdout, /manifest\.webmanifest/);
     assert.match(stdRes.stdout, /\bsw\.js\b/);
     assert.doesNotMatch(stdRes.outHtml, /window\.NUTRILENS_PROVIDER = 'claude'/);
+    assert.doesNotMatch(stdRes.outHtml, /I18N_CLAUDE/, 'standard build must strip js/i18n-claude.js');
+    assert.doesNotMatch(stdRes.outHtml, /CLOUD_MEALS_FMT/, 'standard build must strip js/cloud.js');
 
     // Minified build shrinks output significantly and stamps nutrilens-build-sha256
     const minRes = runIsolatedBuild({ args: [], minify: true });
@@ -317,6 +321,23 @@ describe('Task 13: build.mjs hardening, escape guards, and --claude logging', ()
       assert.match(missRes.stderr, /sw\.js/);
     } finally {
       fs.rmSync(tmpMiss, { recursive: true, force: true });
+    }
+  });
+
+  test('DAG load-order contract: domain.js precedes storage.js and pure layers have zero backward refs to storage/ui/views', () => {
+    const idxOf = name => SCRIPTS.indexOf(name);
+    assert.ok(idxOf('js/domain.js') >= 0 && idxOf('js/storage.js') >= 0);
+    assert.ok(idxOf('js/domain.js') < idxOf('js/storage.js'), 'domain.js must load before storage.js');
+    assert.ok(idxOf('js/storage.js') < idxOf('js/ai.js'), 'storage.js must load before ai.js');
+    assert.ok(idxOf('js/views.js') < idxOf('js/app.js'), 'views.js must load before app.js');
+    assert.ok(idxOf('js/photos.js') < idxOf('js/cloud.js'), 'cloud.js must load after photos.js');
+
+    // Pure domain layer (foods, fat, domain) must never touch DOM, localStorage, store, db, or ui helpers
+    for (const f of ['js/foods.js', 'js/fat.js', 'js/domain.js']) {
+      const code = fs.readFileSync(path.join(srcDir, f), 'utf8')
+        .replace(/(^|\s)\/\*[\s\S]*?\*\//g, '$1').replace(/(^|[^:'"`\\])\/\/.*$/gm, '$1');
+      assert.doesNotMatch(code, /\b(?:document|localStorage|indexedDB|renderAll|modal\.open)\b/,
+        `${f} must remain pure (no DOM/storage/UI references)`);
     }
   });
 });

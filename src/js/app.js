@@ -63,7 +63,7 @@ function applyLanguage(next) {
   renderFavManage(); renderRefManage(); renderUploadSlots(); renderJobs(); renderSuggest(); renderVoiceButton();
   if (modal.isOpen('apiModal')) { fillModelSelect([], modalModel()); renderTierStatus(); }
   if (modal.isOpen('photoQuickModal') && typeof renderQuickPhotoModal === 'function') renderQuickPhotoModal();
-  if (modal.isOpen('photoModal') && typeof renderPhotoViewer === 'function') renderPhotoViewer();
+  if (modal.isOpen('photoModal')) photoHooks.renderViewer();
   if (!$('#onboarding').classList.contains('hidden')) {
     const step = $('#obBack').dataset.step;
     showOnboardingStep(step === 'welcome' ? 'welcome' : Number(step));
@@ -933,7 +933,7 @@ function setCalcDraftField(key, next) {
   const d = state.calcDraft;
   if (d[key] === next) return false;
   d[key] = next;
-  if (FORMULA_TDEE_KEYS.has(key) && d.adaptiveTdee != null) d.adaptiveTdee = null;
+  if (FORMULA_TDEE_KEYS.has(key) && d.adaptiveTdee !== null && d.adaptiveTdee !== undefined) d.adaptiveTdee = null;
   return true;
 }
 function openGoalModal() {
@@ -1023,7 +1023,7 @@ function onCalcOptCommit(el) {
   else if (Number.isFinite(v) && v >= cfg.min && v <= cfg.max) setCalcDraftField(key, round1(v));
   else toast(t('calcOptRange', { min: cfg.min, max: cfg.max }), 'error');
   el.classList.remove('invalid'); el.removeAttribute('aria-invalid');
-  el.value = state.calcDraft[key] == null ? '' : String(state.calcDraft[key]);
+  el.value = state.calcDraft[key] === null || state.calcDraft[key] === undefined ? '' : String(state.calcDraft[key]);
   dirtyGuard.syncBaseline('goalModal', calcDraftSnapshot(state.calcDraft));
   renderCalc();
 }

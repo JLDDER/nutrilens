@@ -1,6 +1,6 @@
 /**
- * ESLint over the four scripts as the browser sees them: one shared global scope, so they are linted
- * concatenated (otherwise every cross-file name would be "undefined").
+ * ESLint over all scripts in scripts.json as the browser sees them: one shared global scope, so they
+ * are linted concatenated (otherwise every cross-file name would be "undefined").
  *
  * ESLint is not a dependency of the site. Install it once anywhere, then point NODE_PATH at it:
  *   npm i eslint globals            (in any folder, e.g. ../tools)
@@ -12,10 +12,24 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(path.join(process.env.NODE_PATH || process.cwd(), 'noop.js'));
-let ESLint, globals;
-try { ({ ESLint } = require('eslint')); globals = require('globals'); } catch {
+let ESLint, browserGlobals;
+try { ({ ESLint } = require('eslint')); } catch {
   console.error('ESLint not found: npm i eslint globals, then set NODE_PATH to that node_modules (see the comment at the top).');
   process.exit(2);
+}
+try { browserGlobals = require('globals').browser; } catch {
+  // Minimal browser global fallback when only eslint is installed globally (CI installs both eslint + globals).
+  browserGlobals = Object.fromEntries([
+    'window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage', 'indexedDB',
+    'IDBKeyRange', 'fetch', 'AbortController', 'AbortSignal', 'DOMException', 'File', 'FileReader', 'Blob',
+    'FormData', 'URL', 'URLSearchParams', 'Image', 'ImageData', 'HTMLCanvasElement', 'CanvasRenderingContext2D',
+    'MediaRecorder', 'MediaStream', 'AudioContext', 'webkitAudioContext', 'DeviceOrientationEvent', 'Event',
+    'CustomEvent', 'HTMLElement', 'Element', 'Node', 'NodeList', 'MutationObserver', 'ResizeObserver',
+    'IntersectionObserver', 'TextEncoder', 'TextDecoder', 'crypto', 'performance', 'console', 'setTimeout',
+    'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame',
+    'queueMicrotask', 'structuredClone', 'atob', 'btoa', 'matchMedia', 'getComputedStyle', 'alert', 'confirm',
+    'prompt', 'scrollTo', 'innerWidth', 'innerHeight', 'devicePixelRatio', 'screen', 'CSS', 'Intl', 'self', 'caches'
+  ].map(k => [k, 'readonly']));
 }
 
 const SRC = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -28,12 +42,12 @@ const eslint = new ESLint({
   overrideConfig: {
     languageOptions: {
       ecmaVersion: 2023, sourceType: 'script',
-      globals: { ...globals.browser }
+      globals: { ...browserGlobals }
     },
     rules: {
-      'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none' }], eqeqeq: 'error', 'no-var': 'error',
-      'prefer-const': 'error', 'no-redeclare': 'error', 'no-dupe-keys': 'error', 'no-unreachable': 'error', 'no-self-assign': 'error',
-      'no-global-assign': 'error', 'no-implicit-globals': 'off'
+      'no-undef': 'error', 'no-unused-vars': ['error', { args: 'none', caughtErrors: 'none', ignoreRestSiblings: true }],
+      eqeqeq: 'error', 'no-var': 'error', 'prefer-const': 'error', 'no-redeclare': 'error', 'no-dupe-keys': 'error',
+      'no-unreachable': 'error', 'no-self-assign': 'error', 'no-global-assign': 'error', 'no-implicit-globals': 'off'
     }
   }
 });

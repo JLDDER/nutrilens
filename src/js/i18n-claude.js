@@ -1,0 +1,138 @@
+'use strict';
+/* =====================================================================
+ * NutriLens AI — Claude artifact UI strings (--claude build only)
+ * =====================================================================
+ * Stripped from the standard GitHub Pages bundle by build.mjs.
+ * Loaded after js/i18n.js in dev, tests, and --claude builds.
+ */
+
+const I18N_CLAUDE = {
+  zh: {
+    claudeModelDefault: 'Claude 預設（建議）',
+    claudeModelDefaultShort: 'Claude 預設',
+    claudeStage1: '辨識食物中（1/2）',
+    claudeStage2: '複核份量中（2/2）',
+    claudeKeepOpen: '請停留在這個畫面，回到對話或離開 Claude 會中斷。通常需要 {range}。',
+    claudeTimeDefault: '20–60 秒',
+    claudeTimeOpus: '1–2 分鐘',
+    claudeSlow: '比平常久。可以繼續等，或取消後重試。',
+    claudeUnsaved: '尚未記錄：按「檢視／編輯」再儲存',
+    claudeValCost: '這次會用掉約 {n} 次 Claude 分析，會算進你的 Claude 使用量。',
+    photoCloudCount: '雲端已保存 {n} 餐的俯視照。',
+    cloudWhyNoDb: 'Claude 雲端功能無法使用',
+    cloudWhyTimeout: '連線逾時',
+    cloudWhyNoRuntime: '不在 Claude 裡開啟',
+    cloudWhyOther: '錯誤代碼 {code}',
+    claudeTier: '{tier}（指定的模型暫時無法使用）',
+    claudeTier_default: 'Claude 預設等級',
+    claudeTier_complex: 'Claude 進階等級',
+    claudeTier_quick: 'Claude 快速等級',
+    claudeBusy: 'Claude 暫時忙碌或連線中斷，請稍後按「重試」。',
+    claudeOther: 'Claude 這次沒有完成分析，請稍後按「重試」（代碼：{code}）。',
+    claudeUnavailable: '這個頁面要在 Claude 裡開啟才能分析（找不到 Claude 的 AI 功能）。',
+    claudeNotGranted: '尚未允許這個頁面使用 Claude。請關閉這個頁面再重新開啟，Claude 詢問時選「允許」。',
+    claudeRateLimited: 'Claude 使用量已達上限或請求太頻繁，請稍後再按「重試」。',
+    claudeDisabled: '這個帳號目前無法在頁面中使用 Claude。',
+    claudeSignIn: '請重新登入 Claude 後再試。',
+    claudeImage: '照片無法送出（格式或大小不符），請換一張照片。',
+    claudeRefused: 'Claude 無法處理這次的內容，請換張照片或修改備註。',
+    claudeKeyTitle: 'AI 分析已就緒',
+    claudeKeySub: '這個版本用你自己的 Claude 帳號分析，不需要金鑰。第一次分析時，Claude 會詢問是否允許這個頁面使用，選「允許」即可。',
+    cloudFail: '雲端同步失敗，紀錄暫時只存在這台裝置；之後會自動再試。',
+    cloudLoading: '正在讀取你的雲端紀錄…',
+    cloudDownTitle: '暫時讀不到你的雲端紀錄',
+    cloudDownBody: '紀錄還在你的 Claude 帳號裡，只是現在連不上。',
+    cloudDownLocal: '選「先離線使用」：這次記的內容會先存在這台裝置，連上後自動合併（每 30 秒會再試一次）。',
+    cloudDownMemory: '選「先離線使用」：這個環境不能在裝置上存資料，連上之前關掉頁面，這次記的內容會遺失。每 30 秒會再試一次連線。',
+    cloudRetry: '重試',
+    cloudGoOffline: '先離線使用',
+    cloudBack: '已連上雲端，紀錄已同步。',
+    cloudOn: '雲端同步：已連線，紀錄會存在你的 Claude 帳號。',
+    cloudOff: '雲端同步：未連線（{why}），紀錄只存在這台裝置。',
+    cloudFull: '雲端空間已滿，新的紀錄暫時只存在這台裝置。',
+    claudeModelHint: '主分析用這個模型；兩次份量重估固定用 Claude 預設。Opus 較準但較慢、用量較多；選的模型無法使用時會自動改用同級模型。'
+  },
+  en: {
+    claudeModelDefault: 'Claude default (recommended)',
+    claudeModelDefaultShort: 'Claude default',
+    claudeStage1: 'Identifying the food (1/2)',
+    claudeStage2: 'Checking the portions (2/2)',
+    claudeKeepOpen: 'Stay on this screen: going back to the chat or leaving Claude stops it. Usually takes {range}.',
+    claudeTimeDefault: '20–60 s',
+    claudeTimeOpus: '1–2 min',
+    claudeSlow: 'Taking longer than usual. You can wait, or cancel and retry.',
+    claudeUnsaved: 'Not logged yet: press Review / edit, then save',
+    claudeValCost: 'This uses about {n} Claude analyses from your Claude usage.',
+    photoCloudCount: 'Top-view photos of {n} meals are kept in the cloud.',
+    cloudWhyNoDb: 'Claude cloud storage is not available',
+    cloudWhyTimeout: 'timed out',
+    cloudWhyNoRuntime: 'not opened inside Claude',
+    cloudWhyOther: 'error code {code}',
+    claudeTier: '{tier} (the chosen model was unavailable)',
+    claudeTier_default: 'Claude default tier',
+    claudeTier_complex: 'Claude advanced tier',
+    claudeTier_quick: 'Claude quick tier',
+    claudeBusy: 'Claude is busy or the connection dropped. Press Retry in a moment.',
+    claudeOther: 'Claude did not finish this analysis. Press Retry in a moment (code: {code}).',
+    claudeUnavailable: 'Open this page inside Claude to analyze meals (Claude is not available here).',
+    claudeNotGranted: 'This page is not allowed to use Claude yet. Close and reopen it, and choose Allow when Claude asks.',
+    claudeRateLimited: 'Claude usage limit reached or too many requests. Press Retry later.',
+    claudeDisabled: 'Claude cannot be used from pages on this account.',
+    claudeSignIn: 'Please sign in to Claude again and retry.',
+    claudeImage: 'The photo could not be sent (type or size). Try another photo.',
+    claudeRefused: 'Claude could not handle this request. Try another photo or change the note.',
+    claudeKeyTitle: 'AI analysis is ready',
+    claudeKeySub: 'This version analyzes with your own Claude account; no key is needed. On the first analysis Claude asks whether this page may use it: choose Allow.',
+    cloudFail: 'Cloud sync failed; records are on this device only for now. It will retry.',
+    cloudLoading: 'Loading your cloud records…',
+    cloudDownTitle: 'Your cloud records cannot be reached right now',
+    cloudDownBody: 'They are still in your Claude account; the connection failed.',
+    cloudDownLocal: 'Use offline: what you log now is kept on this device and merged when connected (retried every 30 s).',
+    cloudDownMemory: 'Use offline: this environment cannot store data on the device, so what you log is lost if you close the page before it connects. Retried every 30 s.',
+    cloudRetry: 'Retry',
+    cloudGoOffline: 'Use offline',
+    cloudBack: 'Connected to the cloud; records are in sync.',
+    cloudOn: 'Cloud sync: connected; records are kept in your Claude account.',
+    cloudOff: 'Cloud sync: not connected ({why}); records are on this device only.',
+    cloudFull: 'Cloud storage is full; new records are on this device only for now.',
+    claudeModelHint: 'The main analysis uses this model; the two portion re-estimates always use Claude default. Opus is more accurate but slower and uses more of your limit; an unavailable model falls back to its tier.'
+  }
+};
+const I18N_CLAUDE_REPLACE = {
+  zh: {
+    bannerNotSetup: '尚未設定每日目標',
+    logCopied: '已複製 {n} 筆診斷紀錄（不含照片）',
+    logLatestCopied: '已複製最新 1 筆診斷紀錄（不含照片）',
+    refineNeedKey: '這個頁面要在 Claude 裡開啟才能使用 AI 微調',
+    diagDesc: 'AI 分析的診斷紀錄（不含照片），回報問題時使用。',
+    photoForeverWarn: '照片會持續累積，雲端空間（約 100 MB）滿了以後新照片就存不進去。',
+    photoGone: '這餐的照片已不在（可能已超過保存期限）',
+    modeStandard: '標準（1 次分析，約 10–40 秒）',
+    modePrecise: '精準（建議：主分析＋2 次份量重估，約 20–90 秒）',
+    apiModalTitle: 'AI 模型', menuApiKey: 'AI 模型', apiModalDesc: '用你自己的 Claude 帳號分析，不需要金鑰。',
+    suggestNoKey: '這個頁面要在 Claude 裡開啟才能產生建議。', keySet: 'Claude', bannerNoKey: '',
+    obPrivacy: '紀錄和每餐的俯視照存在你的 Claude 帳號的私人空間（只有你看得到）；分析時照片會送給 Claude。',
+    photoSafariHint: '每餐的俯視照會縮小後存在你的 Claude 帳號（只有你看得到），換裝置或重開也看得到；側拍與營養標示照只用在分析。JSON 備份會一併包含這台裝置上的照片。',
+    quotaExceeded: 'Claude 使用量已達上限或請求太頻繁，請稍後再按「重試」。', overloaded: 'Claude 暫時忙碌，請稍後再按「重試」。'
+  },
+  en: {
+    bannerNotSetup: 'Daily goals not set yet',
+    logCopied: 'Copied {n} diagnostic records (no photos)',
+    logLatestCopied: 'Copied the latest diagnostic record (no photos)',
+    refineNeedKey: 'Open this page inside Claude to refine with AI',
+    diagDesc: 'AI analysis diagnostics (no photos), for reporting problems.',
+    photoForeverWarn: 'Photos keep accumulating; once the cloud space (about 100 MB) is full, new photos cannot be kept.',
+    photoGone: 'The photo of this meal is gone (it may be past the keep period)',
+    modeStandard: 'Standard (1 analysis, about 10–40 s)',
+    modePrecise: 'Precise (recommended: main analysis + 2 portion checks, about 20–90 s)',
+    apiModalTitle: 'AI model', menuApiKey: 'AI model', apiModalDesc: 'Analysis uses your own Claude account; no key is needed.',
+    suggestNoKey: 'Open this page inside Claude to get suggestions.', keySet: 'Claude', bannerNoKey: '',
+    obPrivacy: 'Records and each meal’s top-view photo are kept in a private space of your Claude account (only you can see them); photos are sent to Claude for analysis.',
+    photoSafariHint: 'Each meal’s top-view photo is kept, reduced, in your Claude account (only you can see it), so it shows on other devices and after reopening; side and label photos are only used for the analysis. The JSON backup includes the photos on this device.',
+    quotaExceeded: 'Claude usage limit reached or too many requests. Press Retry later.', overloaded: 'Claude is busy. Press Retry in a moment.'
+  }
+};
+for (const l of ['zh', 'en']) {
+  Object.assign(I18N[l], I18N_CLAUDE[l]);
+  if (globalThis.NUTRILENS_PROVIDER === 'claude') Object.assign(I18N[l], I18N_CLAUDE_REPLACE[l]);
+}

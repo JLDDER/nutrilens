@@ -165,8 +165,7 @@ function goalsForWeekday(baseGoals, dateStr, calcProfile) {
 }
 /** Demo goals come from the demo profile, so the dashboard and the calculator always agree. */
 const DEMO_GOALS = goalsFromMacros(computeMacros(DEMO_CALC));
-/** True when protein + fat alone exceed the target, i.e. carbs had to be clamped to 0. */
-const macrosExceedTarget = s => computeMacros(s).overflow;
+/* exported movingAverage, weightChange */
 
 /**
  * Rounding rule used everywhere a number is shown or stored: kcal to integers,
@@ -483,7 +482,7 @@ function clampMacrosPer100({ p, c, f }) {
   const rp = num(p), rc = num(c), rf = num(f);
   const hadNeg = rp < 0 || rc < 0 || rf < 0;
   const P = Math.max(0, rp), C = Math.max(0, rc), F = Math.max(0, rf);
-  let sum = P + C + F;
+  const sum = P + C + F;
   if (sum <= 100) return { p: P, c: C, f: F, clamped: hadNeg };
   // Guard against extreme values whose sum overflows to Infinity (e.g. 1e308): scale down before normalizing.
   const maxV = Math.max(P, C, F);
@@ -524,6 +523,7 @@ function applyGroupShare(result, sharePct = 100) {
   const pct = clamp(Math.round(num(sharePct, 100)), 10, 150);
   if (pct === 100) return result;
   const k = pct / 100;
+  const hasVal = v => v !== null && v !== undefined;
   const scaleLedger = l => (l ? { A: round1(num(l.A) * k), B: round1(num(l.B) * k), C: round1(num(l.C) * k), D: round1(num(l.D) * k) } : l);
   const items = result.items.map(it => {
     const next = {
@@ -539,13 +539,13 @@ function applyGroupShare(result, sharePct = 100) {
     if (it.src) {
       next.src = {
         ...it.src,
-        ...(it.src.oilG != null ? { oilG: round1(num(it.src.oilG) * k) } : {}),
-        ...(it.src.drizzleG != null ? { drizzleG: round1(num(it.src.drizzleG) * k) } : {}),
-        ...(it.src.sauceOilG != null ? { sauceOilG: round1(num(it.src.sauceOilG) * k) } : {}),
-        ...(it.src.soupOilG != null ? { soupOilG: round1(num(it.src.soupOilG) * k) } : {}),
-        ...(it.src.coatingCarbG != null ? { coatingCarbG: round1(num(it.src.coatingCarbG) * k) } : {}),
-        ...(it.src.packageKcal != null ? { packageKcal: Math.max(1, Math.round(num(it.src.packageKcal) * k)) } : {}),
-        ...(it.src.labelKcal != null ? { labelKcal: Math.max(1, Math.round(num(it.src.labelKcal) * k)) } : {}),
+        ...(hasVal(it.src.oilG) ? { oilG: round1(num(it.src.oilG) * k) } : {}),
+        ...(hasVal(it.src.drizzleG) ? { drizzleG: round1(num(it.src.drizzleG) * k) } : {}),
+        ...(hasVal(it.src.sauceOilG) ? { sauceOilG: round1(num(it.src.sauceOilG) * k) } : {}),
+        ...(hasVal(it.src.soupOilG) ? { soupOilG: round1(num(it.src.soupOilG) * k) } : {}),
+        ...(hasVal(it.src.coatingCarbG) ? { coatingCarbG: round1(num(it.src.coatingCarbG) * k) } : {}),
+        ...(hasVal(it.src.packageKcal) ? { packageKcal: Math.max(1, Math.round(num(it.src.packageKcal) * k)) } : {}),
+        ...(hasVal(it.src.labelKcal) ? { labelKcal: Math.max(1, Math.round(num(it.src.labelKcal) * k)) } : {}),
         ...(Array.isArray(it.src.estimates) ? { estimates: it.src.estimates.map(v => Math.max(1, Math.round(num(v) * k))) } : {}),
         ...(it.src.ledger ? { ledger: scaleLedger(it.src.ledger) } : {}),
         ...(Array.isArray(it.src.fatRange) ? { fatRange: it.src.fatRange.map(v => round1(num(v) * k)) } : {})

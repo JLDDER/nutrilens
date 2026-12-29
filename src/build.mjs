@@ -9,7 +9,7 @@
 //   index.html   markup              dist/index.html   one file: minified CSS and scripts inlined
 //   scripts.json ordered js/* list   dist/images/      key-guide screenshots
 //   css/app.css  plain CSS           dist/icons/       favicon and home-screen icon
-//   js/*.js      18 ordered scripts  dist/manifest.webmanifest  "Add to Home Screen" as an app
+//   js/*.js      ordered scripts     dist/manifest.webmanifest  "Add to Home Screen" as an app
 //   sw.js        PWA service worker  dist/sw.js                 offline shell cache (standard build only)
 //   images/, icons/
 //
@@ -19,12 +19,14 @@
 //   2. Everything between <!-- TAILWIND:BEGIN and <!-- TAILWIND:END --> (Play CDN + that block)
 //      is replaced by the compiled CSS.
 //   3. <link rel="stylesheet" href="css/…"> and <script src="js/…"> are minified (unless SKIP_MINIFY=1)
-//      and inlined in exact scripts.json order, stamped with a SHA-256 fingerprint of src/.
+//      and inlined in exact scripts.json order (omitting Claude-only scripts in standard builds),
+//      stamped with a SHA-256 fingerprint of src/.
 import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 
 /** `node build.mjs --claude` builds the Claude artifact version into dist-claude/: Claude answers through the artifact
  *  runtime on the viewer's own account (window.NUTRILENS_PROVIDER = 'claude'); no key, no home-screen manifest or SW. */
@@ -36,6 +38,10 @@ const TMP_OUT = 'tailwind.out.css';
 const COPY_DIRS = ['images', 'icons'];
 /** Files served next to index.html as they are (standard build only; never copied to dist-claude/). */
 const COPY_FILES = ['manifest.webmanifest', 'sw.js'];
+/** Scripts only executed in Claude artifact builds; stripped from the standard GitHub Pages bundle. */
+const CLAUDE_ONLY_SCRIPTS = new Set(['js/i18n-claude.js', 'js/cloud.js']);
+/** Prompt/data scripts whose template newlines are semantically meaningful and must never be collapsed. */
+const PRESERVE_TEMPLATE_WS = new Set(['js/precise.js', 'js/ai.js', 'js/foods.js', 'js/i18n.js', 'js/i18n-claude.js', 'js/fat.js']);
 /** A standalone Tailwind or esbuild binary in this folder takes precedence over npx. */
 const standalone = fs.readdirSync('.').find(f => /^tailwindcss(-[\w-]+)?(\.exe)?$/i.test(f) && fs.statSync(f).isFile());
 const standaloneEsbuild = fs.readdirSync('.').find(f => /^esbuild(-[\w-]+)?(\.exe)?$/i.test(f) && fs.statSync(f).isFile());
@@ -67,10 +73,72 @@ const computeBuildSha = (scripts, minified) => {
   }
   return h.digest('hex');
 };
+/**
+ * Safely collapses multi-line HTML indentation inside JS template-literal chunks (never touching JS code,
+ * `${...}` expressions, comments, `<pre>`, or `<textarea>`). Assumes minified JS input from esbuild.
+ */
+function compactHtmlTemplates(code) {
+  let out = '', i = 0;
+  const n = code.length;
+  const collapseChunk = chunk => (/<[a-z][a-z0-9-]*[\s>/]/i.test(chunk) && !/<(?:pre|textarea)\b/i.test(chunk)
+    ? chunk.replace(/\r?\n[ \t]+/g, ' ').replace(/>\s+</g, '><')
+    : chunk);
+  // Stack holds 'expr' for `${...}` brace depth counters inside template literals.
+  const tplBraces = [];
+  let inTpl = false;
+  while (i < n) {
+    if (inTpl) {
+      const start = i;
+      while (i < n) {
+        const ch = code[i];
+        if (ch === '\\') { i += 2; continue; }
+        if (ch === '`') {
+          out += collapseChunk(code.slice(start, i)) + '`';
+          i++; inTpl = false;
+          break;
+        }
+        if (ch === '$' && code[i + 1] === '{') {
+          out += collapseChunk(code.slice(start, i)) + '${';
+          i += 2; inTpl = false;
+          tplBraces.push(1);
+          break;
+        }
+        i++;
+      }
+      if (i >= n && inTpl) out += collapseChunk(code.slice(start));
+      continue;
+    }
+    const ch = code[i];
+    if (ch === '\'' || ch === '"') {
+      const q = ch, s = i++;
+      while (i < n) {
+        if (code[i] === '\\') { i += 2; continue; }
+        if (code[i++] === q) break;
+      }
+      out += code.slice(s, i);
+    } else if (ch === '`') {
+      out += '`'; i++; inTpl = true;
+    } else if (ch === '{' && tplBraces.length) {
+      tplBraces[tplBraces.length - 1]++;
+      out += '{'; i++;
+    } else if (ch === '}' && tplBraces.length) {
+      tplBraces[tplBraces.length - 1]--;
+      out += '}'; i++;
+      if (tplBraces[tplBraces.length - 1] === 0) {
+        tplBraces.pop();
+        inTpl = true;
+      }
+    } else {
+      out += ch; i++;
+    }
+  }
+  return out;
+}
 
 let html = read('index.html');
 const scripts = JSON.parse(read('scripts.json'));
 if (!Array.isArray(scripts) || scripts.length === 0) fail('scripts.json must be a non-empty array of js/* paths.');
+const activeScripts = CLAUDE ? scripts : scripts.filter(f => !CLAUDE_ONLY_SCRIPTS.has(f));
 const buildSha = computeBuildSha(scripts, MINIFY);
 
 // 0. Content-Security-Policy (active in dist/index.html; omitted in dev for Tailwind Play CDN and in --claude for the artifact host)
@@ -133,8 +201,8 @@ try {
   if (MINIFY) {
     tmpMin = fs.mkdtempSync(path.join(os.tmpdir(), 'nutrilens-min-'));
     const esCli = standaloneEsbuild ? `"./${standaloneEsbuild}"` : 'npx --yes esbuild@0.24.2';
-    const inputs = [...cssLinks, ...scripts].map(f => `"${f}"`).join(' ');
-    console.log(`Minifying CSS & ${scripts.length} scripts with ${standaloneEsbuild || 'esbuild'} …`);
+    const inputs = [...cssLinks, ...activeScripts].map(f => `"${f}"`).join(' ');
+    console.log(`Minifying CSS & ${activeScripts.length} scripts with ${standaloneEsbuild || 'esbuild'} …`);
     execSync(`${esCli} ${inputs} --minify --charset=utf8 --target=es2020 --outbase=. --outdir="${tmpMin}"`, { stdio: 'inherit' });
   }
   const readBuilt = file => fs.readFileSync(tmpMin ? path.join(tmpMin, file) : file, 'utf8');
@@ -152,15 +220,23 @@ try {
   }
 
   if (MINIFY) {
-    // Strip HTML comments (preserving the build SHA stamp) and leading line indentation outside protected tags.
+    // Strip HTML comments (preserving the build SHA stamp), collapse indentation and multi-line class whitespace outside protected tags.
     const protectedRe = /(<(?:script|style|textarea|pre)\b[\s\S]*?<\/(?:script|style|textarea|pre)>|<!-- nutrilens-build-sha256:[0-9a-f]{64} -->)/gi;
     html = html.split(protectedRe).map((chunk, idx) => (idx % 2 === 1
       ? chunk
-      : chunk.replace(/<!--[\s\S]*?-->/g, '').replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n'))).join('');
+      : chunk.replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/class="([^"]*)"/g, (_, cls) => `class="${cls.replace(/\s+/g, ' ').trim()}"`)
+        .replace(/^[ \t]+/gm, '')
+        .replace(/\n{2,}/g, '\n'))).join('');
   }
 
   html = replaceRequired(html, scriptTagRe, (_, file) => {
-    const code = readBuilt(file);
+    if (!CLAUDE && CLAUDE_ONLY_SCRIPTS.has(file)) return '';
+    let code = readBuilt(file);
+    if (MINIFY && !PRESERVE_TEMPLATE_WS.has(file)) {
+      const compacted = compactHtmlTemplates(code);
+      try { new vm.Script(compacted); code = compacted; } catch { /* keep uncompacted if any regex edge case arises */ }
+    }
     if (/<\/script/i.test(code)) { cleanupTmpMin(); fail(`${file} contains "</script", which cannot be inlined.`); }
     return `<script>\n${code}</script>`;
   }, 'local scripts <script src="js/...">', { expected: scripts.length });
