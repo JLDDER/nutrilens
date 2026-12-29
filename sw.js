@@ -6,12 +6,18 @@
  * - Network-first for HTML / navigation so GitHub Pages updates land
  *   immediately while offline launches fall back to cached index.html.
  * - Stale-while-revalidate for same-origin icons, images & manifest.
- * - Never intercepts POST, /sw.js, non-HTTP(S), or cross-origin requests
- *   (e.g. generativelanguage.googleapis.com / fonts).
+ * - Bounded stale-while-revalidate for Google Fonts (LXGW WenKai TC)
+ *   on fonts.googleapis.com / fonts.gstatic.com so offline launches
+ *   preserve the handwritten typography.
+ * - Never intercepts POST, /sw.js, non-HTTP(S), Gemini API, FX API,
+ *   or any other cross-origin requests.
  * ===================================================================== */
 
-const CACHE_NAME = 'nutrilens-v18-1';
+const CACHE_NAME = 'nutrilens-v19';
+const FONT_CACHE = 'nutrilens-fonts-v19';
+const MAX_FONT_ENTRIES = 60;
 const HTML_TIMEOUT_MS = 3_000;
+const FONT_ORIGINS = new Set(['https://fonts.googleapis.com', 'https://fonts.gstatic.com']);
 const PRECACHE = [
   './',
   './index.html',
@@ -33,7 +39,8 @@ self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
       .then(keys => Promise.all(
-        keys.filter(k => k.startsWith('nutrilens-') && k !== CACHE_NAME).map(k => caches.delete(k))
+        keys.filter(k => k.startsWith('nutrilens-') && k !== CACHE_NAME && k !== FONT_CACHE)
+          .map(k => caches.delete(k))
       ))
       .then(() => self.clients.claim())
   );
@@ -48,6 +55,13 @@ function isShellRequest(url) {
 
 function isStaticAsset(url) {
   return /\/(?:icons|images)\//.test(url.pathname) || /\/manifest\.webmanifest$/.test(url.pathname);
+}
+
+async function trimCache(cache, maxEntries) {
+  if (typeof cache.keys !== 'function' || typeof cache.delete !== 'function') return;
+  const keys = await cache.keys();
+  const excess = keys.length - maxEntries;
+  for (let i = 0; i < excess; i++) await cache.delete(keys[i]);
 }
 
 async function networkFirstHtml(event) {
@@ -91,6 +105,27 @@ function handleAssetFetch(event) {
   })());
 }
 
+function handleFontFetch(event) {
+  const req = event.request;
+  event.respondWith((async () => {
+    const cache = await caches.open(FONT_CACHE);
+    const cached = await cache.match(req);
+    const refresh = fetch(req).then(res => {
+      if (res && (res.ok || res.type === 'opaque')) {
+        return cache.put(req, res.clone())
+          .then(() => trimCache(cache, MAX_FONT_ENTRIES))
+          .then(() => res, () => res);
+      }
+      return res;
+    }).catch(() => null);
+    if (cached) {
+      event.waitUntil(refresh);
+      return cached;
+    }
+    return (await refresh) || new Response('', { status: 504 });
+  })());
+}
+
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
@@ -98,6 +133,11 @@ self.addEventListener('fetch', event => {
   let url;
   try { url = new URL(req.url); } catch { return; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+
+  if (FONT_ORIGINS.has(url.origin)) {
+    handleFontFetch(event);
+    return;
+  }
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith('/sw.js')) return;
 

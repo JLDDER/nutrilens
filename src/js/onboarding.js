@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- * NutriLens AI — first-run 3-step onboarding & illustrated API key guide
+ * NutriLens AI — first-run 4-step onboarding & illustrated API key guide
  * ===================================================================== */
 
 /* 10.12 Onboarding (first-run setup)

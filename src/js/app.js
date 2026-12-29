@@ -2,10 +2,11 @@
 /* =====================================================================
  * NutriLens AI — application orchestration, CRUD, event wiring & boot
  * ---------------------------------------------------------------------
- * Zero-bundler architecture: src/scripts.json defines the 19 ordered
+ * Zero-bundler architecture: src/scripts.json defines the ordered
  * scripts loaded by index.html and inlined into dist/index.html by
- * build.mjs. Non-photos modules communicate with photos.js exclusively
- * through photoHooks / registerPhotoHooks(...) defined in config.js.
+ * build.mjs (with Claude-only scripts stripped from standard builds).
+ * Non-photos modules communicate with photos.js exclusively through
+ * photoHooks / registerPhotoHooks(...) defined in config.js.
  * ===================================================================== */
 
 /* ── 10. Features ───────────────────────────────────────────────────── */

@@ -1,6 +1,6 @@
 'use strict';
 /* =====================================================================
- * NutriLens AI — fat ledger (脂肪帳本) for meals without a label (loaded after foods.js, before app.js)
+ * NutriLens AI — fat ledger (脂肪帳本) for meals without a label (loaded after config.js, before domain.js)
  * ---------------------------------------------------------------------
  * Spec: NutriLens_脂肪帳本規格 v9.2 (reviewed by a chef and a dietitian, verified before implementation).
  * Every gram of fat belongs to one of four sources:

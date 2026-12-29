@@ -3,7 +3,7 @@
  * NutriLens AI — UI strings (loaded before app.js)
  * ---------------------------------------------------------------------
  * One key per line. zh is the reference language: every key must exist
- * there; t() in app.js falls back to zh, then to the key itself.
+ * there; t() in config.js falls back to zh, then to the key itself.
  * {name} placeholders are filled by t(key, { name }).
  * ===================================================================== */
 
