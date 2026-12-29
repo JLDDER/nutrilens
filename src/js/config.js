@@ -292,7 +292,7 @@ const LATE_PERIOD = { label: 'periodLate', tone: 'slate' };
 
 const TONE_CLASSES = {
   emerald: 'bg-emerald-100 dark:bg-emerald-950/80 text-emerald-600 dark:text-emerald-400',
-  sky: 'bg-sky-100 dark:bg-sky-950/80 text-sky-600 dark:text-sky-400',
+  sky: 'bg-sky-100 dark:bg-sky-950/80 text-sky-600 dark:text-sky-300',
   amber: 'bg-amber-100 dark:bg-amber-950/80 text-amber-600 dark:text-amber-400'
 };
 const PERIOD_CLASSES = {

@@ -148,11 +148,17 @@ test('PWA & iOS adaptation: viewport-fit=cover, celadon manifest, safe areas, an
   assert.match(onboardingBlock, /env\(safe-area-inset-bottom\)/, '#onboarding must respect safe-area-inset-bottom');
   const keyGuideBlock = html.match(/id="keyGuide"[\s\S]*?id="guideTitle"/)?.[0] || '';
   assert.match(keyGuideBlock, /env\(safe-area-inset-bottom\)/, '#keyGuide must respect safe-area-inset-bottom');
-  for (const [modalId, nextId] of [['goalModal', 'dataModal'], ['apiModal', 'photoModal'], ['shareModal', 'validateModal'], ['mealModal', 'onboarding']]) {
+  const modalFooterRule = html.match(/\.modal-footer\s*\{[\s\S]*?\}/)?.[0] || '';
+  assert.match(modalFooterRule, /\bsticky\b[\s\S]*?env\(safe-area-inset-bottom\)/, '.modal-footer must stay sticky and respect safe-area-inset-bottom');
+  for (const [modalId, nextId] of [
+    ['goalModal', 'dataModal'], ['dataModal', 'apiModal'], ['apiModal', 'photoModal'],
+    ['shareModal', 'validateModal'], ['mealModal', 'onboarding']
+  ]) {
     const start = html.indexOf(`id="${modalId}"`);
     const end = html.indexOf(`id="${nextId}"`, start);
     const slice = html.slice(start, end);
-    assert.match(slice, /sticky[\s\S]*?env\(safe-area-inset-bottom\)/, `#${modalId} sticky bar must respect safe-area-inset-bottom`);
+    assert.match(slice, /\bmodal-footer\b|sticky[\s\S]*?env\(safe-area-inset-bottom\)/,
+      `#${modalId} sticky bar must respect safe-area-inset-bottom`);
   }
 
   const fieldRule = html.match(/\.field\s*\{[\s\S]*?\}/)?.[0] || '';

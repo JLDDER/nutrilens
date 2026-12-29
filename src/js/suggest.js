@@ -281,7 +281,7 @@ function renderSuggest() {
   const target = id => plan.meals.find(m => m.slot === id);
   $('#suggestSlots').innerHTML = MEAL_SLOTS.map(sl => {
     const m = target(sl.id);
-    const sub = !m ? '' : ` · ${plan.mode === 'normal' ? t('aboutKcal', { n: fmtNum(m.cal) }) : t('suggestLight')}`;
+    const sub = !m ? '' : `${fmtSep()}${plan.mode === 'normal' ? t('aboutKcal', { n: fmtNum(m.cal) }) : t('suggestLight')}`;
     return suggestChip('suggest-slot', sl.id, t('slot_' + sl.id), !!m, sub);
   }).join('');
   const prefs = suggestPrefs();

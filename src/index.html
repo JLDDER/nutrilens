@@ -155,12 +155,12 @@
                dark:focus-visible:ring-offset-night-panel;
       }
       .modal-header {
-        @apply flex items-center justify-between gap-2 pb-1;
+        @apply flex items-center justify-between gap-3 border-b border-slate-100 dark:border-night-border pb-3;
       }
       .modal-footer {
-        @apply flex gap-2 sticky bottom-0 bg-white/95 dark:bg-night-card/95 backdrop-blur-sm
-               pt-3 pb-[max(0.25rem,env(safe-area-inset-bottom))] -mx-5 sm:-mx-6 px-5 sm:px-6
-               border-t border-slate-100 dark:border-night-border;
+        @apply sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]
+               bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200
+               dark:border-night-border flex items-center gap-2;
       }
       .toggle-pill {
         @apply inline-flex items-center justify-center rounded-xl border border-slate-200
@@ -916,8 +916,8 @@
   <!-- Goal calculator modal: inputs first; the result stays visible in a bar at the bottom -->
   <div id="goalModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="goalModalTitle">
     <div class="modal-panel max-w-[640px] !pb-0">
-      <div class="flex items-center justify-between gap-4">
-        <h3 id="goalModalTitle" tabindex="-1" class="text-xl font-bold focus:outline-none" data-i18n="calcTitle"></h3>
+      <div class="modal-header">
+        <h3 id="goalModalTitle" tabindex="-1" class="text-lg font-bold focus:outline-none" data-i18n="calcTitle"></h3>
         <div class="flex items-center gap-2 shrink-0">
           <button type="button" data-action="calc-reset" class="btn btn-soft text-xs">
             <svg class="icon" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
@@ -1064,11 +1064,11 @@
               class="hidden px-2 py-0.5 rounded-full text-xs font-bold
                      bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300"></span>
           </span>
-          <svg class="icon chev transition shrink-0" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          <svg class="icon chev transition-transform shrink-0" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>
         <div class="mt-3 pt-3 border-t border-slate-100 dark:border-night-border space-y-4">
           <div class="space-y-2">
-            <label for="calcWeekendFlex" class="flex items-center justify-between gap-3 min-h-[36px] cursor-pointer select-none">
+            <label for="calcWeekendFlex" class="flex items-center justify-between gap-3 min-h-[44px] sm:min-h-[36px] cursor-pointer select-none">
               <span class="text-xs font-bold" data-i18n="calcWeekendFlexTitle"></span>
               <input type="checkbox" id="calcWeekendFlex" class="accent-emerald-600 w-4 h-4 shrink-0" />
             </label>
@@ -1148,7 +1148,7 @@
       <details id="macroExplainer" class="panel p-3 text-sm leading-relaxed">
         <summary class="font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
           <span data-i18n="macroWhatTitle"></span>
-          <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          <svg class="icon chev transition-transform" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>
         <div class="mt-2 space-y-1.5 text-slate-600 dark:text-slate-300">
           <p data-i18n="macroWhatIntro"></p>
@@ -1161,7 +1161,7 @@
       <details id="calcHow" class="panel p-3 text-sm">
         <summary class="font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
           <span data-i18n="calcHowTitle"></span>
-          <svg class="icon chev transition" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          <svg class="icon chev transition-transform" aria-hidden="true"><use href="#i-chevron-down"/></svg>
         </summary>
         <div class="mt-2 space-y-2">
           <div class="grid grid-cols-2 gap-2 text-center">
@@ -1184,7 +1184,7 @@
         </div>
       </details>
 
-      <label id="syncWeightRow" class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+      <label id="syncWeightRow" class="flex items-center gap-2 min-h-[44px] sm:min-h-[36px] py-1 text-sm cursor-pointer select-none">
         <input
           type="checkbox"
           id="syncWeightOnSaveGoal"
@@ -1194,10 +1194,7 @@
       <p class="text-xs text-slate-500 dark:text-slate-400 text-pretty" data-i18n="goalFromToday"></p>
 
       <!-- Sticky result bar -->
-      <div
-        class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]
-               bg-white dark:bg-night-card border-t border-slate-200
-               dark:border-night-border flex items-center justify-between gap-2 sm:gap-3">
+      <div class="modal-footer justify-between sm:gap-3">
         <div class="min-w-0">
           <div class="text-xs text-slate-500" data-i18n="calcTargetLabel"></div>
           <div class="font-bold text-lg leading-tight"><span id="calc-target" class="mono">0</span>
@@ -1228,7 +1225,7 @@
   <!-- Favorites & data modal -->
   <div id="dataModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="dataModalTitle">
     <div class="modal-panel max-w-lg !pb-0">
-      <div class="flex items-center justify-between border-b border-slate-100 dark:border-night-border pb-3">
+      <div class="modal-header">
         <h3 id="dataModalTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="dataModalTitle"></h3>
         <button
           type="button"
@@ -1446,35 +1443,40 @@
         </div>
       </div>
 
-      <!-- Tab 3: Advanced tools, diagnostics, demo data & destructive reset -->
+      <!-- Tab 3: API usage & cost first; QA diagnostics tucked behind disclosure; destructive reset last -->
       <div id="dataPanel-advanced" class="hidden space-y-3" role="tabpanel" aria-labelledby="dataTab-advanced">
         <div id="diagStatsCard" class="hidden"></div>
-        <div class="panel p-4 space-y-2.5 text-sm">
-          <div class="font-bold" data-i18n="advancedTitle"></div>
-          <p class="text-xs text-slate-500 text-pretty" data-i18n="diagDesc"></p>
-          <div class="grid grid-cols-2 gap-2">
+        <details id="diagToolsDisclosure" class="panel p-4 text-sm">
+          <summary class="font-bold flex items-center justify-between gap-2">
+            <span data-i18n="advancedTitle"></span>
+            <svg class="icon chev transition-transform shrink-0 text-slate-400" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+          </summary>
+          <div class="mt-3 pt-3 border-t border-slate-200/80 dark:border-night-border space-y-2.5">
+            <p class="text-xs text-slate-500 text-pretty" data-i18n="diagDesc"></p>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-action="copy-latest-diag"
+                class="btn btn-soft text-xs py-2 px-2"><span data-i18n="btnCopyLatestGlobal"></span></button>
+              <button
+                type="button"
+                data-action="copy-log"
+                class="btn btn-soft text-xs py-2 px-2"><span data-i18n="btnCopyLog"></span></button>
+            </div>
             <button
               type="button"
-              data-action="copy-latest-diag"
-              class="btn btn-soft text-xs py-2 px-2"><span data-i18n="btnCopyLatestGlobal"></span></button>
-            <button
-              type="button"
-              data-action="copy-log"
-              class="btn btn-soft text-xs py-2 px-2"><span data-i18n="btnCopyLog"></span></button>
+              data-action="clear-log"
+              class="btn btn-soft text-xs py-2 w-full"><span data-i18n="btnClearLog"></span></button>
+            <button type="button" data-action="open-validation" class="btn btn-soft text-xs py-2 w-full">
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-scale"/></svg>
+              <span data-i18n="valOpen"></span>
+            </button>
+            <button type="button" data-action="restore-demo" class="btn btn-soft text-xs py-2 w-full">
+              <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
+              <span data-i18n="btnRestoreDemo"></span>
+            </button>
           </div>
-          <button
-            type="button"
-            data-action="clear-log"
-            class="btn btn-soft text-xs py-2 w-full"><span data-i18n="btnClearLog"></span></button>
-          <button type="button" data-action="open-validation" class="btn btn-soft text-xs py-2 w-full">
-            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-scale"/></svg>
-            <span data-i18n="valOpen"></span>
-          </button>
-          <button type="button" data-action="restore-demo" class="btn btn-soft text-xs py-2 w-full">
-            <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-rotate-ccw"/></svg>
-            <span data-i18n="btnRestoreDemo"></span>
-          </button>
-        </div>
+        </details>
 
         <!-- Destructive action last, low emphasis, two-step confirm -->
         <div class="panel p-3 flex items-center justify-between gap-2 border-rose-200/70 dark:border-rose-900/60">
@@ -1489,10 +1491,7 @@
         </div>
       </div>
 
-      <div
-        class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]
-               bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200
-               dark:border-night-border flex justify-end">
+      <div class="modal-footer justify-end">
         <button type="button" data-action="close-modal" class="btn btn-soft text-sm px-5" data-i18n="btnClose"></button>
       </div>
     </div>
@@ -1501,7 +1500,7 @@
   <!-- API settings modal -->
   <div id="apiModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="apiModalTitle">
     <div class="modal-panel max-w-md !pb-0">
-      <div class="flex items-center justify-between border-b border-slate-100 dark:border-night-border pb-3">
+      <div class="modal-header">
         <h3 id="apiModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
           <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-key"/></svg>
           <span data-i18n="apiModalTitle"></span>
@@ -1625,10 +1624,7 @@
         <p class="text-xs text-slate-400 text-pretty" data-i18n="modePreciseHint"></p>
       </details>
 
-      <div
-        class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3 pb-[calc(0.75rem_+_env(safe-area-inset-bottom))]
-               bg-white/95 dark:bg-night-card/95 backdrop-blur border-t border-slate-200
-               dark:border-night-border flex justify-end gap-2">
+      <div class="modal-footer justify-end">
         <button
           type="button"
           data-action="close-modal"
@@ -1680,8 +1676,12 @@
           id="photoImg"
           src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E"
           alt=""
+          role="button"
+          tabindex="0"
+          aria-pressed="false"
           data-action="photo-zoom"
-          class="m-auto max-w-full max-h-full object-contain cursor-zoom-in" />
+          class="m-auto max-w-full max-h-full object-contain cursor-zoom-in
+                 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400" />
       </div>
       <button
         type="button"
@@ -1769,7 +1769,7 @@
   <!-- Share: preview of the generated image, then the system share sheet or a download -->
   <div id="shareModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
     <div class="modal-panel max-w-md !pb-0">
-      <div class="flex items-center justify-between gap-3">
+      <div class="modal-header">
         <h3 id="shareTitle" tabindex="-1" class="font-bold text-lg focus:outline-none"></h3>
         <button type="button" data-action="close-modal" class="icon-btn rounded-full" data-i18n-aria-label="btnClose">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
@@ -1792,10 +1792,7 @@
       </div>
       <p class="text-xs text-slate-500 text-pretty" data-i18n="sharePrivacy"></p>
       <!-- Sticky, so the buttons stay reachable while a long day image scrolls with the panel -->
-      <div
-        class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3
-               pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] bg-white/95 dark:bg-night-card/95 backdrop-blur
-               border-t border-slate-200 dark:border-night-border flex gap-2">
+      <div class="modal-footer">
         <button type="button" data-action="share-save" class="btn btn-soft py-2.5 flex-1">
           <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
           <span data-i18n="shareSave"></span>
@@ -1811,7 +1808,7 @@
   <!-- Accuracy test: run both analysis modes on photos with a known answer -->
   <div id="validateModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="valTitle">
     <div class="modal-panel max-w-2xl pb-[calc(1.25rem_+_env(safe-area-inset-bottom))]">
-      <div class="flex items-center justify-between gap-3">
+      <div class="modal-header">
         <h3 id="valTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="valTitle"></h3>
         <button type="button" data-action="close-modal" class="icon-btn rounded-full" data-i18n-aria-label="btnClose">
           <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
@@ -1824,7 +1821,7 @@
   <!-- Edit a saved meal: name, time and every food item -->
   <div id="mealModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="mealModalTitle">
     <div class="modal-panel max-w-3xl !pb-0">
-      <div class="flex items-center justify-between border-b border-slate-100 dark:border-night-border pb-3">
+      <div class="modal-header">
         <h3 id="mealModalTitle" tabindex="-1" class="font-bold text-lg flex items-center gap-2 focus:outline-none">
           <svg class="icon text-slate-500 dark:text-night-muted" aria-hidden="true"><use href="#i-pencil"/></svg>
           <span id="mealModalTitleText" data-i18n="mealModalTitle"></span>
@@ -1930,11 +1927,7 @@
           <span id="scopeTwinsText"></span>
         </label>
       </div>
-      <div
-        class="sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pt-3
-               pb-[calc(0.75rem_+_env(safe-area-inset-bottom))] bg-white/95
-               dark:bg-night-card/95 backdrop-blur border-t border-slate-200 dark:border-night-border flex
-               items-center justify-between gap-2">
+      <div class="modal-footer justify-between">
         <button
           type="button"
           data-action="delete-meal-edit"
@@ -1991,7 +1984,7 @@
   <!-- How to get a Gemini API key (bottom sheet on phones, dialog on desktop) -->
   <div
     id="keyGuide"
-    class="hidden fixed inset-0 z-[58] bg-slate-950/60 flex items-end sm:items-center justify-center
+    class="hidden fixed inset-0 z-[58] bg-slate-950/70 backdrop-blur-sm overscroll-contain flex items-end sm:items-center justify-center
            sm:p-4"
     role="dialog"
     aria-modal="true"
@@ -2164,7 +2157,7 @@
     <div
       class="modal-panel max-w-sm space-y-3 pb-[calc(1.25rem_+_env(safe-area-inset-bottom))]
              sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <div class="flex items-center justify-between gap-3">
+      <div class="modal-header">
         <div>
           <h3 id="captureChoiceTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="capChoiceTitle"></h3>
           <p class="text-xs text-slate-500 dark:text-night-muted" data-i18n="capChoiceSub"></p>
@@ -2214,7 +2207,7 @@
     <div
       class="modal-panel max-w-md space-y-4 pb-[calc(1.25rem_+_env(safe-area-inset-bottom))]
              sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <div class="flex items-center justify-between gap-3">
+      <div class="modal-header">
         <h3 id="quickPhotoTitle" tabindex="-1" class="font-bold text-lg focus:outline-none" data-i18n="quickPhotoTitle"></h3>
         <button
           type="button"

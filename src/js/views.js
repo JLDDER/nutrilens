@@ -203,7 +203,7 @@ const plateTemplate = m => {
     ? `<button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-plate-photo aria-label="${esc(label)}"
          class="${rimCls} focus-ring">
          ${emptyPlateFace(initial)}
-         <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img width="84" height="84" class="w-full h-full object-cover" alt="" /></span>
+         <span data-photo-thumb="${esc(m.photoId)}" class="hidden absolute inset-0"><img width="84" height="84" loading="lazy" decoding="async" class="w-full h-full object-cover" alt="" /></span>
        </button>`
     : `<div class="${rimCls}" role="img" aria-label="${esc(label)}">${emptyPlateFace(initial)}</div>`;
   return `<div class="shrink-0 w-[88px] flex flex-col items-center gap-0.5 snap-start">${face}
@@ -220,7 +220,7 @@ const draftPlateTemplate = d => {
     <span class="relative w-[84px] h-[84px] rounded-full border-2 border-dashed border-emerald-600 dark:border-emerald-400
                  bg-emerald-50/50 dark:bg-emerald-950/30 p-0.5 flex items-center justify-center">
       ${d.leadThumb
-        ? `<img src="${esc(d.leadThumb)}" width="76" height="76" alt="" class="w-full h-full rounded-full object-cover" />`
+        ? `<img src="${esc(d.leadThumb)}" width="76" height="76" loading="lazy" decoding="async" alt="" class="w-full h-full rounded-full object-cover" />`
         : icon('camera', 'text-emerald-700 dark:text-emerald-300 text-xl')}
       <span class="absolute -bottom-0.5 -right-0.5 min-w-[22px] h-[22px] px-1.5 rounded-full bg-emerald-700 text-white
                    text-xs font-bold mono inline-flex items-center justify-center">${d.total}</span>
@@ -289,7 +289,7 @@ const mealItemTemplate = it => `
     </div>
     <div class="mono text-xs mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5">
       <span class="text-rose-600 dark:text-rose-300 whitespace-nowrap">P ${fmtMacro(it.p)} g</span><span
-        class="text-amber-700 dark:text-amber-400 whitespace-nowrap">C ${fmtMacro(it.c)} g</span><span class="text-sky-600 dark:text-sky-400 whitespace-nowrap">F ${fmtMacro(it.f)} g</span>
+        class="text-amber-700 dark:text-amber-400 whitespace-nowrap">C ${fmtMacro(it.c)} g</span><span class="text-sky-600 dark:text-sky-300 whitespace-nowrap">F ${fmtMacro(it.f)} g</span>
     </div>
   </div>`;
 
@@ -317,7 +317,7 @@ const mealThumbTemplate = m => !m.photoId ? '' : `
   <button type="button" data-action="view-photos" data-id="${esc(m.id)}" data-photo-thumb="${esc(m.photoId)}"
     class="hidden relative w-14 h-14 shrink-0 rounded-xl overflow-hidden bg-slate-100 dark:bg-night-panel
            border border-slate-200 dark:border-night-border"
-    aria-label="${t('photoView')}"><img width="56" height="56" alt="" class="w-full h-full object-cover" />${
+    aria-label="${t('photoView')}"><img width="56" height="56" loading="lazy" decoding="async" alt="" class="w-full h-full object-cover" />${
       m.angleCount > 1
         ? `<span class="absolute bottom-0.5 right-0.5 px-1 rounded bg-slate-900/80 text-white text-[11px] leading-tight mono font-bold">${m.angleCount}</span>`
         : ''
@@ -562,7 +562,7 @@ function weeklySummaryCardHtml(sum) {
       <div class="space-y-0.5">
         <div class="text-xs text-slate-500 dark:text-slate-400">${esc(t('weeklyBudgetHeading', { range }))}</div>
         <div class="font-bold mono">${fmtNum(sum.weekEatenCal)} <span class="text-xs font-normal text-slate-500">/ ${fmtNum(sum.weekTotalBudget)} kcal</span></div>
-        <div class="text-xs mono ${overCls}">${esc(remText)}${balText ? ` · ${esc(balText)}` : ''}</div>
+        <div class="text-xs mono ${overCls}">${esc(remText)}${balText ? `${fmtSep()}${esc(balText)}` : ''}</div>
       </div>
     </div>
   </div>`;
@@ -761,7 +761,7 @@ const JOB_VIEWS = {
     body: `
       <div class="text-sm font-bold">${esc(j.result.name)}</div>
       <div class="text-xs text-slate-500">
-        ${fmtNum(roundedTotals(j.result.items).cal)} kcal · ${esc(j.time)}${j.result.isDemo ? ` · ${t('demoBadge')}` : ''}
+        ${fmtNum(roundedTotals(j.result.items).cal)} kcal${fmtSep()}${esc(j.time)}${j.result.isDemo ? `${fmtSep()}${t('demoBadge')}` : ''}
       </div>${IS_CLAUDE ? `<div class="text-xs text-amber-700 dark:text-amber-400">${t('claudeUnsaved')}</div>` : ''}`,
     actions: jobButton('job-open', j.id, 'jobOpen', 'btn-primary') + jobButton('job-dismiss', j.id, 'jobDismiss')
   }),
@@ -778,7 +778,7 @@ function renderJobs() {
     const { body, actions } = (JOB_VIEWS[j.status] || jobFailedView)(j);
     const src = j.images?.[0] || j.thumb;
     const thumb = src
-      ? `<img src="${esc(src)}" width="48" height="48" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
+      ? `<img src="${esc(src)}" width="48" height="48" loading="lazy" decoding="async" alt="" class="w-12 h-12 rounded-lg object-cover shrink-0" />`
       : '<div class="w-12 h-12 rounded-lg bg-slate-200 dark:bg-night-track shrink-0"></div>';
     return `
       <div class="bg-slate-50 dark:bg-night-panel rounded-xl p-3 flex flex-wrap items-center gap-3">
@@ -1050,8 +1050,8 @@ const USAGE_KIND_LABEL = {
 };
 
 function diagTopSectionHtml(s, isPaid) {
-  const sep = lang === 'zh' ? '・' : ' · ';
-  const boxCls = 'rounded-lg bg-white dark:bg-night-card border border-slate-200 dark:border-night-border p-3 min-w-0';
+  const sep = fmtSep();
+  const boxCls = 'rounded-lg bg-white/90 dark:bg-night-card/80 p-3 min-w-0';
   const cdChips = s.activeCooldowns.length
     ? `<div class="flex flex-wrap gap-1.5">${s.activeCooldowns.map(c =>
       `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs tabular-nums
@@ -1063,7 +1063,7 @@ function diagTopSectionHtml(s, isPaid) {
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-xs font-bold text-slate-700 dark:text-slate-200">${t('usageCooldownTitle')}</span>
         ${s.activeCooldowns.length ? `<button type="button" data-action="clear-cooldown"
-          class="btn btn-soft text-xs px-2.5 py-1 min-h-[36px] shrink-0 whitespace-nowrap">${t('btnClearCooldown')}</button>` : ''}
+          class="btn btn-soft text-xs px-2.5 py-1 min-h-[44px] sm:min-h-[36px] shrink-0 whitespace-nowrap">${t('btnClearCooldown')}</button>` : ''}
       </div>
       ${cdChips}
     </div>`;
@@ -1121,7 +1121,7 @@ function renderDiagStats() {
   const s = summarizeApiUsage(apiUsage.get(), {
     today: todayStr(), tier, fx: fx ? { ...fx, live: fx.date === todayStr() } : null, cooldowns: key ? modelCooldown.get(key) : {}
   });
-  const isPaid = tier === 'paid', sep = lang === 'zh' ? '・' : ' · ';
+  const isPaid = tier === 'paid', sep = fmtSep();
   const tierKey = isPaid ? 'usageTierPaid' : tier === 'free' ? 'usageTierFree' : 'usageTierUnknown';
   const tierTone = isPaid
     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200/70 dark:border-emerald-800/50'
@@ -1137,7 +1137,8 @@ function renderDiagStats() {
         </span>
       </div>
       <div class="h-1.5 rounded-full bg-slate-200/80 dark:bg-night-track overflow-hidden" aria-hidden="true">
-        <div class="h-full rounded-full bg-emerald-600 dark:bg-emerald-400" style="width:${Math.max(4, k.pct)}%"></div>
+        <div class="h-full w-full origin-left rounded-full bg-emerald-600 dark:bg-emerald-400"
+             style="transform:scaleX(${(Math.max(4, k.pct) / 100).toFixed(2)})"></div>
       </div>
     </div>`).join('')}</div>`
     : `<p class="text-xs text-slate-500 dark:text-night-muted">${t('usageMonthEmpty')}</p>`;
@@ -1171,7 +1172,7 @@ function renderDiagStats() {
     </div>` : ''}
     <div class="pt-1 flex justify-end">
       <button type="button" data-action="reset-usage"
-        class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[36px] text-slate-600 dark:text-slate-300"><span data-i18n="btnResetUsage">${t('btnResetUsage')}</span></button>
+        class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[44px] sm:min-h-[36px] text-slate-600 dark:text-slate-300"><span data-i18n="btnResetUsage">${t('btnResetUsage')}</span></button>
     </div>
   </div>`;
 }

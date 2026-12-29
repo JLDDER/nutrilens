@@ -97,7 +97,7 @@ function renderValidation() {
       </label>
       ${validation.images[i] && !running ? `<button type="button" data-action="val-remove-photo" data-idx="${i}"
         aria-label="${esc(t('removePhoto'))}" title="${esc(t('removePhoto'))}"
-        class="absolute top-1 right-1 w-9 h-9 bg-slate-900/75 hover:bg-rose-600 text-white rounded-full
+        class="absolute top-1 right-1 w-11 h-11 sm:w-9 sm:h-9 bg-slate-900/75 hover:bg-rose-600 text-white rounded-full
                inline-flex items-center justify-center">${icon('x')}</button>` : ''}
     </div>`;
   };
@@ -115,6 +115,7 @@ function renderValidation() {
       <td class="py-1.5 px-1 mono text-center">${sum[m].cv.toFixed(0)}%</td>
       <td class="py-1.5 pl-1 mono text-center">${sum[m].cases}</td>
     </tr>` : '';
+  const sep = fmtSep();
   const caseRow = c => {
     const st = validationCaseStats(c);
     const errClass = m => (Math.abs(st[m].errPct.cal) <= 10
@@ -123,16 +124,16 @@ function renderValidation() {
     return `<div class="panel p-3 text-xs flex items-center gap-2">
       <div class="flex-1 min-w-0">
         <div class="font-bold truncate">${esc(c.label || c.note || c.at.slice(0, 16))}</div>
-        <div class="mono text-slate-500">${t('valTruth')} ${fmtNum(c.truth.cal)} kcal · ${esc(c.model)}</div>
-        <div class="mono">${t('valModeStandard')} ${cell('standard')} · ${t('valModePrecise')} ${cell('precise')}</div>
+        <div class="mono text-slate-500">${t('valTruth')} ${fmtNum(c.truth.cal)} kcal${sep}${esc(c.model)}</div>
+        <div class="mono">${t('valModeStandard')} ${cell('standard')}${sep}${t('valModePrecise')} ${cell('precise')}</div>
       </div>
-      <button type="button" data-action="val-delete" data-id="${esc(c.id)}" class="w-10 h-10 shrink-0 inline-flex items-center justify-center rounded-lg
+      <button type="button" data-action="val-delete" data-id="${esc(c.id)}" class="w-11 h-11 sm:w-10 sm:h-10 shrink-0 inline-flex items-center justify-center rounded-lg
               text-slate-400 hover:text-rose-600 dark:hover:text-rose-400" aria-label="${t('delete')}">${icon('trash')}</button>
     </div>`;
   };
   body.innerHTML = `
     <details class="panel p-3 text-sm">
-      <summary class="font-bold flex items-center justify-between"><span>${t('valGuideTitle')}</span>${icon('chevron-down', 'chev transition')}</summary>
+      <summary class="font-bold flex items-center justify-between"><span>${t('valGuideTitle')}</span>${icon('chevron-down', 'chev transition-transform')}</summary>
       <div class="mt-2 space-y-1.5 text-slate-600 dark:text-slate-300 text-xs leading-relaxed">
         <p>${t('valGuide1')}</p><p>${t('valGuide2')}</p><p>${t('valGuide3')}</p><p>${t('valGuide4')}</p>
       </div>
@@ -140,7 +141,7 @@ function renderValidation() {
 
     <div class="space-y-3">
       <div class="grid grid-cols-3 gap-2">${[0, 1, 2].map(photoSlot).join('')}</div>
-      <label class="flex items-center gap-2 min-h-[36px] py-1 text-sm cursor-pointer select-none">
+      <label class="flex items-center gap-2 min-h-[44px] sm:min-h-[36px] py-1 text-sm cursor-pointer select-none">
         <input type="checkbox" id="valHasLabel" ${validation.hasNutritionLabel ? 'checked' : ''} ${dis} class="accent-emerald-600 w-4 h-4 shrink-0" />
         <span class="text-slate-700 dark:text-slate-200">${t('hasNutritionLabel')}</span>
       </label>
@@ -152,13 +153,13 @@ function renderValidation() {
         ${truthField('valCal', 'unitKcal', true)}${truthField('valP', 'shortP')}${truthField('valC', 'shortC')}${truthField('valF', 'shortF')}
       </div>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <label class="flex items-center gap-1.5 min-h-[36px] py-1 cursor-pointer select-none">
+        <label class="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] py-1 cursor-pointer select-none">
           <input type="checkbox" id="valStd" ${std ? 'checked' : ''} ${dis} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModeStandard')}
         </label>
-        <label class="flex items-center gap-1.5 min-h-[36px] py-1 cursor-pointer select-none">
+        <label class="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] py-1 cursor-pointer select-none">
           <input type="checkbox" id="valPre" ${pre ? 'checked' : ''} ${dis} class="accent-emerald-600 w-4 h-4 shrink-0" />${t('valModePrecise')}
         </label>
-        <label class="flex items-center gap-1.5 min-h-[36px] py-1">${t('valRuns')}
+        <label class="flex items-center gap-1.5 min-h-[44px] sm:min-h-[36px] py-1">${t('valRuns')}
           <select id="valRuns" ${dis} class="select-themed !w-auto min-w-[4.5rem] bg-white dark:bg-night-panel border border-slate-300 dark:border-night-border">
             ${VAL_RUNS.map(n => `<option value="${n}" ${n === runs ? 'selected' : ''}>${n}</option>`).join('')}
           </select></label>

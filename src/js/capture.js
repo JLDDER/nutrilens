@@ -136,7 +136,15 @@ function sanitizeDraftMeta(raw) {
 let draftMutationSeq = 0;
 
 /** Saves draft metadata (never Base64) to STORAGE_KEYS.draft; flips degraded flag if localStorage rejects write. */
+let draftNoteSaveTimer = null;
+function flushDraftNoteSave() {
+  if (!draftNoteSaveTimer) return;
+  clearTimeout(draftNoteSaveTimer);
+  draftNoteSaveTimer = null;
+  saveDraftMeta();
+}
 function saveDraftMeta() {
+  if (draftNoteSaveTimer) { clearTimeout(draftNoteSaveTimer); draftNoteSaveTimer = null; }
   draftMutationSeq++;
   draftState.updatedAt = Date.now();
   if (draftTotalCount() === 0) {
@@ -248,6 +256,7 @@ function initCaptureDraft() {
 
 /** Clears local draft state and deletes all associated draft-* IDB records. */
 async function clearLocalDraft({ deletePhotos = true } = {}) {
+  if (draftNoteSaveTimer) { clearTimeout(draftNoteSaveTimer); draftNoteSaveTimer = null; }
   draftGen++;
   draftMutationSeq++;
   const pids = allDraftPids();
@@ -431,7 +440,8 @@ function setDraftGroupNote(gid, note) {
   const g = draftState.groups.find(x => x.id === gid);
   if (!g) return;
   g.note = String(note || '').slice(0, 120);
-  saveDraftMeta();
+  if (draftNoteSaveTimer) clearTimeout(draftNoteSaveTimer);
+  draftNoteSaveTimer = setTimeout(() => { draftNoteSaveTimer = null; saveDraftMeta(); }, 250);
 }
 
 function setDraftGroupShare(gid, val) {
@@ -750,13 +760,13 @@ function renderCourseCard(g, idx, hasPool) {
   const ringCls = isTarget && hasPool
     ? 'border-emerald-500 dark:border-emerald-500 bg-white dark:bg-night-card ring-1 ring-emerald-500/40'
     : 'border-slate-200 dark:border-night-border bg-slate-50/80 dark:bg-night-panel/60';
-  const dotSep = lang === 'zh' ? '・' : ' · ';
+  const dotSep = fmtSep();
   const thumbs = g.photos.map((p, k) => `
     <button type="button" data-action="draft-quick" data-pid="${esc(p.pid)}"
       aria-label="${esc(t(p.isLabel ? 'capThumbLabelAria' : 'capThumbAria', { i: k + 1 }))}"
-      class="relative w-16 h-16 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-night-border
+      class="relative w-16 h-16 shrink-0 rounded-xl overflow-hidden ring-1 ring-slate-900/10 dark:ring-white/10
              focus-ring">
-      <img src="${esc(draftThumbSrc(p.pid))}" width="64" height="64" alt="" class="w-full h-full object-cover" />
+      <img src="${esc(draftThumbSrc(p.pid))}" width="64" height="64" loading="lazy" decoding="async" alt="" class="w-full h-full object-cover" />
       ${p.isLabel ? `<span class="absolute bottom-0.5 left-0.5 px-1 py-0.5 rounded bg-emerald-700 text-white text-[11px] font-bold leading-none">${t('capLabelTag')}</span>` : ''}
     </button>`).join('');
   return `
@@ -809,8 +819,8 @@ function renderPickPool() {
         aria-label="${esc(t('capAssignPhotoAria', { i: idx + 1, time: p.time, g: targetNum }))}"
         class="relative block w-full aspect-square overflow-hidden focus-visible:outline-none focus-visible:ring-2
                focus-visible:ring-inset focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
-        <img src="${esc(draftThumbSrc(p.pid))}" width="120" height="120" alt="" class="w-full h-full object-cover" />
-        <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-slate-900/75 text-white text-[10px] leading-none mono">${esc(p.time)}</span>
+        <img src="${esc(draftThumbSrc(p.pid))}" width="120" height="120" loading="lazy" decoding="async" alt="" class="w-full h-full object-cover" />
+        <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-slate-900/75 text-white text-xs leading-none mono">${esc(p.time)}</span>
       </button>
       <div class="border-t border-slate-100 dark:border-night-border">
         <button type="button" data-action="draft-quick" data-pid="${esc(p.pid)}"
@@ -828,7 +838,7 @@ function renderPickPool() {
           class="btn px-2.5 py-1 text-xs border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40
                  hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300">${t('capDiscardPool', { n: poolLen })}</button>` : '';
   return `
-    <div id="pickPoolBox" class="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/35 dark:bg-emerald-950/15 p-3 space-y-2.5">
+    <div id="pickPoolBox" class="border-t border-emerald-200/70 dark:border-emerald-800/50 pt-3 space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="text-sm font-bold">${t(poolLen === 1 ? 'capPoolTitleOne' : 'capPoolTitle', { n: poolLen })}</span>
         <button type="button" data-action="draft-split-each" class="btn btn-soft px-2.5 py-1 text-xs">${t('capSplitEach')}</button>
@@ -884,8 +894,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
   if (total === 0) {
     host.className = 'mb-3 space-y-2';
     host.innerHTML = `
-      <div class="rounded-xl border-2 border-dashed border-emerald-400/80 dark:border-emerald-700/80
-                  bg-slate-50/70 dark:bg-night-panel/50 p-2.5 grid grid-cols-2 gap-2.5">
+      <div class="grid grid-cols-2 gap-2.5">
         <button type="button" data-action="capture-burst"
           class="rounded-xl bg-emerald-50/90 dark:bg-emerald-950/40 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60
                  border border-emerald-200 dark:border-emerald-800/60 py-5 px-3 flex flex-col items-center justify-center
@@ -896,7 +905,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
           <span class="text-xs text-emerald-700/90 dark:text-emerald-300/90 text-pretty">${t('capBurstDesc')}</span>
         </button>
         <button type="button" data-action="capture-gallery"
-          class="rounded-xl bg-white dark:bg-night-card hover:bg-slate-50 dark:hover:bg-night-hover
+          class="rounded-xl bg-slate-50/90 dark:bg-night-panel hover:bg-slate-100/80 dark:hover:bg-night-hover
                  border border-slate-200 dark:border-night-border py-5 px-3 flex flex-col items-center justify-center
                  gap-1 text-slate-800 dark:text-slate-100 transition-colors min-h-[116px]
                  focus-ring">
@@ -915,7 +924,7 @@ function renderCaptureTray({ scrollPillIntoView = false } = {}) {
         aria-label="${esc(t(p.isLabel ? 'capThumbLabelAria' : 'capThumbAria', { i: k + 1 }))}"
         class="relative w-20 h-20 shrink-0 rounded-xl overflow-hidden border border-slate-200 dark:border-night-border
                focus-ring">
-        <img src="${esc(draftThumbSrc(p.pid))}" width="80" height="80" alt="" class="w-full h-full object-cover" />
+        <img src="${esc(draftThumbSrc(p.pid))}" width="80" height="80" loading="lazy" decoding="async" alt="" class="w-full h-full object-cover" />
         ${p.isLabel ? `<span class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[11px] font-bold leading-none">${t('capLabelTag')}</span>` : ''}
       </button>`).join('');
     const addTile = g.photos.length < CONFIG.photos.maxGroupPhotos ? `
@@ -1027,6 +1036,7 @@ function setAnalyzeBusy(busy) {
 /* ── Atomic draft -> AnalysisJob submission ─────────────────────────── */
 async function submitDraftAnalysis() {
   if (submitAnalysis.busy) return;
+  flushDraftNoteSave();
   const gen = draftGen;
   const apiKey = db.apiKey();
   let readyGroups = draftState.groups.filter(g => g.photos.length > 0);
@@ -1047,7 +1057,7 @@ async function submitDraftAnalysis() {
   const manualTime = typeof mealTime !== 'undefined' && !mealTime.auto;
   const refs = refTexts(db.scaleRefs(), db.scaleRefsOn());
   const queueOffline = !IS_CLAUDE && isOffline() && Boolean(apiKey);
-  const dotSep = lang === 'zh' ? '・' : ' · ';
+  const dotSep = fmtSep();
   const noteSep = lang === 'zh' ? '；' : '; ';
   submitAnalysis.busy = true;
   setAnalyzeBusy(true);

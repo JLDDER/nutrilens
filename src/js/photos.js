@@ -422,6 +422,7 @@ function setPhotoZoom(zoomed) {
   const img = $('#photoImg'); if (!img) return;
   const on = zoomed === undefined ? !img.classList.contains('zoomed') : Boolean(zoomed);
   img.classList.toggle('zoomed', on);
+  img.setAttribute?.('aria-pressed', String(on));
   const btn = $('#photoZoomBtn');
   if (btn) {
     const key = on ? 'photoZoomOut' : 'photoZoomIn';
@@ -521,7 +522,7 @@ function renderPhotoViewer() {
             class="w-11 h-11 shrink-0 first:ml-auto last:mr-auto rounded-lg overflow-hidden border-2 transition-colors
                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400
                    ${active ? 'border-emerald-400 opacity-100' : 'border-white/25 opacity-60 hover:opacity-90'}">
-            <img src="${esc(src)}" width="44" height="44" alt="" class="w-full h-full object-cover" />
+            <img src="${esc(src)}" width="44" height="44" loading="lazy" decoding="async" alt="" class="w-full h-full object-cover" />
           </button>`;
         }).join('');
       }
@@ -578,6 +579,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') stepPhoto(e.key === 'ArrowLeft' ? -1 : 1);
   else if (e.key === '+' || e.key === '=') { e.preventDefault(); setPhotoZoom(true); }
   else if (e.key === '-' || e.key === '_') { e.preventDefault(); setPhotoZoom(false); }
+  else if ((e.key === 'Enter' || e.key === ' ') && e.target?.id === 'photoImg') { e.preventDefault(); setPhotoZoom(); }
 });
 window.addEventListener('DOMContentLoaded', async () => {
   // Swipe left / right between angles, swipe down to close. Ignored while zoomed, where a swipe pans the image.

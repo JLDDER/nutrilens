@@ -877,6 +877,7 @@ function bindEvents() {
   window.addEventListener('popstate', () => { if (typeof overlayBack !== 'undefined') overlayBack.handlePopState(); });
   window.addEventListener('beforeunload', onBeforeUnload);
   window.addEventListener('pagehide', () => {
+    flushDraftNoteSave();
     cancelVoiceRecording();
     burstCamera.stop();
     if (modal.isOpen('cameraModal')) modal.close();

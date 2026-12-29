@@ -153,7 +153,7 @@ function toast(message, type = 'success', action = null) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = action.label;
-    btn.className = 'ml-1 px-2 py-1 min-h-[36px] rounded-lg underline font-bold text-white '
+    btn.className = 'ml-1 px-2 py-1 min-h-[44px] sm:min-h-[36px] rounded-lg underline font-bold text-white '
       + 'hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 '
       + 'shrink-0 cursor-pointer';
     btn.addEventListener('click', () => { dispose(); action.run(); }, { once: true });
@@ -164,7 +164,7 @@ function toast(message, type = 'success', action = null) {
   closeBtn.type = 'button';
   closeBtn.setAttribute('aria-label', t('toastClose'));
   closeBtn.title = t('toastClose');
-  closeBtn.className = 'ml-0.5 -mr-0.5 w-9 h-9 shrink-0 inline-flex items-center justify-center rounded-full '
+  closeBtn.className = 'ml-0.5 -mr-0.5 w-11 h-11 sm:w-9 sm:h-9 shrink-0 inline-flex items-center justify-center rounded-full '
     + 'text-white hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 '
     + 'transition-colors cursor-pointer';
   closeBtn.innerHTML = icon('x');

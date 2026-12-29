@@ -184,22 +184,25 @@ html.dark select.field option {
   color: #E1E8E3;
 }
 :where(button, a, summary, [role="tab"], [role="menuitem"], input[type="checkbox"], input[type="radio"]):focus-visible {
-  outline: 2px solid #2E5245;
+  outline: 2px solid #33594C;
   outline-offset: 2px;
 }
 :where(html.dark) :where(button, a, summary, [role="tab"], [role="menuitem"], input[type="checkbox"], input[type="radio"]):focus-visible {
-  outline-color: #7AA896;
+  outline-color: #76AE98;
 }
 .select-themed:focus-visible,
 details > summary:focus-visible {
-  outline: 2px solid #2E5245;
+  outline: 2px solid #33594C;
   outline-offset: 2px;
   border-radius: 8px;
 }
 html.dark .slider:focus-visible,
 html.dark .select-themed:focus-visible,
 html.dark details > summary:focus-visible {
-  outline-color: #7AA896;
+  outline-color: #76AE98;
+}
+@media (pointer: fine) {
+  html { overscroll-behavior: none; }
 }
 
 /* Icons from the inline SVG sprite (<use href="#i-…">) */
@@ -244,9 +247,9 @@ details[open] .chev { transform: rotate(180deg); }
   transition: transform 90ms linear, stroke 140ms ease-out;
 }
 #cameraLevelOverlay[data-level-state="flat"] .cam-level-target,
-#cameraLevelOverlay[data-level-state="flat"] #cameraLevelDot { color: #52C099; }
+#cameraLevelOverlay[data-level-state="flat"] #cameraLevelDot { color: #76AE98; }
 #cameraLevelOverlay[data-level-state="side"] .cam-level-target,
-#cameraLevelOverlay[data-level-state="side"] #cameraLevelDot { color: #F5B952; }
+#cameraLevelOverlay[data-level-state="side"] #cameraLevelDot { color: #DEB65E; }
 @media (orientation: landscape) and (max-height: 520px) {
   #cameraModal .cam-bar-bottom { padding-top: 0.5rem; padding-bottom: 0.5rem; }
   #cameraStrip { min-height: 64px; padding-top: 0.5rem; padding-bottom: 0.5rem; }
