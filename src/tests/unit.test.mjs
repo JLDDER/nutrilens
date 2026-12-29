@@ -899,7 +899,7 @@ describe('storage, uid, import validation & abort robustness', () => {
     const mkEl = () => ({ value: '雞胸便當', textContent: '', innerHTML: '', className: '',
       classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
       replaceChildren() {}, append() {}, querySelector: () => null, querySelectorAll: () => [] });
-    const els = { '#resMealName': mkEl(), '#jobsPanel': mkEl(), '#toastContainer': mkEl() };
+    const els = { '#resMealName': mkEl(), '#selectedDate': { ...mkEl(), value: '2026-10-01' }, '#jobsPanel': mkEl(), '#toastContainer': mkEl() };
     const doc = { addEventListener() {}, removeEventListener() {},
       documentElement: { classList: { contains: () => false, add() {}, remove() {}, toggle() {} }, lang: 'zh-Hant' },
       querySelector: sel => els[sel] || null, querySelectorAll: () => [],
@@ -2771,9 +2771,15 @@ describe('Task 10: daily UX flow, dataModal tabs, URL sync, and performance', ()
     assert.doesNotMatch(dashEls.calorieStatusBadge.textContent, /300/, 'over badge must not duplicate the 300 kcal hero number');
     assert.equal(dashEls.calorieStatusBadge.textContent, a.get('t')('statusOverTarget'));
 
-    // 4. Meal card removes top-right delete icon & duplicate edit button inside <details>
+    // 4. Meal card header keeps only fav/share (+ desktop ⋯ toggle); swipe tray holds log-again, edit-meal & delete-meal
     const cardHtml = a.get('mealCardTemplate')({ id: 'm1', time: '12:00', name: '雞胸便當', angleCount: 1, cal: 500, p: 40, c: 50, f: 12, items: [] }, false);
-    assert.doesNotMatch(cardHtml, /data-action="delete-meal"/, 'meal card header must not show direct delete icon');
+    const [fgHtml, trayHtml = ''] = cardHtml.split('class="meal-swipe-actions"');
+    assert.doesNotMatch(fgHtml, /data-action="(delete-meal|edit-meal)"/, 'meal card foreground header must not show delete or edit buttons');
+    assert.match(fgHtml, /data-action="fav-meal"/);
+    assert.match(fgHtml, /data-action="share-meal"/);
+    assert.match(trayHtml, /data-action="log-again"/);
+    assert.match(trayHtml, /data-action="edit-meal"/);
+    assert.match(trayHtml, /data-action="delete-meal"/);
     assert.equal((cardHtml.match(/data-action="edit-meal"/g) || []).length, 1, 'meal card must have only one edit-meal button');
 
     // 5. Key guide images include explicit width and height to prevent CLS
@@ -5097,14 +5103,14 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     handlers.install({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(skipped, true);
-    assert.ok(cacheBuckets.get('nutrilens-v17-3').has('https://example.com/nutrilens/index.html'));
+    assert.ok(cacheBuckets.get('nutrilens-v18-1').has('https://example.com/nutrilens/index.html'));
 
     // activate: removes old nutrilens-* caches only, preserves unrelated caches, calls clients.claim
     handlers.activate({ waitUntil: p => { waitP = p; } });
     await waitP;
     assert.equal(claimed, true);
     assert.equal(cacheBuckets.has('nutrilens-v15-old'), false);
-    assert.equal(cacheBuckets.has('nutrilens-v17-3'), true);
+    assert.equal(cacheBuckets.has('nutrilens-v18-1'), true);
     assert.equal(cacheBuckets.has('other-app-v1'), true);
 
     const dispatchFetch = req => {
@@ -5126,7 +5132,7 @@ describe('Phase 4: Voice-to-Log (4A) & Offline PWA / Capture Queue (4B)', () => 
     const freshHtml = await navOnline.responded;
     await Promise.all(navOnline.waits);
     assert.equal(freshHtml.body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
-    const bucket = cacheBuckets.get('nutrilens-v17-3');
+    const bucket = cacheBuckets.get('nutrilens-v18-1');
     assert.equal(bucket.has('https://example.com/nutrilens/?date=2026-12-07&tab=history'), false,
       'SW must never cache query-stringed shell URLs as separate keys');
     assert.equal(bucket.get('https://example.com/nutrilens/index.html').body, 'fresh:https://example.com/nutrilens/?date=2026-12-07&tab=history');
@@ -6961,5 +6967,210 @@ describe('v17.1 P0-P3 audit fixes: Option A chooser, iOS burst camera, autoClean
     assert.match(partialSrc, /查表：牛小排/);
   });
 });
+
+describe('v17.4 UX Polish — all 11 items', () => {
+  test('Item 1 (#photoQuickModal): Done CTA, solo move-section hide, close clears img & bumps seq', async () => {
+    const html = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'index.html'), 'utf8');
+    const qm = html.slice(html.indexOf('id="photoQuickModal"'), html.indexOf('<script src="js/i18n.js"'));
+    assert.match(qm, /data-action="close-modal"[^>]*data-i18n="btnDone"/, '#photoQuickModal must render primary Done button');
+    assert.match(qm, /id="quickMoveSection"/);
+    assert.match(qm, /id="quickDeleteBtn"/);
+
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const img = mkEl('img', { id: 'quickPhotoImg' });
+    const cb = mkEl('input', { id: 'quickLabelCb', type: 'checkbox' });
+    const moveSec = mkEl('div', { id: 'quickMoveSection' });
+    const moveBtns = mkEl('div', { id: 'quickMoveBtns' });
+    const modalEl = mkEl('div', { id: 'photoQuickModal', cls: 'modal' });
+    body.append(img, cb, moveSec, moveBtns, modalEl);
+
+    a.run('renderUploadSlots = () => {}; renderPlates = () => {};');
+    a.run(`draftState.groups = [{ id: 'g1', note: '', sharePct: 100, photos: [{ pid: 'p1', at: 1, time: '12:00', isLabel: false }] }];
+      draftState.pool = []; draftState.activeGroupId = 'g1';
+      draftMem.set('p1', { data: 'data:image/jpeg;base64,AAA', thumb: 'data:image/jpeg;base64,AAA', tinyThumb: '' });
+      quickPhotoPid = 'p1';`);
+    a.get('renderQuickPhotoModal')();
+    assert.equal(moveSec.classList.contains('hidden'), true, 'solo single photo must hide dead course-move section');
+    assert.equal(img.src, 'data:image/jpeg;base64,AAA');
+
+    // Add a 2nd photo -> move section becomes visible
+    a.run(`draftState.groups[0].photos.push({ pid: 'p2', at: 2, time: '12:01', isLabel: false });`);
+    a.get('renderQuickPhotoModal')();
+    assert.equal(moveSec.classList.contains('hidden'), false, 'multi-photo draft must show course-move section');
+
+    // Closing modal clears image to blank placeholder & increments seq
+    const seqBefore = a.run('quickPhotoSeq');
+    a.get('modal').onClose.photoQuickModal();
+    assert.equal(img.src, a.run('QUICK_PHOTO_BLANK'));
+    assert.equal(a.run('quickPhotoSeq'), seqBefore + 1);
+    assert.equal(a.run('quickPhotoPid'), null);
+  });
+
+  test('Item 2 & Item 9 (Favorites): Today-opened edit, delete inside #mealModal, >5 collapse & ½ auto-reset', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const ids = [
+      ['div', 'favoritesList'], ['button', 'favHalfToggle'], ['span', 'favHalfLabel'],
+      ['div', 'mealModal', 'modal'], ['span', 'mealModalTitleText'], ['p', 'mealEditHintText'],
+      ['span', 'mealEditDeleteLabel'], ['label', 'editMealNameWrap', 'col-span-5 sm:col-span-2'],
+      ['input', 'editMealName'], ['div', 'editScopeWrap'], ['div', 'editItemsBody'],
+      ['span', 'editTotals'], ['div', 'editTopTotalStrip'], ['span', 'editPortionPctText'],
+      ['div', 'dataModal', 'modal'], ['div', 'favManageList'], ['div', 'toastContainer']
+    ];
+    const els = {};
+    for (const [tag, id, cls] of ids) { els[id] = mkEl(tag, { id, cls }); body.append(els[id]); }
+    a.run('renderAll = () => { renderFavorites(); }; renderFavManage = () => {}; toast = () => {};');
+
+    // Seed 7 favorites -> collapsed to 5 + expand toggle
+    const favs = Array.from({ length: 7 }, (_, i) => ({
+      id: `f${i + 1}`, name: `常用${i + 1}`, cal: 400 + i * 20, p: 30, c: 40, f: 12, reasoning: ''
+    }));
+    a.get('db').saveFavs(favs);
+    a.get('renderFavorites')();
+    assert.equal((els.favoritesList.innerHTML.match(/data-action="quick-log"/g) || []).length, 5, 'must show 5 chips when >5 favorites collapsed');
+    assert.match(els.favoritesList.innerHTML, /data-action="fav-expand-toggle"/);
+    assert.match(els.favoritesList.innerHTML, /展開全部（7）/);
+
+    // Expand toggle -> shows all 7 + collapse label
+    a.get('ACTIONS')['fav-expand-toggle']();
+    assert.equal((els.favoritesList.innerHTML.match(/data-action="quick-log"/g) || []).length, 7);
+    assert.match(els.favoritesList.innerHTML, /收合/);
+
+    // ½ toggle auto-resets after 1 quick-log
+    a.run('state.favHalf = true;');
+    a.get('quickLogFavorite')(0);
+    assert.equal(a.get('state').favHalf, false, 'favHalf must auto-reset to false after logging 1 favorite');
+    assert.equal(a.get('db').meals().at(-1).cal, 200);
+
+    // Open favorite editor from Today (dataModal closed): returnToDataModal=false, widened name field, deleteThisFav label
+    a.get('openFavoriteEditor')(0, { returnToDataModal: false });
+    assert.equal(a.get('state').editing.returnToDataModal, false);
+    assert.equal(els.editMealNameWrap.classList.contains('sm:col-span-4'), true);
+    assert.equal(els.editMealNameWrap.classList.contains('sm:col-span-2'), false);
+    assert.equal(els.mealEditDeleteLabel.dataset.i18n, 'deleteThisFav');
+
+    // Delete favorite directly from #mealModal
+    a.get('deleteMealFromEditor')();
+    assert.equal(a.get('db').favs().length, 6, 'deleteMealFromEditor must delete favorite when in favorite mode');
+    assert.equal(a.get('db').favs().some(f => f.id === 'f1'), false);
+  });
+
+  test('Item 3 (Swipe tray): empty items omit <details>, swipe-toggle opens single card, delete-meal works with Undo', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const timeline = mkEl('div', { id: 'timeline' });
+    const toastBox = mkEl('div', { id: 'toastContainer' });
+    body.append(timeline, toastBox);
+
+    const noItemHtml = a.get('mealCardTemplate')({ id: 'm1', time: '08:00', name: '無細項', angleCount: 0, cal: 300, p: 20, c: 30, f: 10, items: [] }, false);
+    assert.doesNotMatch(noItemHtml, /<details\b/, 'meal without items must not render empty <details>');
+    assert.doesNotMatch(noItemHtml, /今天再記一次/, 'duplicate log-again inside <details> must be removed');
+
+    const withItemsHtml = a.get('mealCardTemplate')({
+      id: 'm2', time: '12:00', name: '雞胸便當', angleCount: 1, cal: 520, p: 42, c: 55, f: 14,
+      items: [{ name: '雞胸', weight: 150, cal: 240, p: 42, c: 0, f: 5 }]
+    }, true);
+    assert.match(withItemsHtml, /<details\b/);
+    const [fgPart, trayPart = ''] = withItemsHtml.split('class="meal-swipe-actions"');
+    assert.doesNotMatch(fgPart, /data-action="log-again"/, 'log-again must live only in swipe tray');
+    assert.match(trayPart, /data-action="log-again"[\s\S]*data-action="edit-meal"[\s\S]*data-action="delete-meal"/);
+
+    // Direct swipe-tray delete removes meal
+    a.run('renderAll = () => {}; toast = () => {};');
+    a.get('db').saveMeals([{ id: 'm-del', date: '2026-12-28', time: '12:00', name: '沙拉', cal: 300, p: 20, c: 25, f: 12, items: [] }]);
+    a.get('ACTIONS')['delete-meal']({ dataset: { id: 'm-del' } });
+    assert.equal(a.get('db').meals().length, 0, 'ACTIONS["delete-meal"] must remove the meal');
+  });
+
+  test('Items 4–8, 10–11: Pick Pool, done job dedup, 0g flat edit, cross-date save, adaptive nextTdee, suggest fallback, favForm & onboarding modal class', () => {
+    const { app: a, body, mkEl } = makePhase1Dom({ storage: { nutrilens_lang_v1: 'zh' } });
+    const jobsPanel = mkEl('div', { id: 'jobsPanel' });
+    const resBox = mkEl('div', { id: 'analysisResultBox' });
+    const resName = mkEl('input', { id: 'resMealName', value: '跨日便當' });
+    const selDate = mkEl('input', { id: 'selectedDate', value: '2026-12-29' });
+    const analyzeBtn = mkEl('button', { id: 'analyzeBtn' });
+    const analyzeTxt = mkEl('span');
+    analyzeBtn.append(analyzeTxt);
+    const obEl = mkEl('div', { id: 'onboarding', cls: 'hidden' });
+    const favForm = mkEl('form', { id: 'favForm' });
+    const favToggle = mkEl('button', { id: 'favFormToggleBtn' });
+    const newFavName = mkEl('input', { id: 'newFavName', value: '豆漿' });
+    const newFavCal = mkEl('input', { id: 'newFavCal', value: '180' });
+    const newFavP = mkEl('input', { id: 'newFavP', value: '14' });
+    const newFavC = mkEl('input', { id: 'newFavC', value: '10' });
+    const newFavF = mkEl('input', { id: 'newFavF', value: '6' });
+    const favErr = mkEl('p', { id: 'favError' });
+    const favManage = mkEl('div', { id: 'favManageList' });
+    body.append(jobsPanel, resBox, resName, selDate, analyzeBtn, obEl, favForm, favToggle,
+      newFavName, newFavCal, newFavP, newFavC, newFavF, favErr, favManage);
+    const origQs = a.ctx.document.querySelector;
+    a.ctx.document.querySelector = sel => (sel === '#analyzeBtn > span' ? analyzeTxt : origQs(sel));
+
+    // Item 4 (E1): Pick Pool hides discard-pool when 0 selected & analyze CTA prompts to pick first
+    a.run(`draftState.groups = [{ id: 'g1', note: '', sharePct: 100, photos: [] }];
+      draftState.pool = [1, 2, 3, 4].map(i => ({ pid: 'p' + i, at: i, time: '12:0' + i, isLabel: false }));
+      draftState.activeGroupId = 'g1';`);
+    const poolHtml = a.get('renderPickPool')();
+    assert.match(poolHtml, new RegExp(a.get('t')('capPoolHint').slice(0, 8)));
+    assert.doesNotMatch(poolHtml, /data-action="draft-discard-pool"/, 'discard unselected button must hide when 0 selected');
+    a.get('syncAnalyzeButtonLabel')();
+    assert.equal(analyzeTxt.textContent, a.get('t')('capAnalyzePickFirst'));
+
+    // Item 5 (E2): renderJobs hides done job currently open in state.analysis; discardAnalysis dismisses it
+    a.run(`renderAnalysis = () => {}; toast = () => {};
+      state.jobs = [
+        { id: 'j-open', status: 'done', date: '2026-12-29', time: '12:00', images: [], result: { name: '便當', items: [{ cal: 500, p: 30, c: 50, f: 15 }] } },
+        { id: 'j-other', status: 'done', date: '2026-12-29', time: '18:00', images: [], result: { name: '拉麵', items: [{ cal: 650, p: 25, c: 80, f: 20 }] } }
+      ];
+      state.analysis = { jobId: 'j-open', name: '便當', items: [], dirty: false };`);
+    a.get('renderJobs')();
+    assert.doesNotMatch(jobsPanel.innerHTML, /便當/, 'renderJobs must hide active open done job');
+    assert.match(jobsPanel.innerHTML, /拉麵/, 'renderJobs must still show other done jobs');
+    a.get('discardAnalysis')();
+    assert.equal(a.get('state').jobs.some(j => j.id === 'j-open'), false, 'discardAnalysis must dismiss its associated job');
+
+    // Item 7 (E4): 0g manual nutrient editing via item.flat + cross-date save switches selectedDate
+    a.run(`renderAnalysisTotals = () => {};
+      state.portion = 1;
+      state.analysis = { name: '補品', date: '2026-12-28', time: '12:00', reasoning: '', angleCount: 0,
+        items: [toEditableItem({ name: '乳清', weight: 30, cal: 120, p: 24, c: 3, f: 1.5 })] };`);
+    const mkRowInp = (field, value) => ({ dataset: { item: field }, value: String(value), closest: () => ({ dataset: { idx: '0' } }) });
+    a.get('onItemInput')(mkRowInp('weight', 0));
+    a.get('onItemInput')(mkRowInp('p', 25));
+    let n = plain(a.get('itemNutrients')(a.get('state').analysis.items[0], 1));
+    assert.deepEqual(n, { cal: 100, p: 25, c: 0, f: 0 }, '0g item edited via p must compute flat macros and kcal');
+    a.get('scaleItem')('analysis', 0, 0.5);
+    n = plain(a.get('itemNutrients')(a.get('state').analysis.items[0], 1));
+    assert.equal(n.p, 12.5, 'scaleItem must scale flat nutrients on 0g items');
+    a.get('onItemInput')(mkRowInp('weight', 30));
+    assert.equal(a.get('state').analysis.items[0].flat, null, 'setting weight > 0 must clear flat override');
+
+    a.run(`renderAll = () => {}; syncUrlState = () => {}; toast = m => { globalThis.__t = m; };`);
+    a.get('saveAnalysisAsMeal')();
+    assert.equal(selDate.value, '2026-12-28', 'saving an analysis from another date must switch selectedDate');
+    assert.equal(a.get('globalThis.__t'), a.get('t')('mealSavedDate', { d: '12/28' }));
+
+    // Item 8 (E5): adaptiveCheckinCardHtml explains gentle weekly step nextTdee
+    const adHtml = a.get('adaptiveCheckinCardHtml')({
+      impliedTdee: 2450, currentTdee: 2100, recommendedTdee: 2180, recommendedTarget: 1853,
+      spanDays: 14, validFoodDays: 12, avgIntake: 1900
+    });
+    assert.match(adHtml, /2,180/, 'adaptive card must display gentle weekly stepped TDEE (nextTdee)');
+
+    // Item 10 (E7): addFavoriteFromForm resets cal/p defaults & aria-expanded
+    a.run('renderFavorites = () => {};');
+    a.get('addFavoriteFromForm')();
+    assert.equal(newFavCal.value, '500');
+    assert.equal(newFavP.value, '30');
+    assert.equal(favToggle.getAttribute('aria-expanded'), 'false');
+
+    // Item 11 (E8): renderFavManage drops dangling middots; syncBodyModalClass tracks onboarding visibility
+    a.get('renderFavManage')();
+    assert.doesNotMatch(favManage.innerHTML, / · /, 'renderFavManage must use flex gap instead of middot separators');
+    assert.equal(body.classList.contains('has-modal'), false);
+    obEl.classList.remove('hidden');
+    a.get('syncBodyModalClass')();
+    assert.equal(body.classList.contains('has-modal'), true, 'syncBodyModalClass must toggle has-modal while onboarding is open');
+  });
+});
+
 
 

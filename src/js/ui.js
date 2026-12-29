@@ -31,6 +31,8 @@ const state = {
   theme: 'light',
   /** Half-portion quick-log toggle on #favoritesBar (false = 1x default, true = 0.5x). */
   favHalf: false,
+  /** Whether #favoritesList shows all chips when more than 5 usual meals exist. */
+  favsExpanded: false,
   /** Re-entrancy guard while flushing offline-queued jobs back to Gemini. */
   flushingQueue: false,
   /** Voice-to-Log UI state rendered by views.js ('idle' | 'recording' | 'transcribing'). */
@@ -583,7 +585,7 @@ const overlayBack = {
 
 const syncBodyModalClass = () => {
   const open = $$('.modal.open');
-  document.body?.classList?.toggle('has-modal', open.length > 0);
+  document.body?.classList?.toggle('has-modal', open.length > 0 || (typeof onboardingOpen === 'function' && onboardingOpen()));
   document.body?.classList?.toggle('has-camera-modal', open.some(m => m.id === 'cameraModal'));
 };
 const modal = {
@@ -594,7 +596,9 @@ const modal = {
     cameraModal: () => { if (typeof burstCamera !== 'undefined' && typeof burstCamera.onModalClosed === 'function') burstCamera.onModalClosed(); },
     validateModal: () => { if (typeof validation !== 'undefined' && validation?.ctrl) validation.ctrl.abort('USER'); },
     mealModal: () => {
-      const fromFavorites = !!state.editing?.favId;
+      const ed = state.editing;
+      const returnToData = !!ed?.returnToDataModal;
+      const favIdx = ed?.favId && !returnToData ? ed.favIdx : null;
       state.editing = null;
       if (typeof clearFoodSearch === 'function') clearFoodSearch('edit');
       else {
@@ -605,7 +609,14 @@ const modal = {
         const empty = $('#editFoodEmpty');
         if (empty) { empty.textContent = ''; empty.classList.add('hidden'); }
       }
-      if (fromFavorites) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true, tab: 'favs' }));
+      if (returnToData) setTimeout(() => MODAL_OPENERS.dataModal('dataModal', { keepToast: true, tab: 'favs' }));
+      else if (Number.isInteger(favIdx)) {
+        setTimeout(() => {
+          if (document.activeElement === document.body) {
+            ($(`#favoritesList [data-idx="${favIdx}"]`) || $('#favoritesBar button'))?.focus?.();
+          }
+        });
+      }
     }
   },
   /** `keepToast`: when returning to a dialog right after an action whose toast (e.g. Undo) must stay. */

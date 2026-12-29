@@ -394,67 +394,86 @@ function mealItemsGridHtml(items) {
 }
 
 function mealCardTemplate(m, isFavorite) {
-  return `
-  <article class="py-4 first:pt-1 last:pb-1" data-meal-id="${esc(m.id)}">
-    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-2">
-      <div class="flex items-start gap-3 min-w-0 flex-1">
-        ${mealThumbTemplate(m)}
-        <div class="min-w-0 flex-1 space-y-1">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="mono text-sm font-bold leading-snug">${esc(m.time)}</span>${periodBadge(m.time)}
-            ${mealSourceChip(m)}
-            ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
-          </div>
-          <h3 class="font-bold text-base leading-snug min-w-0 [overflow-wrap:anywhere]">${esc(m.name)}</h3>
-        </div>
-      </div>
-      <div class="flex items-center justify-between sm:justify-end gap-1 shrink-0 pt-0.5 sm:pt-0">
-        <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base sm:mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
-        <div class="flex items-center gap-1 -mr-1 sm:mr-0">
-          <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
-            class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
-                   hover:bg-slate-100 dark:hover:bg-night-hover
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
-                   ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
-            aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
-            <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
-          </button>
-          <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
-            class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
-                   hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                   hover:text-emerald-600 dark:hover:text-emerald-400
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
-            title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
-          <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
-            class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
-                   hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
-                   hover:text-emerald-600 dark:hover:text-emerald-400
-                   focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
-            title="${t('mealEdit')}" aria-label="${t('mealEdit')}">${icon('pencil', 'text-lg')}</button>
-        </div>
-      </div>
-    </div>
-    ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty [overflow-wrap:anywhere]">${esc(m.reasoning)}</p>` : ''}
+  const macroPills = `
+    <span class="flex flex-wrap gap-1.5 text-xs mono">
+      <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">P ${m.p} g</span>
+      <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">C ${m.c} g</span>
+      <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">F ${m.f} g</span>
+    </span>`;
+  const footer = m.items.length ? `
     <details class="pt-1">
       <summary class="flex flex-wrap items-center justify-between gap-2">
-        <span class="flex flex-wrap gap-1.5 text-xs mono">
-          <span class="bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">P ${m.p} g</span>
-          <span class="bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">C ${m.c} g</span>
-          <span class="bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 px-2 py-0.5 rounded font-bold whitespace-nowrap">F ${m.f} g</span>
-        </span>
-        ${m.items.length ? `<span class="text-xs text-slate-500 flex items-center gap-1 whitespace-nowrap">
+        ${macroPills}
+        <span class="text-xs text-slate-500 flex items-center gap-1 whitespace-nowrap">
           ${t('ingredients', { n: m.items.length })}
           ${icon('chevron-down', 'text-xs chev transition-transform')}
-        </span>` : ''}
+        </span>
       </summary>
-      ${m.items.length ? `<div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-sm mt-3 pt-2 border-t border-dashed border-slate-200 dark:border-night-border">
         ${mealItemsGridHtml(m.items)}
-      </div>` : ''}
-      <div class="flex justify-end gap-2 mt-2">
-        <button type="button" data-action="log-again" data-id="${esc(m.id)}"
-          class="btn btn-soft text-xs px-2.5 py-1.5 min-h-[44px] sm:min-h-[36px]">${icon('plus')}<span>${t('logAgainToday')}</span></button>
       </div>
-    </details>
+    </details>` : `<div class="pt-1 flex flex-wrap items-center justify-between gap-2">${macroPills}</div>`;
+  return `
+  <article class="meal-swipe" data-meal-id="${esc(m.id)}">
+    <div class="meal-swipe-fg bg-white dark:bg-night-card py-4">
+      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2 mb-2">
+        <div class="flex items-start gap-3 min-w-0 flex-1">
+          ${mealThumbTemplate(m)}
+          <div class="min-w-0 flex-1 space-y-1">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="mono text-sm font-bold leading-snug">${esc(m.time)}</span>${periodBadge(m.time)}
+              ${mealSourceChip(m)}
+              ${m.demo ? `<span class="${CHIP_CLASSES.demo}">${t('demoBadge')}</span>` : ''}
+            </div>
+            <h3 class="font-bold text-base leading-snug min-w-0 [overflow-wrap:anywhere]">${esc(m.name)}</h3>
+          </div>
+        </div>
+        <div class="flex items-center justify-between sm:justify-end gap-1 shrink-0 pt-0.5 sm:pt-0">
+          <span class="mono font-bold text-emerald-700 dark:text-emerald-400 text-base sm:mr-1 whitespace-nowrap">${fmtNum(m.cal)} <span class="text-xs">kcal</span></span>
+          <div class="flex items-center gap-1 -mr-1 sm:mr-0">
+            <button type="button" data-action="fav-meal" data-id="${esc(m.id)}"
+              class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
+                     hover:bg-slate-100 dark:hover:bg-night-hover
+                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400
+                     ${isFavorite ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400 hover:text-amber-600 dark:hover:text-amber-400'}"
+              aria-pressed="${isFavorite}" title="${t('favToggle')}" aria-label="${t('favToggle')}">
+              <svg class="icon text-lg" ${isFavorite ? 'style="fill:currentColor"' : ''} aria-hidden="true"><use href="#i-star"/></svg>
+            </button>
+            <button type="button" data-action="share-meal" data-id="${esc(m.id)}"
+              class="w-11 h-11 sm:w-10 sm:h-10 inline-flex items-center justify-center rounded-lg
+                     hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                     hover:text-emerald-600 dark:hover:text-emerald-400
+                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+              title="${t('shareMeal')}" aria-label="${t('shareMeal')}">${icon('share', 'text-lg')}</button>
+            <button type="button" data-action="swipe-toggle" data-id="${esc(m.id)}" aria-expanded="false"
+              class="meal-swipe-more w-11 h-11 sm:w-10 sm:h-10 items-center justify-center rounded-lg
+                     hover:bg-slate-100 dark:hover:bg-night-hover text-slate-400
+                     hover:text-emerald-600 dark:hover:text-emerald-400
+                     focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400"
+              title="${t('mealMoreActions')}" aria-label="${t('mealMoreActions')}">${icon('dots', 'text-lg')}</button>
+          </div>
+        </div>
+      </div>
+      ${m.reasoning ? `<p class="text-sm text-slate-500 dark:text-slate-400 mb-2 leading-relaxed text-pretty [overflow-wrap:anywhere]">${esc(m.reasoning)}</p>` : ''}
+      ${footer}
+    </div>
+    <div class="meal-swipe-actions" role="group" aria-label="${esc(t('mealMoreActions'))}">
+      <button type="button" data-action="log-again" data-id="${esc(m.id)}"
+        class="meal-swipe-btn bg-emerald-600 hover:bg-emerald-700
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
+        ${icon('plus', 'text-base')}<span>${t('swipeLogToday')}</span>
+      </button>
+      <button type="button" data-action="edit-meal" data-id="${esc(m.id)}"
+        class="meal-swipe-btn bg-slate-600 dark:bg-slate-500 hover:bg-slate-700 dark:hover:bg-slate-400
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
+        ${icon('pencil', 'text-base')}<span>${t('swipeEdit')}</span>
+      </button>
+      <button type="button" data-action="delete-meal" data-id="${esc(m.id)}"
+        class="meal-swipe-btn bg-rose-600 hover:bg-rose-700
+               focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
+        ${icon('trash', 'text-base')}<span>${t('delete')}</span>
+      </button>
+    </div>
   </article>`;
 }
 
@@ -467,6 +486,7 @@ const emptyPlateIllustration = () => `
 
 function renderTimeline(dayMeals, allMeals = null) {
   const el = $('#timeline');
+  if (typeof closeOpenSwipeCard === 'function') closeOpenSwipeCard();
   if (!dayMeals.length) {
     const prev = yesterdayMealsFor(allMeals || db.meals(), selectedDate());
     const copyBtn = prev.length ? `<div class="mt-4">
@@ -485,7 +505,27 @@ function renderTimeline(dayMeals, allMeals = null) {
   const expanded = new Set($$('#timeline details[open]').map(d => d.closest('article').dataset.mealId));   // keep expanded cards expanded
   el.innerHTML = [...dayMeals].sort((a, b) => a.time.localeCompare(b.time)).map(m => mealCardTemplate(m, !!m.favId && favIds.has(m.favId))).join('');
   photoHooks.decorate(el);
-  $$('#timeline article').forEach(a => { if (expanded.has(a.dataset.mealId)) $('details', a).open = true; });
+  $$('#timeline article').forEach(a => {
+    if (!expanded.has(a.dataset.mealId)) return;
+    const det = $('details', a);
+    if (det) det.open = true;
+  });
+  const blocked = (typeof onboardingOpen === 'function' && onboardingOpen()) || (typeof modal !== 'undefined' && modal.top());
+  if (!blocked && !store.has(STORAGE_KEYS.hintSwipe) && !prefersReducedMotion()) {
+    const firstFg = $('#timeline .meal-swipe-fg');
+    if (firstFg) {
+      store.setStr(STORAGE_KEYS.hintSwipe, '1');
+      setTimeout(() => {
+        if (!firstFg.isConnected || firstFg.closest('.meal-swipe')?.classList.contains('is-swiped')) return;
+        firstFg.style.transform = 'translate3d(-34px, 0, 0)';
+        setTimeout(() => {
+          if (firstFg.isConnected && !firstFg.closest('.meal-swipe')?.classList.contains('is-swiped')) {
+            firstFg.style.transform = '';
+          }
+        }, 460);
+      }, 550);
+    }
+  }
 }
 
 /** True when Adaptive TDEE has an actionable suggestion and at least 7 days passed since the last check-in. */
@@ -497,7 +537,8 @@ function adaptiveCheckinDue(res, today = todayStr()) {
 
 function adaptiveCheckinCardHtml(res) {
   const insight = t('adaptiveInsight', {
-    implied: fmtNum(res.impliedTdee), cur: fmtNum(res.currentTdee), next: fmtNum(res.recommendedTarget)
+    implied: fmtNum(res.impliedTdee), cur: fmtNum(res.currentTdee),
+    nextTdee: fmtNum(res.recommendedTdee), next: fmtNum(res.recommendedTarget)
   });
   return `<div class="panel bg-emerald-50/70 dark:bg-emerald-950/35 border-emerald-200/80 dark:border-emerald-800/60 p-4 space-y-2.5">
     <div class="text-sm font-bold text-emerald-900 dark:text-emerald-200">${esc(t('adaptiveCardTitle'))}</div>
@@ -626,6 +667,7 @@ const FAV_HALF_CLS = {
     + 'focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400'
 };
 
+const FAV_COLLAPSE_LIMIT = 5;
 function renderFavorites() {
   const favs = db.favs(), half = !!state.favHalf, mult = half ? 0.5 : 1;
   const toggle = $('#favHalfToggle'), label = $('#favHalfLabel');
@@ -640,11 +682,23 @@ function renderFavorites() {
   }
   const list = $('#favoritesList');
   if (!list) return;
-  list.innerHTML = favs.length === 0 ? `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>` : favs.map((f, i) => `
-    <button type="button" data-action="quick-log" data-idx="${i}"
-      class="btn btn-soft px-3 py-2 max-w-full text-left">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
+  if (favs.length <= FAV_COLLAPSE_LIMIT) state.favsExpanded = false;
+  if (favs.length === 0) {
+    list.innerHTML = `<span class="text-xs text-slate-500">${t('favEmptyHint')}</span>`;
+    return;
+  }
+  const visible = state.favsExpanded ? favs : favs.slice(0, FAV_COLLAPSE_LIMIT);
+  const chips = visible.map((f, i) => `
+    <button type="button" data-action="quick-log" data-idx="${i}" title="${esc(t('favTitle'))}"
+      class="fav-chip btn btn-soft px-3 py-2 max-w-full text-left">${icon('plus', 'text-emerald-600 dark:text-emerald-400')}
       <span class="min-w-0 [overflow-wrap:anywhere]">${esc(f.name)}</span>
       <span class="mono text-emerald-700 dark:text-emerald-400 font-bold ml-1 shrink-0 whitespace-nowrap">${half ? '½ · ' : ''}${fmtNum(Math.round(f.cal * mult))} kcal</span></button>`).join('');
+  const moreBtn = favs.length > FAV_COLLAPSE_LIMIT ? `
+    <button type="button" data-action="fav-expand-toggle" aria-expanded="${Boolean(state.favsExpanded)}"
+      class="btn btn-outline px-3 py-2 text-xs font-bold text-emerald-700 dark:text-emerald-400 border-dashed">
+      <span>${esc(state.favsExpanded ? t('favShowLess') : t('favShowAll', { n: favs.length }))}</span>
+    </button>` : '';
+  list.innerHTML = chips + moreBtn;
 }
 
 /** Compact horizontal chip strip for recent non-favorite meals (hidden when empty). */
@@ -669,9 +723,9 @@ function renderFavManage() {
     <div class="flex items-center justify-between gap-2 py-2.5 first:pt-1 last:pb-0 text-xs">
       <div class="min-w-0 flex-1">
         <div class="font-bold text-sm [overflow-wrap:anywhere]">${esc(f.name)}</div>
-        <div class="text-xs text-slate-500 dark:text-night-muted mono">${[
+        <div class="text-xs text-slate-500 dark:text-night-muted mono flex flex-wrap items-center gap-x-2.5 gap-y-0.5">${[
           `${fmtNum(Math.round(f.cal))} kcal`, `P ${f.p} g`, `C ${f.c} g`, `F ${f.f} g`
-        ].map(x => `<span class="whitespace-nowrap">${x}</span>`).join(' · ')}</div>
+        ].map(x => `<span class="whitespace-nowrap">${x}</span>`).join('')}</div>
       </div>
       <span class="flex shrink-0">
         <button type="button" data-action="edit-fav" data-idx="${i}"
@@ -929,6 +983,9 @@ function renderFoodSearchResults(scope, query) {
       </span>
       <span class="mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0 whitespace-nowrap">${fmtNum(Math.round(r.cal))} kcal</span>
     </button>`).join('');
+  if (isEdit && typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => box.scrollIntoView?.({ block: 'nearest' }));
+  }
 }
 
 /** Syncs #refineInput / #refineBtn busy state without rebuilding the whole analysis editor. */
@@ -1360,7 +1417,10 @@ const JOB_VIEWS = {
 };
 
 function renderJobs() {
-  $('#jobsPanel').innerHTML = state.jobs.map(j => {
+  const panel = $('#jobsPanel'); if (!panel) return;
+  const openId = state.analysis?.jobId;
+  const visible = state.jobs.filter(j => !(j.status === 'done' && openId && j.id === openId));
+  panel.innerHTML = visible.map(j => {
     const { body, actions } = (JOB_VIEWS[j.status] || jobFailedView)(j);
     const src = j.images?.[0] || j.thumb;
     const thumb = src
@@ -1502,8 +1562,9 @@ function renderThemeIcon() {
 const SCALE_REF_PRESETS = [{ name: 'refPresetCoin', size: 'refPresetCoinSize' }, { name: 'refPresetCard', size: 'refPresetCardSize' }];
 
 const REF_CHIP_CLASS = {
-  on: 'bg-emerald-600 border-emerald-600 text-white',
-  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
+  on: 'bg-emerald-600 border-emerald-600 text-white transition-colors',
+  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200 '
+    + 'hover:border-emerald-400 hover:bg-slate-50 dark:hover:bg-night-hover transition-colors'
 };
 const REF_LINK_CLASS = 'text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1 py-2 min-h-[44px] sm:min-h-[36px]';
 const refChipTemplate = (r, on) => `

@@ -32,6 +32,9 @@ let draftGen = 0;
 let draftQueue = Promise.resolve();
 let pendingIngestMode = 'auto';
 let quickPhotoPid = null;
+let quickPhotoSeq = 0;
+let quickPhotoSkipFocus = false;
+const QUICK_PHOTO_BLANK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E";
 let lastDiscardedPool = null;
 let lastDiscardedTimer = null;
 
@@ -295,6 +298,10 @@ function assignPoolPhoto(pid) {
   }
   saveDraftMeta();
   refreshCaptureUI({ scrollPillIntoView: advanced });
+  const nextPool = draftState.pool[Math.min(idx, draftState.pool.length - 1)];
+  (nextPool
+    ? $(`#uploadSlots [data-action="draft-assign"][data-pid="${nextPool.pid}"]`)
+    : $(`#uploadSlots [data-pid="${photo.pid}"]`) || $('#analyzeBtn'))?.focus?.({ preventScroll: true });
   if (typeof poolTopBefore === 'number' && typeof window !== 'undefined' && typeof window.scrollBy === 'function') {
     const poolTopAfter = $('#pickPoolBox')?.getBoundingClientRect?.().top;
     if (typeof poolTopAfter === 'number' && Math.abs(poolTopAfter - poolTopBefore) > 4) {
@@ -477,12 +484,18 @@ function useTodayForDraftDate() {
 async function openQuickPhoto(pid) {
   const found = findDraftPhoto(pid);
   if (!found) return;
+  const seq = ++quickPhotoSeq;
   quickPhotoPid = pid;
+  quickPhotoSkipFocus = false;
   let rec = draftMem.get(pid);
   if (!rec) {
+    const img = $('#quickPhotoImg');
+    if (img) img.src = QUICK_PHOTO_BLANK;
     rec = await photoHooks.getDraftPhoto(pid);
+    if (seq !== quickPhotoSeq) return;
     if (rec) draftMem.set(pid, { data: rec.data, thumb: rec.thumb || rec.data, tinyThumb: rec.tinyThumb || '', info: rec.info || null });
   }
+  if (!findDraftPhoto(pid)) return;
   renderQuickPhotoModal();
   if (typeof modal !== 'undefined') modal.open('photoQuickModal');
 }
@@ -492,14 +505,15 @@ function renderQuickPhotoModal() {
   if (!found) return;
   const rec = draftMem.get(found.photo.pid);
   const img = $('#quickPhotoImg');
-  if (img) { img.src = rec?.data || rec?.thumb || ''; img.alt = t('quickPhotoTitle'); }
+  if (img) { img.src = rec?.data || rec?.thumb || QUICK_PHOTO_BLANK; img.alt = t('quickPhotoTitle'); }
   const cb = $('#quickLabelCb');
   if (cb) cb.checked = Boolean(found.photo.isLabel);
+  const soloOnly = found.loc === 'group' && draftState.groups.length === 1
+    && found.group.photos.length === 1 && draftState.pool.length === 0;
+  $('#quickMoveSection')?.classList?.toggle('hidden', soloOnly);
   const moveBox = $('#quickMoveBtns');
   if (moveBox) {
     const maxG = CONFIG.photos.maxGroupPhotos;
-    const soloOnly = found.loc === 'group' && draftState.groups.length === 1
-      && found.group.photos.length === 1 && draftState.pool.length === 0;
     const btns = draftState.groups.map((g, i) => {
       const here = found.group?.id === g.id;
       const full = g.photos.length >= maxG && !here;
@@ -545,6 +559,7 @@ function moveQuickPhotoToGroup(gid, createFresh = false) {
   draftState.activeGroupId = dest.id;
   pruneEmptyDraftGroups();
   saveDraftMeta();
+  quickPhotoSkipFocus = true;
   modal.close({ restoreFocus: false });
   refreshCaptureUI();
   $(`#uploadSlots [data-pid="${pid}"]`)?.focus?.();
@@ -558,53 +573,64 @@ function returnQuickPhotoToPool() {
   draftState.pool.unshift(found.photo);
   pruneEmptyDraftGroups();
   saveDraftMeta();
+  quickPhotoSkipFocus = true;
   modal.close({ restoreFocus: false });
   refreshCaptureUI();
   $(`#uploadSlots [data-action="draft-assign"][data-pid="${pid}"]`)?.focus?.();
 }
 
 async function deleteQuickPhoto() {
+  if (deleteQuickPhoto.busy) return;
   const found = quickPhotoPid ? findDraftPhoto(quickPhotoPid) : null;
   if (!found) return;
-  const pid = found.photo.pid;
-  const metaSnap = { ...found.photo };
-  const locSnap = found.loc, groupIdSnap = found.group?.id || null, idxSnap = found.index;
-  const recSnap = draftMem.get(pid) || (await photoHooks.getDraftPhoto(pid));
-  const curFound = findDraftPhoto(pid);
-  if (!curFound) return;
-  if (curFound.loc === 'pool') draftState.pool.splice(curFound.index, 1);
-  else curFound.group.photos.splice(curFound.index, 1);
-  pruneEmptyDraftGroups();
-  draftMem.delete(pid);
-  quickPhotoPid = null;
-  saveDraftMeta();
-  await photoHooks.deleteDraftPhotos([pid]);
-  modal.close({ restoreFocus: false });
-  refreshCaptureUI();
-  $('#uploadSlots button')?.focus?.();
-  toast(t('capPhotoDeleted'), 'success', {
-    label: t('undo'),
-    run: () => enqueueDraftOp(async () => {
-      if (!recSnap?.data || draftTotalCount() >= CONFIG.photos.maxDraftPool) return;
-      draftMem.set(pid, { data: recSnap.data, thumb: recSnap.thumb || recSnap.data, tinyThumb: recSnap.tinyThumb || '', info: recSnap.info || null });
-      if (!IS_CLAUDE) {
-        const ok = await photoHooks.putDraftPhoto(pid, { ...recSnap, date: draftState.date });
-        if (!ok) draftStorageDegraded = true;
-      }
-      const destG = locSnap === 'group' ? draftState.groups.find(g => g.id === groupIdSnap) : null;
-      if (destG && destG.photos.length < CONFIG.photos.maxGroupPhotos && draftSelectedCount() < CONFIG.photos.maxPerMeal) {
-        destG.photos.splice(Math.min(idxSnap, destG.photos.length), 0, metaSnap);
-      } else if (locSnap === 'group' && draftTotalCount() === 0) {
-        ensureActiveDraftGroup(metaSnap.time).photos.push(metaSnap);
-      } else {
-        draftState.pool.splice(Math.min(idxSnap, draftState.pool.length), 0, metaSnap);
-        ensureActiveDraftGroup(metaSnap.time);
-      }
-      saveDraftMeta();
-      refreshCaptureUI();
-      toast(t('capPhotoRestored'));
-    })
-  });
+  deleteQuickPhoto.busy = true;
+  const delBtn = $('#quickDeleteBtn');
+  if (delBtn) delBtn.disabled = true;
+  try {
+    const pid = found.photo.pid;
+    const metaSnap = { ...found.photo };
+    const locSnap = found.loc, groupIdSnap = found.group?.id || null, idxSnap = found.index;
+    const recSnap = draftMem.get(pid) || (await photoHooks.getDraftPhoto(pid));
+    const curFound = findDraftPhoto(pid);
+    if (!curFound) return;
+    if (curFound.loc === 'pool') draftState.pool.splice(curFound.index, 1);
+    else curFound.group.photos.splice(curFound.index, 1);
+    pruneEmptyDraftGroups();
+    draftMem.delete(pid);
+    quickPhotoPid = null;
+    quickPhotoSkipFocus = true;
+    saveDraftMeta();
+    modal.close({ restoreFocus: false });
+    refreshCaptureUI();
+    $('#uploadSlots button')?.focus?.();
+    enqueueDraftOp(() => photoHooks.deleteDraftPhotos([pid]));
+    toast(t('capPhotoDeleted'), 'success', {
+      label: t('undo'),
+      run: () => enqueueDraftOp(async () => {
+        if (!recSnap?.data || draftTotalCount() >= CONFIG.photos.maxDraftPool) return;
+        draftMem.set(pid, { data: recSnap.data, thumb: recSnap.thumb || recSnap.data, tinyThumb: recSnap.tinyThumb || '', info: recSnap.info || null });
+        if (!IS_CLAUDE) {
+          const ok = await photoHooks.putDraftPhoto(pid, { ...recSnap, date: draftState.date });
+          if (!ok) draftStorageDegraded = true;
+        }
+        const destG = locSnap === 'group' ? draftState.groups.find(g => g.id === groupIdSnap) : null;
+        if (destG && destG.photos.length < CONFIG.photos.maxGroupPhotos && draftSelectedCount() < CONFIG.photos.maxPerMeal) {
+          destG.photos.splice(Math.min(idxSnap, destG.photos.length), 0, metaSnap);
+        } else if (locSnap === 'group' && draftTotalCount() === 0) {
+          ensureActiveDraftGroup(metaSnap.time).photos.push(metaSnap);
+        } else {
+          draftState.pool.splice(Math.min(idxSnap, draftState.pool.length), 0, metaSnap);
+          ensureActiveDraftGroup(metaSnap.time);
+        }
+        saveDraftMeta();
+        refreshCaptureUI();
+        toast(t('capPhotoRestored'));
+      })
+    });
+  } finally {
+    deleteQuickPhoto.busy = false;
+    if (delBtn) delBtn.disabled = false;
+  }
 }
 
 /* ── Sequential multi-photo ingestion ───────────────────────────────── */
@@ -1167,22 +1193,26 @@ function renderPickPool() {
     <div class="relative rounded-xl overflow-hidden border border-slate-200 dark:border-night-border bg-white dark:bg-night-card">
       <button type="button" data-action="draft-assign" data-pid="${esc(p.pid)}"
         aria-label="${esc(t('capAssignPhotoAria', { i: idx + 1, time: p.time, g: targetNum }))}"
-        class="block w-full aspect-square overflow-hidden focus-visible:outline-none focus-visible:ring-2
+        class="relative block w-full aspect-square overflow-hidden focus-visible:outline-none focus-visible:ring-2
                focus-visible:ring-inset focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">
         <img src="${esc(draftThumbSrc(p.pid))}" width="120" height="120" alt="" class="w-full h-full object-cover" />
+        <span class="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-slate-900/75 text-white text-[10px] leading-none mono">${esc(p.time)}</span>
       </button>
-      <div class="px-1.5 py-0.5 flex items-center justify-between gap-1 border-t border-slate-100 dark:border-night-border text-xs">
-        <span class="mono text-slate-500 dark:text-night-muted truncate">${esc(p.time)}</span>
+      <div class="border-t border-slate-100 dark:border-night-border">
         <button type="button" data-action="draft-quick" data-pid="${esc(p.pid)}"
           aria-label="${esc(t('capInspectPhotoAria', { i: idx + 1 }))}"
-          class="font-bold text-emerald-700 dark:text-emerald-300 shrink-0 min-h-[44px] sm:min-h-[36px] min-w-[44px] sm:min-w-[36px] px-2
-                 inline-flex items-center justify-center rounded-md hover:bg-emerald-50 dark:hover:bg-emerald-950/50
-                 transition-colors focus-visible:outline-none focus-visible:ring-2
+          class="w-full font-bold text-xs text-emerald-700 dark:text-emerald-300 min-h-[44px] sm:min-h-[36px] px-2
+                 inline-flex items-center justify-center hover:bg-emerald-50 dark:hover:bg-emerald-950/50
+                 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset
                  focus-visible:ring-emerald-600 dark:focus-visible:ring-emerald-400">${t('capTapToInspect')}</button>
       </div>
       ${p.isLabel ? `<span class="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-emerald-700 text-white text-[11px] font-bold leading-none">${t('capLabelTag')}</span>` : ''}
     </div>`).join('');
   const poolLen = draftState.pool.length;
+  const discardPoolBtn = draftSelectedCount() > 0 ? `
+        <button type="button" data-action="draft-discard-pool"
+          class="btn px-2.5 py-1 text-xs border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40
+                 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300">${t('capDiscardPool', { n: poolLen })}</button>` : '';
   return `
     <div id="pickPoolBox" class="rounded-xl border border-emerald-200/80 dark:border-emerald-800/50 bg-emerald-50/35 dark:bg-emerald-950/15 p-3 space-y-2.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1203,10 +1233,7 @@ function renderPickPool() {
         <div class="flex items-center gap-1.5">
           <button type="button" data-action="capture-burst" class="btn btn-outline px-2.5 py-1 text-xs">+ ${t('capBurstBtn')}</button>
           <button type="button" data-action="capture-gallery" class="btn btn-outline px-2.5 py-1 text-xs">+ ${t('capPickBtn')}</button>
-        </div>
-        <button type="button" data-action="draft-discard-pool"
-          class="btn px-2.5 py-1 text-xs border border-rose-200 dark:border-rose-800/60 bg-rose-50 dark:bg-rose-950/40
-                 hover:bg-rose-100 dark:hover:bg-rose-950/60 text-rose-700 dark:text-rose-300">${t('capDiscardPool', { n: poolLen })}</button>
+        </div>${discardPoolBtn}
       </div>
     </div>`;
 }
@@ -1366,6 +1393,8 @@ function syncAnalyzeButtonLabel() {
     span.textContent = t(sel === 1 ? 'capAnalyzePhotosOne' : 'capAnalyzePhotos', { n: sel });
   } else if (draftState.pool.length > 0 && draftState.pool.length <= CONFIG.photos.maxGroupPhotos) {
     span.textContent = t(draftState.pool.length === 1 ? 'capAnalyzePhotosOne' : 'capAnalyzePhotos', { n: draftState.pool.length });
+  } else if (draftState.pool.length > CONFIG.photos.maxGroupPhotos) {
+    span.textContent = t('capAnalyzePickFirst');
   } else {
     span.textContent = t('btnAnalyze');
   }
@@ -1527,6 +1556,9 @@ function focusCaptureTrigger({ openPicker = false } = {}) {
   pendingIngestMode = 'auto';
   const host = $('#uploadSlots');
   host?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
-  if (hasLocalDraftPhotos()) return;
+  if (hasLocalDraftPhotos()) {
+    $('#uploadSlots button, #analyzeBtn')?.focus?.();
+    return;
+  }
   if (openPicker) openCaptureChoice({ mode: 'auto' });
 }

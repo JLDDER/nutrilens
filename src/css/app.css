@@ -344,3 +344,75 @@ html.dark .dark\:text-slate-400 { color: #9AABA3; }
   contain-intrinsic-size: 64px;
   contain-intrinsic-size: auto 64px;
 }
+
+/* Favorite chips: prevent iOS callout/text selection during long-press and show gentle hold feedback. */
+.fav-chip {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: transform 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+.fav-chip.is-pressing {
+  transform: scale(0.96);
+  box-shadow: 0 0 0 2px rgba(63, 110, 94, .45);
+}
+html.dark .fav-chip.is-pressing {
+  box-shadow: 0 0 0 2px rgba(118, 174, 152, .55);
+}
+
+/* Meal card swipe-left reveal tray (mobile gesture + desktop hover trigger + keyboard focus auto-open). */
+.meal-swipe {
+  position: relative;
+  overflow: hidden;
+}
+.meal-swipe-fg {
+  position: relative;
+  z-index: 1;
+  touch-action: pan-y;
+  transition: transform 220ms cubic-bezier(.22, 1, .36, 1);
+  will-change: transform;
+}
+.meal-swipe-fg.is-dragging { transition: none; }
+.meal-swipe-actions {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  right: 0;
+  z-index: 0;
+  width: 198px;
+  display: flex;
+  align-items: stretch;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.meal-swipe-btn {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #FFFFFF;
+  transition: filter 150ms ease;
+}
+.meal-swipe-btn:active { filter: brightness(0.92); }
+.meal-swipe:has(details[open]) .meal-swipe-btn {
+  justify-content: flex-start;
+  padding-top: 28px;
+}
+.meal-swipe-more { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .meal-swipe-more {
+    display: inline-flex;
+    opacity: 0;
+    transition: opacity 150ms ease, background-color 150ms ease, color 150ms ease;
+  }
+  .meal-swipe:hover .meal-swipe-more,
+  .meal-swipe:focus-within .meal-swipe-more,
+  .meal-swipe.is-swiped .meal-swipe-more { opacity: 1; }
+}
+

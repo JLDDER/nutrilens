@@ -33,6 +33,7 @@ const STORAGE_KEYS = {
   legacyModelMigrated: 'nutrilens_model_migrated_v2',
   onboarding: 'nutrilens_onboarding_v1',     // { status: 'new'|'setup'|'exploring'|'done', step }
   hintResult: 'nutrilens_hint_result_v1',    // first-result tip dismissed
+  hintSwipe: 'nutrilens_hint_swipe_v1',      // one-time meal card swipe-left peek shown
   analysisMode: 'nutrilens_analysis_mode_v1', // 'standard' | 'precise'
   validation: 'nutrilens_validation_v1',     // accuracy-test results (no photos)
   photoRetention: 'nutrilens_photo_retention_v1', // 'days' (delete after CONFIG.photos.retentionDays) | 'forever'

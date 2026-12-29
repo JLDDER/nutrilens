@@ -151,6 +151,14 @@ try {
       'NUTRILENS_PROVIDER injection (--claude)', { expected: 1 });
   }
 
+  if (MINIFY) {
+    // Strip HTML comments (preserving the build SHA stamp) and leading line indentation outside protected tags.
+    const protectedRe = /(<(?:script|style|textarea|pre)\b[\s\S]*?<\/(?:script|style|textarea|pre)>|<!-- nutrilens-build-sha256:[0-9a-f]{64} -->)/gi;
+    html = html.split(protectedRe).map((chunk, idx) => (idx % 2 === 1
+      ? chunk
+      : chunk.replace(/<!--[\s\S]*?-->/g, '').replace(/^[ \t]+/gm, '').replace(/\n{2,}/g, '\n'))).join('');
+  }
+
   html = replaceRequired(html, scriptTagRe, (_, file) => {
     const code = readBuilt(file);
     if (/<\/script/i.test(code)) { cleanupTmpMin(); fail(`${file} contains "</script", which cannot be inlined.`); }

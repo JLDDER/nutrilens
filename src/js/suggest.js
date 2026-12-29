@@ -65,9 +65,13 @@ const cachedSuggestion = () => {
 
 function openSuggest() {
   if (!state.suggest?.busy) {                        // a running request keeps its state when the dialog is reopened
-    const cache = cachedSuggestion(), now = nowTime();
-    const ctxMeals = mealsOn(suggestContextDate(minutesOf(now)));
-    state.suggest = { slots: cache?.slots || defaultSlots(now, ctxMeals.map(m => m.time)),
+    const cache = cachedSuggestion(), now = nowTime(), nowMin = minutesOf(now);
+    const ctxMeals = mealsOn(suggestContextDate(nowMin));
+    let slots = cache?.slots || defaultSlots(now, ctxMeals.map(m => m.time));
+    if (!slots.length && leftForSuggest(nowMin).cal > 0) {
+      slots = [nowMin < 240 || nowMin >= 1200 ? 'night' : nowMin < 600 ? 'breakfast' : nowMin < 900 ? 'lunch' : 'dinner'];
+    }
+    state.suggest = { slots,
       result: cache?.result || null, avoid: cache?.avoid || [], busy: false, correcting: false, error: '', ctrl: null };
     $('#suggestNote').value = cache?.note || '';
   }
@@ -77,7 +81,8 @@ function openSuggest() {
 
 const SUGGEST_CHIP_CLASS = {
   on: 'bg-emerald-600 border-emerald-600 text-white',
-  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200'
+  off: 'bg-white dark:bg-night-panel border-slate-200 dark:border-night-border text-slate-700 dark:text-slate-200 '
+    + 'hover:border-emerald-400 hover:bg-slate-50 dark:hover:bg-night-hover transition-colors'
 };
 const suggestChip = (action, id, label, on, sub = '') => `
   <button type="button" data-action="${action}" data-id="${id}" aria-pressed="${on}"

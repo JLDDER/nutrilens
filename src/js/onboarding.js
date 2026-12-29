@@ -123,6 +123,7 @@ function openOnboarding(step = 'welcome', { replay = false } = {}) {
     prefillOnboardingForm();
   }
   el.classList.remove('hidden');
+  syncBodyModalClass();
   showOnboardingStep(step);
   dialogA11y.activate(el, { initialFocus: $('#obBody [data-ob-focus]'), trigger });
 }
@@ -132,6 +133,7 @@ function closeOnboarding({ fromBack = false } = {}) {
   onboarding.replay = false;
   if (wasOpen) scrollLock.unlock();
   el.classList.add('hidden');
+  syncBodyModalClass();
   dialogA11y.deactivate(el);
   if (wasOpen && !fromBack && typeof overlayBack !== 'undefined') overlayBack.popOne();
   renderAll();

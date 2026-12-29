@@ -138,6 +138,7 @@ function openJobResult(id, el, { scroll = true } = {}) {
   setPortion(100);
   confirmTwice.reset();
   renderAnalysis();
+  renderJobs();
   if (scroll) $('#analysisResultBox')?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'start' });
 }
 
@@ -183,13 +184,23 @@ function onItemInput(el) {
   if (!Number.isFinite(v) || v < 0) return;
   if (field === 'weight') {
     it.weight = v / state.portion;                             // 0 g zeroes weight/macros while preserving density `d`
+    it.flat = null;
     renderAnalysisTotals();
     return;
   }
-  // A nutrient edit sets that item's per-gram density at the eaten weight. Editing P/C/F recomputes
-  // kcal (4/4/9) like the saved-meal editor; a typed kcal is kept as the user's override.
-  const w = effectiveWeight(it, state.portion); if (!(w > 0)) return;
+  // A nutrient edit sets that item's per-gram density at the eaten weight (or flat override at 0 g).
+  // Editing P/C/F recomputes kcal (4/4/9) like the saved-meal editor; a typed kcal is kept as override.
+  const w = effectiveWeight(it, state.portion);
   it.macroEdited = true;
+  if (!(w > 0)) {
+    const pScale = state.portion > 0 ? state.portion : 1;
+    const base = it.flat ? { ...it.flat } : { cal: 0, p: 0, c: 0, f: 0 };
+    base[field] = v / pScale;
+    if (field !== 'cal') base.cal = kcalFromMacros(base.p, base.c, base.f);
+    it.flat = base;
+    renderAnalysisTotals();
+    return;
+  }
   it.d = { ...it.d, [field]: v / w };
   if (field !== 'cal') {
     const n = itemNutrients(it, state.portion);
@@ -281,6 +292,7 @@ function scaleItem(scope, idx, mult) {
   const it = state.analysis?.items?.[idx]; if (!it) return;
   const minBase = state.portion > 0 ? 1 / state.portion : 1;
   if (it.weight > 0) it.weight = Math.max(minBase, it.weight * mult);
+  else if (it.flat) it.flat = { cal: it.flat.cal * mult, p: it.flat.p * mult, c: it.flat.c * mult, f: it.flat.f * mult };
   state.analysis.dirty = true;
   const tr = $(`#resTableBody > [data-idx="${idx}"]`);
   const wEl = tr ? $('[data-item="weight"]', tr) : null;
@@ -365,11 +377,14 @@ async function runRefineAnalysis() {
 function discardAnalysis(el) {
   if (!state.analysis) return;
   const run = () => {
+    const jobId = state.analysis?.jobId;
     abortRefine();
     clearFoodSearch('analysis');
     const inp = $('#refineInput'); if (inp) inp.value = '';
     state.analysis = null;
     state.analysisExpandedIdx = -1;
+    if (jobId && findJob(jobId)) dismissJob(jobId);
+    else renderJobs();
     renderAnalysis();
     toast(t('analysisDiscarded'));
   };
@@ -418,7 +433,10 @@ function saveAnalysisAsMeal() {
     if (!db.addMeal(meal)) return;
   }
   finishClearedAnalysis(a);
-  toast(t('mealSaved')); renderAll();
+  const switched = meal.date !== selectedDate();
+  if (switched) setSelectedDate(meal.date);
+  else renderAll();
+  toast(switched ? t('mealSavedDate', { d: meal.date.slice(5).replace('-', '/') }) : t('mealSaved'));
 }
 
 let mergingMeal = false;
@@ -517,8 +535,18 @@ function deleteFavorite(fav, message) {
   undo.commit(message);
 }
 function deleteMealFromEditor() {
-  const id = state.editing?.mealId; if (!id) return;
-  modal.close(); deleteMeal(id);
+  const ed = state.editing; if (!ed) return;
+  if (ed.favId) {
+    const fav = db.favs().find(f => f.id === ed.favId);
+    dirtyGuard.clear('mealModal');
+    modal.close();
+    if (fav) deleteFavorite(fav, t('favDeleted', { name: fav.name }));
+    return;
+  }
+  if (!ed.mealId) return;
+  dirtyGuard.clear('mealModal');
+  modal.close();
+  deleteMeal(ed.mealId);
 }
 function deleteMeal(id) {
   const undo = undoable().track('meals', [id]);
@@ -541,6 +569,7 @@ function quickLogFavorite(idx) {
   const meal = mealFromFavorite(fav, selectedDate(), mealTime.current(), mult);
   const undo = undoable().track('meals', [meal.id]);              // tracked as "did not exist" → Undo removes it
   db.addMeal(meal);
+  if (state.favHalf) state.favHalf = false;
   mealTime.reset(); renderAll();
   // A second tap on the same chip is often a mis-tap: say so, next to the Undo button
   const n = db.meals().filter(m => m.favId === fav.id && m.date === meal.date).length;
@@ -582,6 +611,13 @@ function removeFavorite(idx) {
   const fav = db.favs()[idx]; if (!fav) return;
   deleteFavorite(fav, t('favDeleted', { name: fav.name }));
 }
+function setFavFormOpen(open, { focus = false } = {}) {
+  const form = $('#favForm'), btn = $('#favFormToggleBtn');
+  if (form) form.classList.toggle('hidden', !open);
+  btn?.setAttribute('aria-expanded', String(Boolean(open)));
+  setFieldError($('#newFavName'), $('#favError'), '');
+  if (open && focus) $('#newFavName')?.focus?.();
+}
 function addFavoriteFromForm() {
   const nameEl = $('#newFavName'), errEl = $('#favError');
   const name = (nameEl?.value || '').trim();
@@ -593,12 +629,14 @@ function addFavoriteFromForm() {
     return;
   }
   setFieldError(nameEl, errEl, '');
-  const cEl = $('#newFavC'), fEl = $('#newFavF');
-  db.saveFavs([...db.favs(), favoriteFromForm(name, $('#newFavCal').value, $('#newFavP').value, cEl?.value, fEl?.value)]);
+  const calEl = $('#newFavCal'), pEl = $('#newFavP'), cEl = $('#newFavC'), fEl = $('#newFavF');
+  db.saveFavs([...db.favs(), favoriteFromForm(name, calEl?.value, pEl?.value, cEl?.value, fEl?.value)]);
   nameEl.value = '';
+  if (calEl) calEl.value = '500';
+  if (pEl) pEl.value = '30';
   if (cEl) cEl.value = '';
   if (fEl) fEl.value = '';
-  $('#favForm').classList.add('hidden');
+  setFavFormOpen(false);
   renderFavManage(); renderFavorites(); toast(t('favAdded'));
 }
 
@@ -650,12 +688,22 @@ function openRefManager() {
  * Works on copies of the items (see toEditRow); nothing is stored until "Save". */
 /** Items to edit; a record without an item list becomes one item holding its totals. */
 const editableItems = r => (r.items?.length ? r.items : [{ name: r.name, weight: 0, cal: r.cal, p: r.p, c: r.c, f: r.f }]).map(toEditRow);
-/** The same editor serves saved meals and favorites; a favorite has no date, time, scope or delete. */
+/** The same editor serves saved meals and favorites; a favorite has no date, time or scope. */
 function setEditorMode(isFavorite) {
   $('#mealModalTitleText').dataset.i18n = isFavorite ? 'favModalTitle' : 'mealModalTitle';
   $('#mealEditHintText').dataset.i18n = isFavorite ? 'favEditHint' : 'mealEditHint';
   $('#mealModalTitleText').textContent = t($('#mealModalTitleText').dataset.i18n);
   $('#mealEditHintText').textContent = t($('#mealEditHintText').dataset.i18n);
+  const delLbl = $('#mealEditDeleteLabel');
+  if (delLbl) {
+    delLbl.dataset.i18n = isFavorite ? 'deleteThisFav' : 'deleteThisMeal';
+    delLbl.textContent = t(delLbl.dataset.i18n);
+  }
+  const nameWrap = $('#editMealNameWrap');
+  if (nameWrap) {
+    nameWrap.classList.toggle('sm:col-span-4', isFavorite);
+    nameWrap.classList.toggle('sm:col-span-2', !isFavorite);
+  }
   $$('#mealModal [data-meal-only]').forEach(el => el.classList.toggle('hidden', isFavorite));
 }
 function openMealEditor(mealId) {
@@ -671,12 +719,16 @@ function openMealEditor(mealId) {
   dirtyGuard.reset('mealModal', editDraftSnapshot(state.editing));
   modal.open('mealModal');
 }
-/** Edits a favorite from the data modal; closing the editor returns there (see modal.onClose). */
-function openFavoriteEditor(idx) {
+/** Edits a favorite from Today (long-press) or dataModal; closing returns to dataModal only when opened from there. */
+function openFavoriteEditor(idx, { returnToDataModal } = {}) {
   const fav = db.favs()[idx]; if (!fav) return;
-  modal.close();
+  const fromData = returnToDataModal ?? modal.isOpen('dataModal');
+  if (modal.isOpen('dataModal')) modal.close({ restoreFocus: false });
   const items = editableItems(fav);
-  state.editing = { favId: fav.id, items, baseItems: items.map(cloneEditRow), portionPct: 100, scalePct: 100 };
+  state.editing = {
+    favId: fav.id, favIdx: idx, returnToDataModal: fromData,
+    items, baseItems: items.map(cloneEditRow), portionPct: 100, scalePct: 100
+  };
   state.editExpandedIdx = -1;
   setEditorMode(true);
   clearFoodSearch('edit');
@@ -1380,6 +1432,7 @@ const MODAL_OPENERS = {
   goalModal: openGoalModal,
   dataModal: (id, opts = {}) => {
     switchDataTab(opts.tab || 'favs');
+    setFavFormOpen(false);
     renderFavManage(); renderRefManage(); renderBackupStatus(); photoHooks.renderSettings();
     modal.open('dataModal', opts);
   },
@@ -1472,21 +1525,24 @@ const ACTIONS = {
   'save-meal': saveAnalysisAsMeal,
   'merge-into-meal': el => mergeAnalysisIntoExisting(el),
   // meals & favorites
-  'log-again': el => logMealAgain(el.dataset.id),
+  'log-again': el => { closeOpenSwipeCard(); logMealAgain(el.dataset.id); },
+  'delete-meal': el => { closeOpenSwipeCard(); deleteMeal(el.dataset.id); },
+  'swipe-toggle': el => toggleSwipeCard(el.dataset.id),
   'snooze-backup': () => snoozeReminder({ backupSnoozedUntil: shiftDate(todayStr(), CONFIG.reminders.backupSnoozeDays) }),
   'snooze-recalc': () => snoozeReminder({ recalcSnoozedAt: db.weights().filter(w => !w.demo).at(-1)?.weight ?? null }),
   'edit-fav': el => openFavoriteEditor(Number(el.dataset.idx)),
-  'edit-meal': el => openMealEditor(el.dataset.id),
+  'edit-meal': el => { closeOpenSwipeCard(); openMealEditor(el.dataset.id); },
   'toggle-edit-row': el => toggleEditRow(Number(el.dataset.idx)),
   'edit-add-item': addEditItem,
   'edit-remove-item': el => removeEditItem(Number(el.dataset.idx)),
   'save-meal-edit': saveMealEdit,
   'fav-meal': el => toggleFavoriteForMeal(el.dataset.id),
   'fav-half-toggle': () => { state.favHalf = !state.favHalf; renderFavorites(); },
-  'quick-log': el => quickLogFavorite(Number(el.dataset.idx)),
+  'fav-expand-toggle': () => { state.favsExpanded = !state.favsExpanded; renderFavorites(); },
+  'quick-log': el => { if (Date.now() < suppressFavClickUntil) return; quickLogFavorite(Number(el.dataset.idx)); },
   'quick-log-recent': el => quickLogRecent(el.dataset.id),
   'copy-yesterday': copyYesterdayMeals,
-  'toggle-fav-form': () => { $('#favForm').classList.toggle('hidden'); setFieldError($('#newFavName'), $('#favError'), ''); },
+  'toggle-fav-form': () => setFavFormOpen($('#favForm')?.classList.contains('hidden'), { focus: true }),
   'remove-fav': el => removeFavorite(Number(el.dataset.idx)),
   'toggle-ref': el => toggleScaleRef(el.dataset.id),
   'remove-ref': el => removeScaleRef(el.dataset.id),
@@ -1605,9 +1661,180 @@ const CHANGE_HANDLERS = {
 };
 Object.assign(modal.onClose, {
   cameraModal: () => burstCamera.onModalClosed(),
-  photoQuickModal: () => { quickPhotoPid = null; }
+  photoQuickModal: () => {
+    const pid = quickPhotoPid, skip = quickPhotoSkipFocus;
+    quickPhotoPid = null;
+    quickPhotoSkipFocus = false;
+    quickPhotoSeq++;
+    const img = $('#quickPhotoImg');
+    if (img) img.src = QUICK_PHOTO_BLANK;
+    if (!skip && pid && (!document.activeElement || document.activeElement === document.body)) {
+      $(`#uploadSlots [data-pid="${pid}"]`)?.focus?.();
+    }
+  }
 });
 const SUBMIT_HANDLERS = { weightForm: logWeightFromForm, waistForm: logWaistFromForm, favForm: addFavoriteFromForm, refForm: addRefFromForm };
+
+/* ── Favorites long-press & meal card swipe-left reveal ─────────────── */
+const FAV_LONG_PRESS = { pressMs: 120, holdMs: 460, movePx: 10, suppressMs: 650 };
+let suppressFavClickUntil = 0;
+
+function bindFavoriteLongPress() {
+  let lp = null;
+  const clear = () => {
+    if (!lp) return;
+    clearTimeout(lp.pressTimer);
+    clearTimeout(lp.holdTimer);
+    lp.chip.classList.remove('is-pressing');
+    lp = null;
+  };
+  document.addEventListener('pointerdown', e => {
+    if (e.isPrimary === false || (typeof e.button === 'number' && e.button !== 0)) return;
+    const chip = e.target?.closest?.('#favoritesList [data-action="quick-log"]');
+    if (!chip) return;
+    clear();
+    const idx = Number(chip.dataset.idx);
+    const cur = { chip, idx, x: e.clientX, y: e.clientY, pointerId: e.pointerId, fired: false, pressTimer: null, holdTimer: null };
+    cur.pressTimer = setTimeout(() => { if (lp === cur) chip.classList.add('is-pressing'); }, FAV_LONG_PRESS.pressMs);
+    cur.holdTimer = setTimeout(() => {
+      if (lp !== cur) return;
+      cur.fired = true;
+      suppressFavClickUntil = Date.now() + FAV_LONG_PRESS.suppressMs;
+      chip.classList.remove('is-pressing');
+      try { navigator.vibrate?.(12); } catch { /* vibration optional */ }
+      openFavoriteEditor(cur.idx, { returnToDataModal: false });
+    }, FAV_LONG_PRESS.holdMs);
+    lp = cur;
+  });
+  document.addEventListener('pointermove', e => {
+    if (!lp || (typeof e.pointerId === 'number' && lp.pointerId !== e.pointerId)) return;
+    if (Math.hypot(e.clientX - lp.x, e.clientY - lp.y) > FAV_LONG_PRESS.movePx) clear();
+  });
+  const end = e => {
+    if (!lp || (e && typeof e.pointerId === 'number' && lp.pointerId !== e.pointerId)) return;
+    if (lp.fired) suppressFavClickUntil = Date.now() + FAV_LONG_PRESS.suppressMs;
+    clear();
+  };
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+  document.addEventListener('scroll', () => { if (lp && !lp.fired) clear(); }, true);
+  document.addEventListener('contextmenu', e => {
+    const chip = e.target?.closest?.('#favoritesList [data-action="quick-log"]');
+    if (!chip) return;
+    e.preventDefault();
+    if (Date.now() < suppressFavClickUntil) return;
+    clear();
+    openFavoriteEditor(Number(chip.dataset.idx), { returnToDataModal: false });
+  });
+}
+
+const MEAL_SWIPE = { width: 198, openPx: 66, closeDragPx: 44, edgeGuard: 20, lockPx: 10, suppressMs: 450 };
+let openSwipeCard = null;
+let suppressSwipeClickUntil = 0;
+
+function setSwipeCard(card, open) {
+  if (!card) return;
+  if (open && openSwipeCard && openSwipeCard !== card) setSwipeCard(openSwipeCard, false);
+  const fg = $('.meal-swipe-fg', card);
+  if (!fg) return;
+  card.classList.toggle('is-swiped', open);
+  fg.classList.remove('is-dragging');
+  fg.style.transform = open ? `translate3d(-${MEAL_SWIPE.width}px, 0, 0)` : '';
+  $('[data-action="swipe-toggle"]', card)?.setAttribute('aria-expanded', String(open));
+  openSwipeCard = open ? card : (openSwipeCard === card ? null : openSwipeCard);
+}
+function closeOpenSwipeCard() {
+  if (!openSwipeCard) return;
+  const prev = openSwipeCard;
+  openSwipeCard = null;
+  setSwipeCard(prev, false);
+}
+function toggleSwipeCard(mealId) {
+  const card = $$('#timeline .meal-swipe').find(c => c.dataset.mealId === mealId);
+  if (!card) return;
+  setSwipeCard(card, !card.classList.contains('is-swiped'));
+}
+
+function bindTimelineSwipe() {
+  let sw = null;
+  document.addEventListener('touchstart', e => {
+    if (!e.touches || e.touches.length !== 1) { sw = null; return; }
+    const card = e.target?.closest?.('#timeline .meal-swipe');
+    if (!card) {
+      if (openSwipeCard && !e.target?.closest?.('.meal-swipe-actions')) closeOpenSwipeCard();
+      sw = null;
+      return;
+    }
+    if (e.target?.closest?.('.meal-swipe-actions')) { sw = null; return; }
+    const t0 = e.touches[0], vw = window.innerWidth || 9999;
+    if (t0.clientX < MEAL_SWIPE.edgeGuard || t0.clientX > vw - MEAL_SWIPE.edgeGuard) { sw = null; return; }
+    if (openSwipeCard && openSwipeCard !== card) closeOpenSwipeCard();
+    const fg = $('.meal-swipe-fg', card);
+    if (!fg) { sw = null; return; }
+    const startOffset = card.classList.contains('is-swiped') ? -MEAL_SWIPE.width : 0;
+    sw = { card, fg, startX: t0.clientX, startY: t0.clientY, startOffset, curOffset: startOffset, axis: null };
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!sw || !e.touches || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - sw.startX, dy = e.touches[0].clientY - sw.startY;
+    if (!sw.axis) {
+      if (Math.hypot(dx, dy) < MEAL_SWIPE.lockPx) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+        sw.axis = 'x';
+        sw.fg.classList.add('is-dragging');
+      } else {
+        sw.axis = 'y';
+        return;
+      }
+    }
+    if (sw.axis !== 'x') return;
+    e.preventDefault();
+    const raw = sw.startOffset + dx;
+    const off = raw > 0 ? 0 : raw < -MEAL_SWIPE.width ? -MEAL_SWIPE.width + (raw + MEAL_SWIPE.width) * 0.2 : raw;
+    sw.curOffset = off;
+    sw.fg.style.transform = `translate3d(${off}px, 0, 0)`;
+  }, { passive: false });
+  const finishSwipe = cancelled => {
+    if (!sw) return;
+    const cur = sw;
+    sw = null;
+    cur.fg.classList.remove('is-dragging');
+    if (cur.axis !== 'x') return;
+    suppressSwipeClickUntil = Date.now() + MEAL_SWIPE.suppressMs;
+    if (cancelled) { setSwipeCard(cur.card, cur.startOffset < 0); return; }
+    const shouldOpen = cur.startOffset === 0
+      ? cur.curOffset <= -MEAL_SWIPE.openPx
+      : cur.curOffset <= -(MEAL_SWIPE.width - MEAL_SWIPE.closeDragPx);
+    setSwipeCard(cur.card, shouldOpen);
+  };
+  document.addEventListener('touchend', () => finishSwipe(false), { passive: true });
+  document.addEventListener('touchcancel', () => finishSwipe(true), { passive: true });
+  document.addEventListener('click', e => {
+    if (e.target?.closest?.('.meal-swipe-actions')) return;
+    if (Date.now() < suppressSwipeClickUntil && e.target?.closest?.('#timeline .meal-swipe-fg')) {
+      e.preventDefault(); e.stopPropagation();
+      return;
+    }
+    if (!openSwipeCard) return;
+    const inOpen = openSwipeCard.contains?.(e.target);
+    if (inOpen) {
+      if (e.target?.closest?.('[data-action="swipe-toggle"]')) return;
+      e.preventDefault(); e.stopPropagation();
+      closeOpenSwipeCard();
+    } else {
+      closeOpenSwipeCard();
+    }
+  }, true);
+  document.addEventListener('focusin', e => {
+    const actions = e.target?.closest?.('.meal-swipe-actions');
+    const card = actions?.closest?.('.meal-swipe');
+    if (card && !card.classList.contains('is-swiped')) setSwipeCard(card, true);
+  });
+  document.addEventListener('focusout', e => {
+    if (!openSwipeCard || !e.relatedTarget) return;
+    if (!openSwipeCard.contains?.(e.relatedTarget)) closeOpenSwipeCard();
+  });
+}
 
 /** Closes open FOOD_TABLE dropdown(s) for `scopes` (returns true if any was open). */
 function closeOpenFoodSearch(target = null, { scopes = ['edit', 'analysis'], restoreFocus = false } = {}) {
@@ -1661,6 +1888,8 @@ function handleFoodSearchKeydown(e) {
 }
 
 function bindEvents() {
+  bindFavoriteLongPress();
+  bindTimelineSwipe();
   document.addEventListener('click', e => {
     const el = e.target.closest?.('[data-action]');
     if (appMenu.isOpen() && el?.dataset.action !== 'toggle-menu') {
@@ -1669,17 +1898,19 @@ function bindEvents() {
     }
     if (el) ACTIONS[el.dataset.action]?.(el, e);
     closeOpenFoodSearch(e.target);
-    if (e.target.classList?.contains('modal')) modal.requestClose();   // click on the backdrop
+    if (e.target.classList?.contains('modal') && Date.now() >= suppressFavClickUntil) modal.requestClose();
     if (e.target.id === 'keyGuide') closeKeyGuide();
   });
   document.addEventListener('keydown', e => {
     if (dialogA11y.handleTab(e)) return;
     if (appMenu.handleKeydown(e)) return;
     if (handleFoodSearchKeydown(e)) return;
-    if (e.key === 'Enter' && e.target?.id === 'refineInput' && !e.isComposing) {
-      e.preventDefault();
-      runRefineAnalysis();
-      return;
+    if (e.key === 'Enter' && !e.isComposing) {
+      const id = e.target?.id;
+      if (id === 'refineInput') { e.preventDefault(); runRefineAnalysis(); return; }
+      if (id === 'mealNoteInput') { e.preventDefault(); submitAnalysis(); return; }
+      if (id === 'suggestNote') { e.preventDefault(); runSuggest(); return; }
+      if (id === 'obKey') { e.preventDefault(); onboardingVerifyKey(); return; }
     }
     const tab = e.target?.closest?.('[role="tab"]');
     if (tab && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End')) {
@@ -1707,6 +1938,7 @@ function bindEvents() {
       return;
     }
     if (appMenu.isOpen()) { appMenu.set(false, { restoreFocus: true }); return; }
+    if (openSwipeCard) { closeOpenSwipeCard(); return; }
     closeOpenFoodSearch(null, { scopes: ['analysis'], restoreFocus: true });
   });
   document.addEventListener('input', e => {

@@ -462,6 +462,12 @@ function toEditableItem(raw) {
 const effectiveWeight = (item, portion) => item.weight * portion;
 function itemNutrients(item, portion) {
   const w = effectiveWeight(item, portion);
+  if (!(w > 0) && item.flat) {
+    return {
+      cal: Math.round(item.flat.cal * portion), p: round1(item.flat.p * portion),
+      c: round1(item.flat.c * portion), f: round1(item.flat.f * portion)
+    };
+  }
   return { cal: Math.round(item.d.cal * w), p: round1(item.d.p * w), c: round1(item.d.c * w), f: round1(item.d.f * w) };
 }
 

@@ -263,7 +263,9 @@ it('toast: sits below the header bar, mouse-drag > 90px dismisses it, and Undo t
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelectorAll('#toastContainer .toast-item').length === 0, null, { timeout: 2000 });
 
-  // 2. Delete meal (via edit modal) -> Undo toast appears; a routine toast does not wipe it out; clicking Undo restores the meal.
+  // 2. Delete meal (reveal swipe tray via desktop ⋯ toggle -> edit modal -> delete) -> Undo toast appears & restores meal.
+  await page.locator('[data-meal-id="m-swipe-1"]').hover();
+  await page.click('[data-action="swipe-toggle"][data-id="m-swipe-1"]');
   await page.click('[data-action="edit-meal"][data-id="m-swipe-1"]');
   await page.click('[data-action="delete-meal-edit"]');
   const undoToast = page.locator('#toastContainer .toast-item[data-toast-kind="action"]');
@@ -345,7 +347,7 @@ it('a11y: modal inert/focus-trap/restore, dirty Escape guard, menu/tab keyboard 
   }
   await page.keyboard.press('Escape');
   await page.click('#menuBtn');
-  await page.click('[data-action="open-modal"][data-modal="dataModal"]');
+  await page.click('#appMenu [data-action="open-modal"][data-modal="dataModal"]');
   if (await page.evaluate(() => document.getElementById('importFile').classList.contains('hidden'))) {
     throw new Error('#importFile must use sr-only, not hidden');
   }
@@ -421,7 +423,7 @@ it('daily UX flow: auto-open analysis, 0g round-trip, add/discard, dataModal 3 t
 
   // 3. #dataModal 3 tabs switch cleanly with keyboard and clicks; #favForm shows labels + optional C/F.
   await page.click('#menuBtn');
-  await page.click('[data-action="open-modal"][data-modal="dataModal"]');
+  await page.click('#appMenu [data-action="open-modal"][data-modal="dataModal"]');
   await page.focus('#dataTab-favs');
   await page.keyboard.press('ArrowRight');
   await page.waitForSelector('#dataPanel-backup:not(.hidden)');

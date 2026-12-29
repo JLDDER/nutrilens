@@ -331,7 +331,8 @@ test('Task 11 unslop craft: celadon palette, flat icon, zero emojis/sparkles/exc
   assert.doesNotMatch(css, /^\.ring\s*\{/m, 'dead .ring CSS rule must be removed');
   assert.doesNotMatch(html, /\.btn-danger\s*\{/, 'dead .btn-danger component rule must be removed');
   const ACTIONS = app.get('ACTIONS');
-  assert.equal('delete-meal' in ACTIONS, false, 'dead ACTIONS["delete-meal"] must be removed');
+  assert.equal('delete-meal' in ACTIONS, true, 'ACTIONS["delete-meal"] must be wired for meal card swipe tray');
+  assert.equal('swipe-toggle' in ACTIONS, true, 'ACTIONS["swipe-toggle"] must be wired for desktop meal card tray');
 
   // 6. CJK typography CSS, radii, 4px plate rim, scaleX bars, reduced-motion scrolling, Intl.NumberFormat
   assert.match(css, /line-break:\s*strict\b/, 'app.css must declare line-break: strict');
