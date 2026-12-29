@@ -356,7 +356,7 @@ function mealItemsGridHtml(items) {
 }
 
 function mealCardTemplate(m, isFavorite) {
-  const isToday = m.date ? m.date === todayStr() : state.viewDate === todayStr();
+  const isToday = (m.date || selectedDate()) === todayStr();
   const logLabel = isToday ? t('swipeLogAgain') : t('swipeLogToday');
   const macroPills = `
     <span class="flex flex-wrap gap-1.5 text-xs mono">
